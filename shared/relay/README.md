@@ -13,12 +13,16 @@ enforce the same rules.
 | `client/transport_relay.c/.h`, `client/netdrv.c/.h`, `client/netdrv_wire.h` | `netdrv/` |
 | `tests/test_relay_nat.c`, `tests/test_relay_desktop.c`, `tests/test_invite.c`, `tests/fuzz_relay.c`, `tests/relay_client.c` | `tools/relay/` |
 
-Upstream commit: `092a4879` (branch `claude/online-desktophost`, 2026-11-05: the 32-bit invite decoder;
+Upstream commit: `903596b0` (branch `claude/b5-online`, 2026-11-07: home relay discovery -- DISCOVER /
+DISCOVERED, `relay_core_set_discover`, `_set_public_port`, `_set_name` -- and, merged into it,
+`446ba425` from `claude/direct-connect`: the relay-LAN host candidate, `relay_core_set_public_ip`,
+symmetric-NAT port prediction, no re-punch churn, the 45 s slot timeout; before them `092a4879`
+(branch `claude/online-desktophost`, 2026-11-05: the 32-bit invite decoder;
 before it `7b44d9a5`: the first PSP into the
 home room hosts it; before it `24e3e2dd`: the directory -- REGISTER / LOOKUP --, the home code and
 invite codes; earlier `cb6eb47f`). The protocol and its
 security rules are specified in GBAdhoc's `docs/ONLINE-TUNNEL.md`, sections 5 and 6 and
-"Desktop hosts and discovery".
+"Desktop hosts and discovery" and "Home relay discovery".
 
 `relay_core.c` and `relay_dirclient.c` (the host's side of the directory: register this PC's
 room code with the shared server) are built into `GBAdhoc-XMB.exe`, with `invite_code.h`. `client/` (the console side of the

@@ -29,6 +29,7 @@ static inline int wc_usleep(unsigned us)
    return 0;
 }
 #define usleep(us) wc_usleep(us)
+typedef unsigned int useconds_t;   /* relay_client.c's --stall-after-join (beta.4) */
 #define close(fd) closesocket((SOCKET)(fd))
 static void __attribute__((constructor)) wc_init(void)
 {

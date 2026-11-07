@@ -410,6 +410,15 @@ size_t netdrv_sizeof(void);
  * once) are unaffected. */
 void netdrv_set_arena(void *mem, size_t bytes);
 
+/* Lend the reserved block, while no driver is built in it, to short-lived
+ * work on the creating thread (the screenshot encoder): 600 KiB that sit
+ * idle whenever there is no session.  NULL when there is no arena, it is
+ * smaller than `bytes`, or a driver (or another borrow) holds it.  While it
+ * is lent, netdrv_create() falls back to calloc.  Hand it back with
+ * netdrv_arena_return() before anything can start a session. */
+void *netdrv_arena_borrow(size_t bytes);
+void  netdrv_arena_return(void *mem);
+
 /* Allocate a driver bound to a transport. Copies cfg/cb/tp by value. */
 netdrv *netdrv_create(const nd_transport *tp, const nd_callbacks *cb,
                       const nd_config *cfg);
@@ -501,6 +510,26 @@ void netdrv_set_local_fps(netdrv *nd, unsigned fps_x100);
  * own business: the peer needs no notice and no matching value. */
 void netdrv_set_ack_ride(netdrv *nd, uint32_t us);
 uint32_t netdrv_ack_ride(const netdrv *nd);
+
+/* A SESSION THAT IS STARTING (beta.4 hotfix, online "The host left").  A
+ * link session's start blocks the caller for seconds: the GBA cable host
+ * reloads the game (the ROM from the card) the moment the joiner is
+ * admitted, and pumps nothing meanwhile.  A partner that hears nothing for
+ * peer_dead_us (8 s) tears down -- a slow card, or a big ROM, is enough.
+ *
+ * netdrv_keepalive: a PING to every live peer we sent nothing to for a
+ * keepalive period (a joiner not yet admitted: its JOIN, at the JOIN
+ * cadence), and nothing else: no receive, no retransmission, no
+ * timers, no callbacks.  Safe to call from inside such a blocking stretch
+ * (a ROM-load progress hook); netdrv_pump resumes everything after it.
+ * A no-op inside a pump, with no session, or without a peer.
+ *
+ * netdrv_set_peer_dead_us: nd_config.peer_dead_us on a live driver (0 =
+ * ND_PEER_DEAD_US): the silence after which a peer (a client: its host) is
+ * dead.  Local only; the wire is unchanged. */
+void netdrv_keepalive(netdrv *nd, uint64_t now_us);
+void netdrv_set_peer_dead_us(netdrv *nd, uint32_t us);
+uint32_t netdrv_peer_dead_us(const netdrv *nd);
 
 /* Slowest ACTIVE peer that has reported a rate, in hundredths.
  * 0 = no peer has reported one (no session, or all peers are silent/old). */
