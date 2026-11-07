@@ -435,8 +435,18 @@ int main(int argc, char **argv)
 #ifdef XMB_NETTEST
       {
          extern char g_art_base[128];
+         extern int g_nettest_dns_hang;
+         char v[16];
          if (ini_get((char *)buf, "art_base", g_art_base, sizeof(g_art_base)) == 0)
             LOG("NETTEST: art from %s", g_art_base);
+         extern char g_nettest_dns_server[16];
+         if (ini_get((char *)buf, "dns_server", g_nettest_dns_server, sizeof(g_nettest_dns_server)) == 0)
+            LOG("NETTEST: own DNS queries go to %s", g_nettest_dns_server);
+         if (ini_get((char *)buf, "dns_hang", v, sizeof(v)) == 0)
+         {
+            g_nettest_dns_hang = atoi(v);
+            LOG("NETTEST: firmware DNS hangs %d s", g_nettest_dns_hang);
+         }
       }
 #endif
       free(buf);

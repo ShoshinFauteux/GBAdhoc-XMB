@@ -552,7 +552,7 @@ static void dl_code(const dl_err *e, char *out, size_t cap)
 {
    const char *s = e->step;
    if (!strcmp(s, "dns"))
-      snprintf(out, cap, "DNS 0x%08X", (unsigned)e->code);
+      snprintf(out, cap, e->code == 60 ? "DNS timeout" : "DNS 0x%08X", (unsigned)e->code);
    else if (!strcmp(s, "tls"))
       snprintf(out, cap, "TLS -0x%04X", (unsigned)-e->code);
    else if (!strcmp(s, "http"))

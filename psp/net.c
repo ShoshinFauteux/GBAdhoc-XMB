@@ -492,6 +492,8 @@ typedef struct
    unsigned idle_ms;        /* no byte for this long = timeout */
    unsigned conn_ms;        /* SYN to established */
    int dns_s, dns_retry;    /* resolver timeout (s) and its own retries */
+   unsigned deadline;       /* now_ms() by which the whole attempt must be over, 0 = none */
+   int past_deadline;       /* the timeout was the attempt's deadline, not idle */
 } conn_t;
 
 static int cancelled(conn_t *c)
@@ -530,6 +532,12 @@ static int wait_fd(conn_t *c, int want_write, unsigned idle_ms)
       {
          c->why = NET_E_CONNECT;
          return -1;
+      }
+      if (c->deadline && (int)(now_ms() - c->deadline) >= 0)
+      {
+         c->why = NET_E_TIMEOUT;
+         c->past_deadline = 1;
+         return 0;
       }
       if (now_ms() - t0 >= idle_ms)
       {
@@ -603,29 +611,413 @@ static void set_step(net_resp *r, const char *step, int code)
    r->code = code;
 }
 
+/* ---- name lookup ----------------------------------------------------------
+ *
+ * WHY NOT A PLAIN sceNetResolverStartNtoA.  On the PSP-3000 rig (XMB suite
+ * batch 1, make_all) one call with timeout 5 s x 2 retries never returned:
+ * the worker sat in it for 600 s and the whole batch hung.  The firmware's
+ * own timeout cannot be trusted, so:
+ *   1. a session cache: one lookup per host, not one per entry;
+ *   2. the firmware resolver runs on a helper thread and the caller waits
+ *      with a hard deadline (polling cancel); past it, sceNetResolverStop
+ *      and the helper is abandoned (it frees itself if it ever returns);
+ *   3. then our own DNS query over UDP to apctl's DNS servers, every wait
+ *      a select() with a deadline.
+ * The caller never blocks longer than the deadline plus a few seconds. */
+
+#define DNS_CACHE 8
+static struct { char host[64]; struct in_addr a; } g_dns[DNS_CACHE];
+static int g_ndns;
+static SceUID g_dns_sema = -1;    /* the cache and the helper hand-off */
+
+static void dns_lock(int on)
+{
+   if (g_dns_sema < 0)
+      g_dns_sema = sceKernelCreateSema("xmbnet_dns", 0, 1, 1, NULL);
+   if (on) sceKernelWaitSema(g_dns_sema, 1, NULL);
+   else sceKernelSignalSema(g_dns_sema, 1);
+}
+
+static int dns_cache_get(const char *host, struct in_addr *a)
+{
+   int i, hit = 0;
+   dns_lock(1);
+   for (i = 0; i < g_ndns; i++)
+      if (strcmp(g_dns[i].host, host) == 0)
+      {
+         *a = g_dns[i].a;
+         hit = 1;
+         break;
+      }
+   dns_lock(0);
+   return hit;
+}
+
+static void dns_cache_put(const char *host, struct in_addr a)
+{
+   int i;
+   if (strlen(host) >= sizeof(g_dns[0].host))
+      return;
+   dns_lock(1);
+   for (i = 0; i < g_ndns; i++)
+      if (strcmp(g_dns[i].host, host) == 0)
+         break;
+   if (i == g_ndns)
+   {
+      if (g_ndns < DNS_CACHE)
+         g_ndns++;
+      else
+         i = 0;                       /* full (never with this app's few hosts) */
+   }
+   snprintf(g_dns[i].host, sizeof(g_dns[i].host), "%s", host);
+   g_dns[i].a = a;
+   dns_lock(0);
+}
+
+/* a cached address that would not connect: look it up again next time */
+static void dns_cache_drop(const char *host)
+{
+   int i;
+   dns_lock(1);
+   for (i = 0; i < g_ndns; i++)
+      if (strcmp(g_dns[i].host, host) == 0)
+      {
+         g_dns[i] = g_dns[--g_ndns];
+         break;
+      }
+   dns_lock(0);
+}
+
+/* the firmware lookup, on its own thread; refs = 2 (caller + helper), the
+ * last one out deletes the resolver and frees the block */
+typedef struct
+{
+   char host[128];
+   char buf[1024];          /* the resolver's work buffer (must outlive it) */
+   int rid, rc, done, refs;
+   unsigned tmo;
+   int retry;
+   struct in_addr a;
+   SceUID sema;
+} fwdns_t;
+
+static void fwdns_release(fwdns_t *j)
+{
+   int last;
+   dns_lock(1);
+   last = --j->refs == 0;
+   dns_lock(0);
+   if (last)
+   {
+      sceNetResolverDelete(j->rid);
+      sceKernelDeleteSema(j->sema);
+      free(j);
+   }
+}
+
+#ifdef XMB_NETTEST
+int g_nettest_dns_hang;     /* test builds: the firmware lookup "hangs" this many s */
+char g_nettest_dns_server[16];   /* test builds: the DNS server our own query asks */
+#endif
+
+static int fwdns_thread(SceSize args, void *argp)
+{
+   fwdns_t *j = *(fwdns_t **)argp;
+   (void)args;
+#ifdef XMB_NETTEST
+   if (g_nettest_dns_hang)
+      sceKernelDelayThread((SceUInt)g_nettest_dns_hang * 1000000u);
+#endif
+   j->rc = sceNetResolverStartNtoA(j->rid, j->host, &j->a, j->tmo, j->retry);
+   j->done = 1;
+   sceKernelSignalSema(j->sema, 1);
+   fwdns_release(j);
+   sceKernelExitDeleteThread(0);
+   return 0;
+}
+
+/* NET_OK / NET_E_DNS (rc set) / NET_E_TIMEOUT / NET_E_CANCEL */
+static int fw_resolve(conn_t *c, const char *host, struct in_addr *a, unsigned deadline_ms, int *rc_out)
+{
+   fwdns_t *j = (fwdns_t *)calloc(1, sizeof(*j));
+   unsigned t0 = now_ms();
+   int rc, th, out = NET_E_TIMEOUT;
+   *rc_out = 0;
+   if (!j)
+      return NET_E_NOMEM;
+   snprintf(j->host, sizeof(j->host), "%s", host);
+   /* the firmware's own budget sits inside ours */
+   j->tmo = deadline_ms >= 4000 ? (deadline_ms / 1000) / 2 : 2;
+   j->retry = 1;
+   if ((rc = sceNetResolverCreate(&j->rid, j->buf, sizeof(j->buf))) < 0)
+   {
+      free(j);
+      *rc_out = rc;
+      return NET_E_DNS;
+   }
+   j->sema = sceKernelCreateSema("xmbnet_dnsw", 0, 0, 1, NULL);
+   j->refs = 2;
+   th = sceKernelCreateThread("xmbnet_dns", fwdns_thread, 0x30, 16 * 1024, PSP_THREAD_ATTR_USER, NULL);
+   if (j->sema < 0 || th < 0 || sceKernelStartThread(th, sizeof(j), &j) < 0)
+   {
+      if (th >= 0) sceKernelDeleteThread(th);
+      if (j->sema >= 0) sceKernelDeleteSema(j->sema);
+      sceNetResolverDelete(j->rid);
+      free(j);
+      *rc_out = th < 0 ? th : -1;
+      return NET_E_DNS;
+   }
+   for (;;)
+   {
+      SceUInt slice = SLICE_MS * 1000;
+      if (sceKernelWaitSema(j->sema, 1, &slice) >= 0 || j->done)
+      {
+         out = j->rc >= 0 ? NET_OK : NET_E_DNS;
+         *rc_out = j->rc;
+         if (out == NET_OK)
+            *a = j->a;
+         break;
+      }
+      if (cancelled(c))
+      {
+         out = NET_E_CANCEL;
+         break;
+      }
+      if (now_ms() - t0 >= deadline_ms)
+         break;
+   }
+   if (!j->done)
+   {
+      /* past the deadline (or cancelled): ask the firmware to give up, and
+       * leave the helper to clean up after itself if it ever returns */
+      tr("dns %s: firmware resolver still busy after %u ms, stopping it", host, now_ms() - t0);
+      sceNetResolverStop(j->rid);
+   }
+   fwdns_release(j);
+   return out;
+}
+
+/* ---- our own DNS query (UDP, A record) ---- */
+
+static int dns_name(unsigned char *q, size_t cap, const char *host)
+{
+   size_t n = 0;
+   const char *p = host;
+   while (*p)
+   {
+      const char *dot = strchr(p, '.');
+      size_t l = dot ? (size_t)(dot - p) : strlen(p);
+      if (!l || l > 63 || n + l + 2 > cap)
+         return -1;
+      q[n++] = (unsigned char)l;
+      memcpy(q + n, p, l);
+      n += l;
+      p += l;
+      if (*p == '.')
+         p++;
+   }
+   if (n + 1 > cap)
+      return -1;
+   q[n++] = 0;
+   return (int)n;
+}
+
+/* skip a (possibly compressed) name; -1 when malformed */
+static int dns_skip(const unsigned char *m, int len, int o)
+{
+   while (o < len)
+   {
+      unsigned l = m[o];
+      if ((l & 0xC0) == 0xC0)
+         return o + 2 <= len ? o + 2 : -1;
+      if (l == 0)
+         return o + 1;
+      o += 1 + (int)l;
+   }
+   return -1;
+}
+
+/* 1 = got an address, 0 = no answer / bad reply, -1 = cancelled */
+static int udp_query(conn_t *c, const char *server, const char *host, struct in_addr *a, unsigned wait_ms)
+{
+   unsigned char q[300], m[512];
+   struct sockaddr_in sa;
+   int fd, n, qn, one = 1, got = 0, w;
+   unsigned short id = (unsigned short)(now_ms() ^ 0x5A5A);
+   conn_t uc;
+   memset(&sa, 0, sizeof(sa));
+   sa.sin_len = sizeof(sa);
+   sa.sin_family = AF_INET;
+   sa.sin_port = htons(53);
+   if (!server[0] || sceNetInetInetAton(server, &sa.sin_addr) == 0 || sa.sin_addr.s_addr == 0 ||
+       sa.sin_addr.s_addr == 0xFFFFFFFFu)        /* 0.0.0.0 (PPSSPP): never send there */
+      return 0;
+   memset(q, 0, 12);
+   q[0] = (unsigned char)(id >> 8); q[1] = (unsigned char)id;
+   q[2] = 0x01;                      /* RD */
+   q[5] = 1;                         /* QDCOUNT */
+   if ((qn = dns_name(q + 12, sizeof(q) - 16, host)) < 0)
+      return 0;
+   qn += 12;
+   q[qn++] = 0; q[qn++] = 1;         /* A */
+   q[qn++] = 0; q[qn++] = 1;         /* IN */
+   fd = sceNetInetSocket(AF_INET, SOCK_DGRAM, 0);
+   if (fd < 0)
+      return 0;
+   sceNetInetSetsockopt(fd, PSO_SOL_SOCKET, PSO_NBIO, &one, sizeof(one));
+   memset(&uc, 0, sizeof(uc));
+   uc.fd = fd;
+   uc.cancel = c->cancel;
+   if ((int)sceNetInetSendto(fd, q, (size_t)qn, 0, (struct sockaddr *)&sa, sizeof(sa)) == qn)
+   {
+      unsigned t0 = now_ms();
+      while (!got && now_ms() - t0 < wait_ms)
+      {
+         unsigned el = now_ms() - t0;
+         w = wait_fd(&uc, 0, el < wait_ms ? wait_ms - el : 1);
+         if (w < 0 && uc.why == NET_E_CANCEL)
+         {
+            got = -1;
+            break;
+         }
+         if (w <= 0)
+            break;
+         {
+            struct sockaddr_in from;
+            socklen_t fl = sizeof(from);
+            /* a real address buffer: PPSSPP fails a NULL one, and a failed
+             * read on a readable socket would spin this (high-priority)
+             * thread and starve the UI */
+            n = (int)sceNetInetRecvfrom(fd, m, sizeof(m), 0, (struct sockaddr *)&from, &fl);
+         }
+         if (n < 0)
+            break;
+         if (n < 12 || m[0] != q[0] || m[1] != q[1] || !(m[2] & 0x80))
+         {
+            sceKernelDelayThread(10 * 1000);
+            continue;                 /* not our answer */
+         }
+         if (m[3] & 0x0F)
+            break;                    /* NXDOMAIN, SERVFAIL ... */
+         {
+            int qd = (m[4] << 8) | m[5], an = (m[6] << 8) | m[7], o = 12, i;
+            for (i = 0; i < qd && o > 0; i++)
+            {
+               o = dns_skip(m, n, o);
+               if (o < 0)
+                  break;
+               o += 4;
+            }
+            for (i = 0; i < an && o > 0 && o < n; i++)
+            {
+               int type, rdl;
+               o = dns_skip(m, n, o);
+               if (o < 0 || o + 10 > n)
+                  break;
+               type = (m[o] << 8) | m[o + 1];
+               rdl = (m[o + 8] << 8) | m[o + 9];
+               o += 10;
+               if (o + rdl > n)
+                  break;
+               if (type == 1 && rdl == 4)
+               {
+                  memcpy(a, m + o, 4);
+                  got = 1;
+                  break;
+               }
+               o += rdl;
+            }
+         }
+         if (!got)
+            break;                    /* an answer without an A record */
+      }
+   }
+   sceNetInetClose(fd);
+   return got;
+}
+
+static int udp_resolve(conn_t *c, const char *host, struct in_addr *a, unsigned wait_ms)
+{
+   union SceNetApctlInfo in;
+   char dns[2][16];
+   int i, k;
+   memset(dns, 0, sizeof(dns));
+   memset(&in, 0, sizeof(in));
+   if (sceNetApctlGetInfo(PSP_NET_APCTL_INFO_PRIMDNS, &in) >= 0)
+      snprintf(dns[0], sizeof(dns[0]), "%.15s", in.primaryDns);
+   memset(&in, 0, sizeof(in));
+   if (sceNetApctlGetInfo(PSP_NET_APCTL_INFO_SECDNS, &in) >= 0)
+      snprintf(dns[1], sizeof(dns[1]), "%.15s", in.secondaryDns);
+#ifdef XMB_NETTEST
+   if (g_nettest_dns_server[0])
+      snprintf(dns[0], sizeof(dns[0]), "%.15s", g_nettest_dns_server);
+#endif
+   for (k = 0; k < 2; k++)            /* each server twice */
+      for (i = 0; i < 2; i++)
+      {
+         int g;
+         if (!dns[i][0] || (i == 1 && strcmp(dns[0], dns[1]) == 0))
+            continue;
+         tr("dns %s: asking %s directly (udp)", host, dns[i]);
+         g = udp_query(c, dns[i], host, a, wait_ms);
+         if (g)
+            return g;
+      }
+   return 0;
+}
+
 static int resolve(conn_t *c, const char *host, struct in_addr *addr, net_resp *r)
 {
-   char buf[1024];
-   int rid, rc;
-   tr("dns %s (%d s x %d)", host, c->dns_s, c->dns_retry);
+   int rc, fwrc = 0, g;
+   unsigned t0 = now_ms(), hard;
    if (sceNetInetInetAton(host, addr) != 0)
       return NET_OK;
-   if ((rc = sceNetResolverCreate(&rid, buf, sizeof(buf))) < 0)
+   if (dns_cache_get(host, addr))
    {
-      snprintf(r->err, sizeof(r->err), "Could not start the name lookup (%08X).", (unsigned)rc);
-      set_step(r, "dns", rc);
-      return NET_E_DNS;
+      tr("dns %s (cached)", host);
+      return NET_OK;
    }
-   rc = sceNetResolverStartNtoA(rid, host, addr, (unsigned)c->dns_s, c->dns_retry);
-   sceNetResolverDelete(rid);
-   tr("dns rc=%08X", (unsigned)rc);
-   if (rc < 0)
+   /* 5 s, then 8, 10 s on the retry layer's later attempts */
+   hard = c->dns_s <= 5 ? 5000u : c->dns_s <= 10 ? 8000u : 10000u;
+   tr("dns %s (deadline %u ms)", host, hard);
+   rc = fw_resolve(c, host, addr, hard, &fwrc);
+   tr("dns %s: firmware rc=%d (%08X) in %u ms", host, rc, (unsigned)fwrc, now_ms() - t0);
+   if (rc == NET_OK)
    {
-      snprintf(r->err, sizeof(r->err), "Could not find %s (DNS error %08X).", host, (unsigned)rc);
-      set_step(r, "dns", rc);
-      return NET_E_DNS;
+      dns_cache_put(host, *addr);
+      return NET_OK;
    }
-   return NET_OK;
+   if (rc == NET_E_CANCEL)
+   {
+      set_step(r, "cancel", 0);
+      return NET_E_CANCEL;
+   }
+   /* the firmware hung or failed: our own query */
+   g = udp_resolve(c, host, addr, 2000u);
+   if (g < 0)
+   {
+      set_step(r, "cancel", 0);
+      return NET_E_CANCEL;
+   }
+   if (g > 0)
+   {
+      const unsigned char *ip = (const unsigned char *)addr;
+      tr("dns %s -> %u.%u.%u.%u (udp) in %u ms", host, ip[0], ip[1], ip[2], ip[3], now_ms() - t0);
+      dns_cache_put(host, *addr);
+      return NET_OK;
+   }
+   if (rc == NET_E_TIMEOUT)
+   {
+      snprintf(r->err, sizeof(r->err), "Could not find %s: the name lookup did not answer in %u s.", host,
+               (now_ms() - t0 + 500) / 1000);
+      set_step(r, "dns", 60);
+   }
+   else
+   {
+      snprintf(r->err, sizeof(r->err), "Could not find %s (DNS error %08X).", host, (unsigned)fwrc);
+      set_step(r, "dns", fwrc);
+   }
+   return NET_E_DNS;
 }
 
 static int tcp_open(conn_t *c, const url_t *u, net_resp *r)
@@ -674,12 +1066,14 @@ static int tcp_open(conn_t *c, const url_t *u, net_resp *r)
             return NET_E_CANCEL;
          snprintf(r->err, sizeof(r->err), "%s did not answer in %u s.", u->host, c->conn_ms / 1000);
          set_step(r, "connect", c->why == NET_E_TIMEOUT ? 60 /* ETIMEDOUT */ : 0);
+         dns_cache_drop(u->host);     /* maybe a stale address: look it up again */
          return c->why == NET_E_TIMEOUT ? NET_E_TIMEOUT : NET_E_CONNECT;
       }
       if (sceNetInetGetsockopt(c->fd, PSO_SOL_SOCKET, PSO_ERROR, &soerr, &sl) >= 0 && soerr)
       {
          snprintf(r->err, sizeof(r->err), "Could not connect to %s (error %d).", u->host, soerr);
          set_step(r, "connect", soerr);
+         dns_cache_drop(u->host);
          return NET_E_CONNECT;
       }
    }
@@ -1176,6 +1570,7 @@ typedef struct
    unsigned idle_ms, conn_ms;
    int dns_s, dns_retry;
    size_t resume;          /* >0: r->data holds this many bytes; ask for the rest */
+   unsigned attempt_ms;    /* hard limit for the whole attempt (connect, TLS, body) */
 } opts_t;
 
 /* "bytes 1234-5678/9999" -> 1234, -1 when unreadable */
@@ -1213,6 +1608,7 @@ static int http_once(const url_t *u, net_resp *r, size_t max_bytes, volatile int
    s->c.conn_ms = o->conn_ms;
    s->c.dns_s = o->dns_s;
    s->c.dns_retry = o->dns_retry;
+   s->c.deadline = o->attempt_ms ? now_ms() + o->attempt_ms : 0;
    s->tls = u->tls;
    location[0] = '\0';
    r->retry_after = 0;
@@ -1487,6 +1883,9 @@ out:
       snprintf(r->err, sizeof(r->err), "Stopped.");
       set_step(r, "cancel", 0);
    }
+   if (rc == NET_E_TIMEOUT && s->c.past_deadline)
+      snprintf(r->err, sizeof(r->err), "%s took longer than %u s (%u KB so far); stopped.", u->host,
+               o->attempt_ms / 1000, (unsigned)(r->len / 1024));
    st_close(s);
    free(s);
    return rc;
@@ -1604,6 +2003,7 @@ int net_get_robust(const char *url, net_resp *r, size_t max_bytes, volatile int 
       o.conn_ms = TCP_CONNECT_MS * (unsigned)(t + 1);
       o.dns_s = DNS_TIMEOUT_S * (t + 1);
       o.dns_retry = DNS_RETRY;
+      o.attempt_ms = 90000u + 30000u * (unsigned)t;   /* 90/120/150 s: no attempt runs forever */
       if (r->expect && r->data && r->len && r->len < r->expect)
          o.resume = r->len;
       else
