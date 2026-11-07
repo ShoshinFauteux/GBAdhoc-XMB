@@ -36,6 +36,7 @@
 #include "net.h"
 #include "ui.h"
 #include "util.h"
+#include "labtest.h"
 
 PSP_MODULE_INFO("GBAdhocXMB", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
@@ -222,14 +223,16 @@ static void netconf_update(void)
 
 /* ---- harness ---- */
 
-#ifdef XMB_DEMO
+#if defined(XMB_DEMO) || defined(XMB_LABTEST)
 static char g_script[16384];
+#else
+static char g_script[2048];
+#endif
+#ifdef XMB_DEMO
 static double g_pace = 0.45;
 static SceUID g_rec_fd = -1;
 static uint32_t g_rec_buf[480 * 272];
 static unsigned g_rec_frames;
-#else
-static char g_script[2048];
 #endif
 static char *g_tok;
 static double g_wait_until;
@@ -341,6 +344,15 @@ static void harness_step(void)
    else if (strncmp(tok, "pace:", 5) == 0)
       g_pace = atoi(tok + 5) / 1000.0;
 #endif
+#ifdef XMB_LABTEST
+   else if (lab_active() && lab_token(tok, now_s() - g_tok_t0))
+   {
+      /* lab_token said "mine": 2 = still working, same token next frame */
+      if (lab_token_busy())
+         return;
+      g_wait_until = now_s() + 0.1;
+   }
+#endif
    else if (strcmp(tok, "quit") == 0)
       g_quit = 1;
    else
@@ -353,6 +365,9 @@ static void harness_step(void)
       g_wait_until = now_s() + 0.45;
 #endif
    }
+#ifdef XMB_LABTEST
+   lab_step(tok);
+#endif
    g_tok += n;
    g_tok_t0 = now_s();
 }
@@ -417,11 +432,24 @@ int main(int argc, char **argv)
    }
    else
       snprintf(g_st.app_dir, sizeof(g_st.app_dir), "ms0:/PSP/GAME/GBAdhocXMB");
+#ifdef XMB_LABTEST
+   /* a GBAdhoc Lab task (labtest.c): its script, and app_dir moved into the task's out dir */
+   if (lab_init(argc, argv, g_script, sizeof(g_script)))
+      g_tok = g_script;
+#endif
    log_open(g_st.app_dir);
    LOG("GBAdhoc XMB start, app %s", g_st.app_dir);
    LOG("mem at start: max free block %u KB, total free %u KB", (unsigned)(sceKernelMaxFreeMemSize() / 1024),
        (unsigned)(sceKernelTotalFreeMemSize() / 1024));
    path_join(ini, sizeof(ini), g_st.app_dir, "xmbapp-harness.ini");
+#ifdef XMB_LABTEST
+   if (g_tok)
+   {
+      gfx_text_log(1);
+      LOG("lab script: %s", g_script);
+   }
+   else
+#endif
    if (read_all(ini, &buf, &n) == 0)
    {
       if (ini_get((char *)buf, "script", g_script, sizeof(g_script)) == 0)
@@ -471,6 +499,9 @@ int main(int argc, char **argv)
       net_wait_step();
       gfx_frame_begin(g_th->app_bg[2]);
       ui_draw();
+#ifdef XMB_LABTEST
+      lab_frame();
+#endif
       if (g_nc_running)
       {
          /* the dialog draws over our frame: finish ours first */
@@ -529,6 +560,9 @@ int main(int argc, char **argv)
    }
    LOG("exit");
    sceGuTerm();
+#ifdef XMB_LABTEST
+   lab_exit();          /* a lab task: RESULT.TXT, then back to the lab launcher (no return) */
+#endif
    sceKernelExitGame();
    return 0;
 }

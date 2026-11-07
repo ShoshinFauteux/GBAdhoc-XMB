@@ -93,5 +93,8 @@ Any PNG, JPEG or BMP works as art; the icon is fitted into 144x80 and the backgr
 - `psp/tools/run_ppsspp.sh` (Linux or WSL, a PPSSPP SDL build): the PSP app on a fixture card
   from `psp/tools/make_fixture.py` (empty placeholder ROMs), driven by a key script, with
   screenshots.
+- `make XMB_LABTEST=1` in `psp/` (never a release; `psp/labtest.c`): the PSP app as a GBAdhoc Lab task on the
+  test rig's consoles -- boot and scan, Wi-Fi, art, making entries, an entry launched into GBAdhoc -- with every step's
+  memory and each entry's files checked. A release build is byte-identical with or without it.
 - On hardware: an entry on the Memory Stick and one on a PSP Go's internal storage; Exit, Quit
   to game list, sleep in the launched game, a save made from the entry seen from the list.

@@ -10,6 +10,7 @@
 
 #include "util.h"
 #include "art.h"
+#include "labtest.h"
 #include "../shared/text_fold.h"
 #include "../shared/xw_core.h"
 
@@ -183,6 +184,23 @@ int model_find_install(void)
    int d, best_score = 0;
    g_st.found = 0;
    g_st.is_go = dir_exists("ef0:/");
+#ifdef XMB_LABTEST
+   /* a lab task names its GBAdhoc (a lab build dir under GBALAB/), never the owner's install */
+   if (lab_install(g_st.install, sizeof(g_st.install), g_st.install_rel, sizeof(g_st.install_rel)))
+   {
+      char p[PATHCAP], title[128];
+      const char *v = title;
+      dev_label("ms0:");
+      snprintf(p, sizeof(p), "%s/EBOOT.PBP", g_st.install);
+      title[0] = 0;
+      g_st.found = file_exists(p) && sfo_title(p, title, sizeof(title), NULL, NULL) == 0;
+      while (*v && !(*v >= '0' && *v <= '9'))
+         v++;
+      snprintf(g_st.version, sizeof(g_st.version), "%s", v);
+      model_refresh_free();
+      return g_st.found ? 0 : -1;
+   }
+#endif
    for (d = 0; d < 2; d++)
    {
       char gd[64];

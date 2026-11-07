@@ -13,6 +13,7 @@
 #include "util.h"
 #include "../shared/xw_core.h"
 #include "gen/launcher_pbp.h"
+#include "labtest.h"
 
 task_t g_task;
 static lock_t g_lock;            /* g_task text, the request queue, retired buffers */
@@ -890,14 +891,14 @@ static int do_make(int gi, int quiet, char *why, size_t whycap)
       int kept = 0;
       if (g->icon.kind == ART_NET && !g->own_box[0])
       {
-         snprintf(d, sizeof(d), "%s/boxart", g_st.install);
+         snprintf(d, sizeof(d), "%s/boxart", XMB_KEEP_ROOT(g_st.install));
          mkdirs(d);
          snprintf(p, sizeof(p), "%s/%s.png", d, g->stem);
          if (copy_file(g->icon.path, p) == 0) { snprintf(g->own_box, PATHCAP, "%s", p); kept++; }
       }
       if (g->bg.kind == ART_NET && !g->own_hero[0])
       {
-         snprintf(d, sizeof(d), "%s/hero", g_st.install);
+         snprintf(d, sizeof(d), "%s/hero", XMB_KEEP_ROOT(g_st.install));
          mkdirs(d);
          snprintf(p, sizeof(p), "%s/%s.png", d, g->stem);
          if (copy_file(g->bg.path, p) == 0) { snprintf(g->own_hero, PATHCAP, "%s", p); kept++; }
