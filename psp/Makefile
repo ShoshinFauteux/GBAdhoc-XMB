@@ -12,6 +12,11 @@ TARGET = xmbapp
 OBJS   = main.o gfx.o theme.o ui.o ui_kit.o jobs.o model.o names.o art.o util.o net.o xw_core_psp.o
 CFLAGS = -O2 -G0 -MMD -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -Wno-missing-field-initializers
 # make XMB_DEMO=1: the README's recordings (main.c, DEMO); never in a release
+# make XMB_NETTEST=1: art URLs may be pointed at a local test server
+# (xmbapp-harness.ini: art_base = http://127.0.0.1:PORT); never in a release
+ifeq ($(XMB_NETTEST),1)
+CFLAGS += -DXMB_NETTEST
+endif
 ifeq ($(XMB_DEMO),1)
 CFLAGS += -DXMB_DEMO
 endif

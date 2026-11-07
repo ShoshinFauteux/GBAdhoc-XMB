@@ -97,7 +97,7 @@ void ui_toast_ext(const char *msg, int tone);
 
 static void net_toast_failed(const char *what)
 {
-   char e[96], m[200];
+   char e[200], m[260];
    jobs_net_error(e, sizeof(e));
    snprintf(m, sizeof(m), "%s%s%s", what, e[0] ? ": " : "", e);
    LOG("%s", m);
@@ -183,7 +183,7 @@ static void net_wait_step(void)
       net_toast_failed("Still offline");
    else
    {
-      char e[96];
+      char e[200];
       jobs_net_error(e, sizeof(e));
       LOG("direct connect failed: %s; opening the network dialog", e);
       ui_netconf_open();
@@ -206,7 +206,9 @@ static void netconf_update(void)
    case PSP_UTILITY_DIALOG_NONE:
    case PSP_UTILITY_DIALOG_FINISHED:
       g_nc_running = 0;
-      LOG("netconf closed, result 0x%08X", (unsigned)g_nc.base.result);
+      LOG("netconf closed, result 0x%08X, apctl error event 0x%08X%s%s, state %d", (unsigned)g_nc.base.result,
+          net_apctl_error(), net_apctl_err_name(net_apctl_error())[0] ? " = " : "",
+          net_apctl_err_name(net_apctl_error()), net_state());
       /* the dialog may have connected: let the thread pick it up (or try again) */
       jobs_net_retry();
       if (jobs_online() != 1)
@@ -430,6 +432,13 @@ int main(int argc, char **argv)
          gfx_text_log(1);    /* each shot also gets <name>.txt: the text on it */
          LOG("harness script: %s", g_script);
       }
+#ifdef XMB_NETTEST
+      {
+         extern char g_art_base[128];
+         if (ini_get((char *)buf, "art_base", g_art_base, sizeof(g_art_base)) == 0)
+            LOG("NETTEST: art from %s", g_art_base);
+      }
+#endif
       free(buf);
    }
 #ifdef XMB_DEMO
