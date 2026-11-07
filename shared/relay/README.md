@@ -13,7 +13,7 @@ enforce the same rules.
 | `client/transport_relay.c/.h`, `client/netdrv.c/.h`, `client/netdrv_wire.h` | `netdrv/` |
 | `tests/test_relay_nat.c`, `tests/test_relay_desktop.c`, `tests/test_invite.c`, `tests/fuzz_relay.c`, `tests/relay_client.c` | `tools/relay/` |
 
-Upstream commit: `903596b0` (branch `claude/b5-online`, 2026-11-07: home relay discovery -- DISCOVER /
+Upstream commit: `27529b65` (branch `claude/b5-online`, 2026-11-07: home relay discovery -- DISCOVER /
 DISCOVERED, `relay_core_set_discover`, `_set_public_port`, `_set_name` -- and, merged into it,
 `446ba425` from `claude/direct-connect`: the relay-LAN host candidate, `relay_core_set_public_ip`,
 symmetric-NAT port prediction, no re-punch churn, the 45 s slot timeout; before them `092a4879`
