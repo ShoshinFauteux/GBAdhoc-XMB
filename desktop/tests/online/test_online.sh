@@ -84,6 +84,11 @@ run "$BIN/test_online.exe" lifecycle 5 37430 "$SSDP"
 echo "  router state after: $(curl -s -m 3 "http://127.0.0.1:$IGD_HTTP/state")"
 igd_stop
 
+step "5b. home relay discovery (UPnP's public IP to the relay core; the name)"
+igd ok
+run "$BIN/test_online.exe" homedisc 37470 "$SSDP"
+igd_stop
+
 step "6. loopback: desktop relay + two simulated consoles"
 run "$BIN/test_online.exe" loopback 37450 "$(win "$BIN/relay_client.exe")" "$(win "$OUT")"
 
