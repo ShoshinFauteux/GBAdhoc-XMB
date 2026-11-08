@@ -91,11 +91,12 @@
   }
 
   async function exists() {
-    // a non-entry folder with the entry's name is never replaced
+    // a non-entry folder with the entry's name is never replaced: the entry takes the next
+    // free name (_2), as the PSP app does
     const X = window.XMB;
     const g = byFile('Golden Sun (USA, Europe).gba');   // test_app.sh put another program in XMB_Golden_Sun
     const r = await X.makeEntry(g, null, {});
-    check('other homebrew folder refused', r.code === 'exists' || r.code === 'bad', r.code);
+    check('Golden Sun made beside the other program, as XMB_Golden_Sun_2', r.ok && g.entry && g.entry.folder === 'XMB_Golden_Sun_2', g.entry ? g.entry.folder : r.code);
   }
 
   async function unplug() {
@@ -182,8 +183,9 @@
     const tet = () => byFile('Tetris (World) (Rev 1).gb');
     check('Tetris: its entry in the category XMB_Golden_Sun', tet().entry && tet().entry.folder === 'XMB_Golden_Sun/XMB_Tetris', tet().entry && tet().entry.folder);
     check('Golden Sun has no entry', !byFile('Golden Sun (USA, Europe).gba').entry);
-    const r = await X.makeEntry(byFile('Golden Sun (USA, Europe).gba'), null, {});
-    check('Golden Sun: the category is never written into', r.code === 'exists', r.code);
+    const gs = byFile('Golden Sun (USA, Europe).gba');
+    const r = await X.makeEntry(gs, null, {});
+    check('Golden Sun: the category is never written into (XMB_Golden_Sun_2)', r.ok && gs.entry && gs.entry.folder === 'XMB_Golden_Sun_2', gs.entry ? gs.entry.folder : r.code);
     await X.removeEntry(tet());
     await D.scan();
     check('after rescan: Tetris removed from the category', !tet().entry);
@@ -220,6 +222,59 @@
     await D.scan();
     check("after rescan: Emerald's entry removed from the Memory Stick", !em().entry);
     check('after rescan: Kirby in the XMB', X.status(byFile('Kirby & The Amazing Mirror (USA).gba')).key === 'inxmb');
+    out.games = summary();
+  }
+
+  async function dedupe() {
+    // test_app.sh: GBAdhoc in a category of 20 bytes ("CAT_Game Boy Advance": entry names cut to
+    // 10), four Need for Speed games in roms/lib (all asking for XMB_Need_f), Pokemon MonoMyth and
+    // Crystal (both XMB_Pokemo); Tetris's name and its _2.._99 all taken by other folders.  A new
+    // entry never replaces another game's (verifier r2, F1): the Make button and "Make all"
+    const X = window.XMB, D = window.DESK, cat = param('cat');
+    const sleep = (ms) => new Promise(res => setTimeout(res, ms));
+    const nfs = X.games.filter(g => /^Need for Speed/.test(g.file) && !g.orphan);
+    check('four Need for Speed games', nfs.length === 4, nfs.map(g => g.file));
+    const asked = nfs.map(g => X.folderFor(X.state[g.id].title));
+    check('all four ask for one folder name', asked.every(f => f === cat + '/XMB_Need_f'), asked);
+    for (const g of nfs.slice(0, 2)) {
+      // the Inspector's Make button; its hint names the folder the entry gets
+      const planned = X.folderPlanned(X.state[g.id].title, g);
+      D.makeFlow(g, false);
+      await sleep(300);
+      await wait(() => !D.running, 60000);
+      check('Make button: ' + X.state[g.id].title + ' in ' + planned, g.entry && g.entry.folder === planned, g.entry && g.entry.folder);
+    }
+    check('the second one is _2', nfs[1].entry && nfs[1].entry.folder === cat + '/XMB_Need_2', nfs[1].entry && nfs[1].entry.folder);
+    const todo = X.games.filter(g => !g.entry && !g.orphan);
+    out.todo = todo.map(g => X.state[g.id].title);
+    D.runQueue(todo, 'make', 0, false);
+    await sleep(300);
+    await wait(() => !D.running && !D.queueState, 180000);
+    const tet = byFile('Tetris (World) (Rev 1).gb');
+    const row = [...document.querySelectorAll('#drawer .qr')].find(q => q.querySelector('.t').textContent === X.state[tet.id].title);
+    check('Make all: Tetris refused, every name taken, and said so', !tet.entry && !!row && /\bbad\b/.test(row.className) && /folder name/.test(row.textContent), row && row.textContent);
+    await D.scan();
+    const mine = X.games.filter(g => !g.orphan);
+    const missing = mine.filter(g => !g.entry && g.file !== tet.file).map(g => g.file);   // the scan made new game objects
+    check('after rescan: every game but Tetris has its own entry, Tetris none', missing.length === 0 && !byFile(tet.file).entry, missing);
+    const folders = mine.filter(g => g.entry).map(g => g.entry.folder.toLowerCase());
+    check('after rescan: no two games share a folder', new Set(folders).size === folders.length, folders);
+    const nf = nfs.map(g => byFile(g.file)).map(g => g.entry && g.entry.folder).sort();
+    check('Need for Speed: XMB_Need_f, _2, _3, _4', JSON.stringify(nf) === JSON.stringify(['', '_2', '_3', '_4'].map(s => cat + '/XMB_Need' + (s || '_f')).sort()), nf);
+    const pk = ['hacks/Pokemon MonoMyth v1.2.gba', 'GBC/Pokemon - Crystal Version (USA, Europe) (Rev 1).gbc'].map(r => X.games.find(g => g.launchRom === r)).map(g => g && g.entry && g.entry.folder).sort();
+    check('MonoMyth and Crystal: XMB_Pokemo and XMB_Poke_2', JSON.stringify(pk) === JSON.stringify([cat + '/XMB_Poke_2', cat + '/XMB_Pokemo'].sort()), pk);
+    out.games = summary();
+  }
+
+  async function gotwoboth() {
+    // a PSP Go with GBAdhoc on both storages: the Memory Stick (shown) has its own in CAT_Emu,
+    // and Tetris's entry there names PSP/GAME/GBAdhoc, which only the internal storage has.  The
+    // launcher (the entry's storage, then the other) starts that one (verifier r2, N3)
+    const X = window.XMB;
+    const tet = byFile('Tetris (World) (Rev 1).gb');
+    check('the Memory Stick shown, its GBAdhoc in CAT_Emu', X.storage.kind === 'ms0' && X.storage.gbadhoc === 'PSP/GAME/CAT_Emu/GBAdhoc', X.storage.kind + ' ' + X.storage.gbadhoc);
+    check('Tetris: its entry on the Memory Stick', tet && tet.entry && tet.entry.dev === X.storage.id && tet.entry.folder === 'XMB_Tetris', tet && tet.entry);
+    check("Tetris: in the XMB, not 'GBAdhoc moved' (found on the internal storage)", tet && tet.entry && !tet.entry.gbMoved && X.status(tet).key === 'inxmb', tet && X.status(tet));
     out.games = summary();
   }
 
@@ -306,7 +361,7 @@
     await stopAndCheck();
   }
 
-  const tests = { main, scanonly, makeone, updateone, nopsp, full, exists, unplug, category, gbmoved, collide, gotwo, online, onlinecgnat, onlinenoupnp };
+  const tests = { main, scanonly, makeone, updateone, nopsp, full, exists, unplug, category, gbmoved, collide, gotwo, dedupe, gotwoboth, online, onlinecgnat, onlinenoupnp };
   window.addEventListener('DOMContentLoaded', async () => {
     try {
       await wait(() => window.DESK && !window.DESK.ui.scanning && window.HOST, 60000);

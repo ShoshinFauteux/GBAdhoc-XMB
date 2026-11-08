@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""make_fakepsp.py DIR [--go] [--category NAME] [--app-category NAME]
+"""make_fakepsp.py DIR [--go] [--category NAME] [--app-category NAME] [--lib FILE]...
 -- a fake PSP for testing GBAdhoc XMB (no real games).
 
 DIR/PSP/GAME/GBAdhoc   a GBAdhoc install (a stand-in EBOOT.PBP titled "GBAdhoc")
@@ -14,6 +14,8 @@ DIR/PSP/GAME/GBAdhocXMB/custom   Golden Sun's own icon and background (custom fo
                      (NAME/OTHERAPP), which the app must leave alone too
 --app-category NAME  the XMB app in one: DIR/PSP/GAME/NAME/GBAdhocXMB, with its
                      EBOOT.PBP (titled "GBAdhoc XMB") and custom folder
+--lib FILE           (any number) one more placeholder GBA ROM, roms/lib/FILE: a No-Intro
+                     file name, recognised by its name (its header is no game's)
 The design's sample library: Emerald, Kirby, Mario Kart (in roms/racing),
 Golden Sun, two ROM hacks (roms/hacks), Crystal (GBC), Tetris (GB) and one
 ROM no list knows.  Existing entries are made by the test with xmbwrap."""
@@ -130,6 +132,11 @@ def main():
         "GB/Tetris (World) (Rev 1).gb": gb("TETRIS", False),
         "mygame_final2 (1).gba": gba("MYGAME", "ZQZQ"),
     }
+    for i, a in enumerate(sys.argv):
+        if a == "--lib" and i + 1 < len(sys.argv):
+            files["lib/" + sys.argv[i + 1]] = gba("PLACEHOLDER", "ZZZZ")
+    if "--lib" in sys.argv:
+        os.makedirs(os.path.join(roms, "lib"), exist_ok=True)
     for rel, data in files.items():
         open(os.path.join(roms, rel), "wb").write(data)
     open(os.path.join(roms, "Pokemon - Emerald Version (USA, Europe).sav"), "wb").write(b"\xff" * 131072)

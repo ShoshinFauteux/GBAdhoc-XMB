@@ -163,7 +163,7 @@
     else if (g.hack) note = `<div class="note info"><b>ROM hack</b> of "${esc(g.base)}": it has that game's code but not its No-Intro dump. Hero art is looked up by ROM name in GBAdhoc-heroart; box art may not exist (the base game's is shown as nearest).</div>`;
     else if (g.how === 'fuzzy') note = `<div class="note info"><b>Matched by name</b> to "${esc(g.nointro)}" (${g.confidence}%). If that is the wrong game, rename the ROM to its No-Intro name and rescan.</div>`;
     const sugg = [...new Set([g.shortTitle, g.title, g.file.replace(/\.[^.]+$/, '').replace(/\s*\([^)]*\)/g, '').trim()].filter(Boolean))].filter(t => t !== s.title).slice(0, 3);
-    const folder = g.entry ? g.entry.folder : X.folderFor(s.title);
+    const folder = g.entry ? g.entry.folder : X.folderPlanned(s.title, g);
     host.innerHTML = `<div class="sc">
       <div class="hd"><h2>${esc(s.title)}</h2><span class="x" title="Close">✕</span></div>
       ${note}
@@ -204,7 +204,7 @@
     const host = $('insp'); const t = X.state[g.id].title;
     const lab = host.querySelector('.xmbp-item.sel .xmbp-label'); if (lab) lab.textContent = t;
     host.querySelector('h2').textContent = t; const card = document.querySelector(`.card[data-id="${g.id}"] h3`); if (card) card.textContent = t;
-    const h = host.querySelector('#title-hint'); if (h) h.innerHTML = titleHint(t, g.entry ? g.entry.folder : X.folderFor(t));
+    const h = host.querySelector('#title-hint'); if (h) h.innerHTML = titleHint(t, g.entry ? g.entry.folder : X.folderPlanned(t, g));
   }
   function choiceHTML(g, which) {
     const s = X.state[g.id]; const v = which === 'icon' ? s.icon : s.bg;
@@ -294,7 +294,7 @@
     const dev = g.entry ? X.devOf(g) : X.storage.id;   // an update is written where the entry is (a PSP Go has two storages)
     if (X.freeMBOn(dev) * 1024 < X.ENTRY_KB) { dialog({ title: 'Not enough space on ' + X.whereOf(dev), sub: X.fmtMB(X.freeMBOn(dev)) + ' free on ' + X.whereOf(dev), body: `An entry needs about ${X.ENTRY_KB} KB: the launcher EBOOT, ICON0 and PIC1. Free some space and try again.`, buttons: [{ label: 'OK', cls: 'primary' }] }); return; }
     if (g.entry && !replace && !g.entry.romMoved && !g.entry.gbMoved) { dialog({ title: 'Replace the existing entry?', sub: `PSP/GAME/${g.entry.folder}/ · made ${g.entry.made}`, body: `"${esc(g.entry.title)}" will be rewritten with the title, icon and background shown. The game's saves and settings are untouched: they belong to GBAdhoc, not to the entry.`, buttons: [{ label: 'Replace', cls: 'primary', action: () => makeFlow(g, true) }, { label: 'Keep it' }] }); return; }
-    const d = dialog({ title: g.entry ? 'Updating entry' : 'Making entry', sub: X.whereOf(dev) + '/PSP/GAME/' + (g.entry ? g.entry.folder : X.folderFor(s.title)) + ' · ' + s.title, body: '', buttons: [], dismiss: false });
+    const d = dialog({ title: g.entry ? 'Updating entry' : 'Making entry', sub: X.whereOf(dev) + '/PSP/GAME/' + (g.entry ? g.entry.folder : X.folderPlanned(s.title, g)) + ' · ' + s.title, body: '', buttons: [], dismiss: false });
     const steps = [];
     running = true;
     (async () => {
@@ -382,7 +382,7 @@
         const r = await X.makeEntry(it.g, null, { replace: true });
         if (r.ok) { it.st = X.hasIcon(it.g) ? 'ok' : 'warn'; it.msg = X.hasIcon(it.g) ? 'Made' : `Made with a title card (${it.note || 'no art'})`; }
         else if (r.code === 'disconnected') { it.st = 'bad'; it.msg = 'PSP disconnected'; unplugged = it; X.scenario.pspDisconnected = true; }
-        else { it.st = 'bad'; it.msg = r.code === 'nospace' ? 'Not enough space' : r.code === 'exists' ? 'Another folder has this name' : (r.steps[r.steps.length - 1] || {}).msg || r.code; if (r.code === 'nospace') stop = true; }
+        else { it.st = 'bad'; it.msg = r.code === 'nospace' ? 'Not enough space' : r.code === 'exists' ? (it.g.entry ? 'Another folder has this name' : 'Every folder name for it is taken') : (r.steps[r.steps.length - 1] || {}).msg || r.code; if (r.code === 'nospace') stop = true; }
         render(); paint(false);
       }
     }

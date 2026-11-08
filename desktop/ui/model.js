@@ -442,13 +442,32 @@ ${text}
   function categoryOf(gbadhoc) { const m = /^PSP\/GAME\/([^/]+)\/[^/]+$/i.exec(gbadhoc || ''); return m ? m[1] : ''; }
   // A new entry goes beside GBAdhoc: in its category when it is in one. There the name fits
   // <category>/<name> in 30 characters, Categories Lite's folder mode (shared/xw_core.h xw_folder_cap).
+  function folderCap(cat) { return cat ? Math.max(8, 30 - new TextEncoder().encode(cat).length) : 40; }
   function folderFor(title) {
     let leaf = 'XMB_' + (title.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 24).replace(/_+$/, '') || 'game');
     const cat = categoryOf(storage.gbadhoc);
     if (!cat) return leaf;
-    const cap = Math.max(8, 30 - new TextEncoder().encode(cat).length);
+    const cap = folderCap(cat);
     if (leaf.length > cap) leaf = leaf.slice(0, cap).replace(/_+$/, '');
     return cat + '/' + leaf;
+  }
+  // The name above is the one asked for; the host makes the first free of it, <name>_2 ... _99,
+  // each cut to the cap with its suffix kept (desktop/psp.c psp_make, shared/xw_core.c
+  // xw_folder_unique: the PSP app's rule too), so names cut short for a category never land on
+  // another game's entry.  For the hints: the folder it will most likely get, from the entries
+  // known here on this storage (another program's folder of that name only the host sees).
+  function folderPlanned(title, g) {
+    const want = folderFor(title), sl = want.lastIndexOf('/');
+    const cat = sl < 0 ? '' : want.slice(0, sl), name = want.slice(sl + 1), cap = folderCap(cat);
+    const taken = new Set(games.filter(x => x.entry && x !== g && devOf(x) === storage.id).map(x => x.entry.folder.toLowerCase()));
+    for (let k = 1; k <= 99; k++) {
+      const sfx = k > 1 ? '_' + k : '';
+      let n = name.length;
+      if (n + sfx.length > cap) { n = cap > sfx.length + 1 ? cap - sfx.length : 1; while (n > 1 && name[n - 1] === '_') n--; }
+      const f = (cat ? cat + '/' : '') + name.slice(0, n) + sfx;
+      if (!taken.has(f.toLowerCase())) return f;
+    }
+    return want;
   }
 
   // ---------- the entry store ----------
@@ -479,8 +498,10 @@ ${text}
       if (s.bg.kind === 'scraped' && s.bg.path) keep.push({ src: s.bg.path, dst: 'hero/' + g.stem + '.png' });
     }
     try {
+      // replace only for an update (opts.replace is the go-ahead checked above): a new entry is
+      // never written over a folder that is there, the host takes the next free name
       const r = await H.call('make', { dev, gbDev: storage.id, folder, title: s.title.trim(), rom: g.launchRom, gbadhoc: storage.gbadhoc,
-        icon, pic, replace: !!g.entry || !!opts.replace, keep }, (p) => step({ msg: p.msg, ok: p.ok, warn: p.warn }));
+        icon, pic, replace: !!g.entry, keep }, (p) => step({ msg: p.msg, ok: p.ok, warn: p.warn }));
       g.entry = { title: s.title.trim(), folder: r.folder, dir: r.dir, dev: r.dev || dev, made: 'today', icon: 'entry', iconUrl: null, picUrl: null,
         rom: g.launchRom, launcher: true, gbWas: r.gbadhoc || storage.gbadhoc };
       if (g.orphan) g.orphan = false;
@@ -607,5 +628,5 @@ ${text}
 
   window.XMB = { scenario, games, state, pictures, customs, FITS, fitName, onComposed: null, storage, prefs, get devices() { return devices; }, freeMB, fmtMB, ENTRY_KB, titleCard, iconSrc, bgSrc,
     iconHTML, hasIcon, fitLabel, sourceLabel, status, fetchArt, applyFetch, makeEntry, removeEntry, repairEntry, scan, refreshDevice,
-    pickDevice, setDevice, netStatus, delay, xmbPreview, injectPreviewCSS, savePrefs, where, whereOf, devOf, freeMBOn, folderFor, categoryOf, composeIcon, composePic, freshState };
+    pickDevice, setDevice, netStatus, delay, xmbPreview, injectPreviewCSS, savePrefs, where, whereOf, devOf, freeMBOn, folderFor, folderPlanned, categoryOf, composeIcon, composePic, freshState };
 })();

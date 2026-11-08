@@ -11,17 +11,21 @@
 #   move       unplugged after the write, before the move: next scan finishes it
 #   move-update  the same while updating an entry: the next scan finishes the swap
 #   full       0 MB free: refused, banner, buttons off
-#   exists     another program owns the folder name: never replaced
+#   exists     another program owns the folder name: never replaced, the entry takes _2
 #   nopsp      no PSP: the waiting screen
 #   go         a PSP Go's internal storage (ef0:)
 #   cat-*      Categories Lite (GitHub issue #1): GBAdhoc, the app and entries in category
 #              folders, CAT_ / no prefix / sorted; make, update and remove there
 #   catmove, cateboot  the unplug cases, writing into a category
 #   gbmoved    entries made, then GBAdhoc moved into a category
-#   collide    a category folder with an entry's name: read, never written into
+#   collide    a category folder with an entry's name: read, never written into (_2)
+#   dedupe     names cut for a category collide: the Make button and Make all give each game
+#              its own folder (_2, _3 ...), never another game's; all 99 names taken: refused
 #   gotwo      a PSP Go: GBAdhoc on ef0: in a category, entries on ms0: (in a category, and one
 #              made before GBAdhoc moved): updated and removed there, never copied to ef0:
 #   gotwo-move that Go, unplugged while updating ms0:'s entry: the next scan finishes it on ms0:
+#   gotwo-both a Go with GBAdhoc on both storages: an entry naming the other storage's GBAdhoc
+#              is in the XMB, not "GBAdhoc moved" (the launcher starts that one)
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 EXE="$HERE/dist/GBAdhoc-XMB.exe"
@@ -140,7 +144,10 @@ echo "== exists: another program's folder"
 fresh exists
 mkdir -p "$CARD/PSP/GAME/XMB_Golden_Sun" && cp "$CARD/PSP/GAME/SOMEAPP/EBOOT.PBP" "$CARD/PSP/GAME/XMB_Golden_Sun/"
 app exists exists && result "$OUT/exists.json"
-cmp -s "$CARD/PSP/GAME/SOMEAPP/EBOOT.PBP" "$CARD/PSP/GAME/XMB_Golden_Sun/EBOOT.PBP" || { echo "FAIL: the other program was touched"; rc=1; }
+cmp -s "$CARD/PSP/GAME/SOMEAPP/EBOOT.PBP" "$CARD/PSP/GAME/XMB_Golden_Sun/EBOOT.PBP" && [ ! -e "$CARD/PSP/GAME/XMB_Golden_Sun/launch.ini" ] || { echo "FAIL: the other program was touched"; rc=1; }
+echo '{"folders": ["XMB_Golden_Sun_2"], "absent": ["XMB_Golden_Sun"], "romMissing": ["XMB_Mario_Kart_Super_Circuit"],
+ "XMB_Golden_Sun_2": {"rom": "Golden Sun (USA, Europe).gba"}}' > "$OUT/exists-expect.json"
+cardcheck "$OUT/exists-expect.json"
 
 echo "== nopsp: nothing connected"
 app nopsp nopsp "$OUT/no-such-psp" && result "$OUT/nopsp.json"
@@ -214,7 +221,7 @@ mkdir -p "$CARD/PSP/GAME/XMB_Golden_Sun/SOMEGAME" && cp "$CARD/PSP/GAME/SOMEAPP/
 app collide collide && result "$OUT/collide.json"
 cmp -s "$CARD/PSP/GAME/SOMEAPP/EBOOT.PBP" "$CARD/PSP/GAME/XMB_Golden_Sun/SOMEGAME/EBOOT.PBP" || { echo "FAIL: the homebrew in the category was touched"; rc=1; }
 [ -e "$CARD/PSP/GAME/XMB_Golden_Sun/EBOOT.PBP" ] || [ -e "$CARD/PSP/GAME/XMB_Golden_Sun/launch.ini" ] && { echo "FAIL: the category was written into"; rc=1; }
-echo '{"folders": ["XMB_Pokemon_Emerald"], "absent": ["XMB_Golden_Sun", "XMB_Golden_Sun/XMB_Tetris"], "romMissing": ["XMB_Mario_Kart_Super_Circuit"]}' > "$OUT/collide-expect.json"
+echo '{"folders": ["XMB_Pokemon_Emerald", "XMB_Golden_Sun_2"], "absent": ["XMB_Golden_Sun", "XMB_Golden_Sun/XMB_Tetris"], "romMissing": ["XMB_Mario_Kart_Super_Circuit"]}' > "$OUT/collide-expect.json"
 cardcheck "$OUT/collide-expect.json"
 
 echo "== gotwo: a PSP Go, GBAdhoc in a category on the internal storage, entries on the Memory Stick:"
@@ -255,6 +262,31 @@ CARD="$MS0"; cat > "$OUT/gotwomove-expect.json" <<JSON
  "XMB_Tetris": {"gbadhoc": "PSP/GAME/CAT_Emu/GBAdhoc"}}
 JSON
 cardcheck "$OUT/gotwomove-expect.json"
+
+echo "== dedupe: GBAdhoc in a 20-byte category (names cut to 10): games whose names start alike each get"
+echo "   their own folder (_2, _3 ...) from the Make button and Make all; Tetris's 99 names taken: refused"
+C="CAT_Game Boy Advance"
+fresh dedupe --category "$C" --lib "Need for Speed - Carbon - Own the City (USA, Europe) (En,Fr,De,Es,It).gba" \
+  --lib "Need for Speed - Most Wanted (USA, Europe) (En,Fr,De,It).gba" --lib "Need for Speed - Underground (USA, Europe) (En,Fr,De,It).gba" \
+  --lib "Need for Speed - Underground 2 (USA, Europe) (En,Fr,De,It).gba"
+D="$CARD/PSP/GAME/$C"
+mkdir -p "$D/XMB_Tetris"; for k in $(seq 2 9); do mkdir -p "$D/XMB_Tetr_$k"; done; for k in $(seq 10 99); do mkdir -p "$D/XMB_Tet_$k"; done
+app dedupe "dedupe&cat=CAT_Game%20Boy%20Advance" && result "$OUT/dedupe.json"
+n=$(ls "$D"/XMB_Tet*/launch.ini 2>/dev/null | wc -l); [ "$n" = 0 ] || { echo "FAIL: $n of Tetris's taken folders written into"; rc=1; }
+cat > "$OUT/dedupe-expect.json" <<EOF
+{"folders": ["$C/XMB_Need_f", "$C/XMB_Need_2", "$C/XMB_Need_3", "$C/XMB_Need_4", "$C/XMB_Pokemo", "$C/XMB_Poke_2",
+             "$C/XMB_Pokemon_Emerald", "$C/XMB_Kirby", "$C/XMB_Golden", "$C/XMB_Fire_E", "XMB_Mario_Kart_Super_Circuit"],
+ "absent": ["$C/XMB_Tetris"], "romMissing": ["XMB_Mario_Kart_Super_Circuit"]}
+EOF
+cardcheck "$OUT/dedupe-expect.json"
+
+echo "== gotwo-both: a PSP Go with GBAdhoc on both storages; the Memory Stick's entry names the internal one's"
+MS0="$OUT/gotwoboth-ms0"; EF0="$OUT/gotwoboth-ef0"; rm -rf "$MS0" "$EF0"
+$PY "$HERE/tests/make_fakepsp.py" "$MS0" --category CAT_Emu >/dev/null
+$PY "$HERE/tests/make_fakepsp.py" "$EF0" --go >/dev/null
+"$HERE/dist/xmbwrap.exe" --root "$MS0" --rom "GB/Tetris (World) (Rev 1).gb" --gbadhoc PSP/GAME/GBAdhoc \
+   --title "Tetris" --folder XMB_Tetris --no-art >/dev/null || { echo "FAIL: xmbwrap on the Memory Stick"; rc=1; }
+app gotwoboth gotwoboth "$MS0,go" "$EF0,ef0,go" && result "$OUT/gotwoboth.json"
 
 [ $rc = 0 ] && echo "ALL PASS" || echo "FAILED"
 exit $rc
