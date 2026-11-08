@@ -17,7 +17,8 @@ echo "== launcher"
 docker run --rm -v "$MNT":/build -w /build/launcher pspdev/pspdev make
 # The PSP app embeds the launcher as a committed header; say so if it is stale.
 PY=python3; for c in python3 python py; do "$c" -c "" </dev/null >/dev/null 2>&1 && { PY=$c; break; }; done
-if ! $PY "$HERE/tools/check_launcher_header.py" "$HERE/launcher/EBOOT.PBP" "$HERE/psp/gen/launcher_pbp.h"; then
+# $MNT: with MSYS_NO_PATHCONV=1 a Windows python cannot open Git Bash's /c/... paths
+if ! $PY "$MNT/tools/check_launcher_header.py" "$MNT/launcher/EBOOT.PBP" "$MNT/psp/gen/launcher_pbp.h"; then
   echo "note: psp/gen/launcher_pbp.h differs from launcher/EBOOT.PBP;"
   echo "      run 'python tools/embed_launcher.py' in psp/ and commit it"
 fi
