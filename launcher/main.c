@@ -62,6 +62,25 @@ static int gbadhoc_in(const char *dir, char *eboot, size_t cap)
    return sceIoGetstat(p, &st) >= 0 && FIO_S_ISDIR(st.st_mode);
 }
 
+/* PSP/GAME/<name> is a folder to look inside, the rule every part uses
+ * (shared/xw_core.h, xw_is_container): its name starts with CAT_ (any case),
+ * or it is not a game -- no EBOOT.PBP, PARAM.PBP or PBOOT.PBP in it, Categories
+ * Lite's own test.  Never inside a game folder. */
+static int is_container(const char *base, const char *name)
+{
+   static const char *pbp[] = { "EBOOT.PBP", "PARAM.PBP", "PBOOT.PBP" };
+   char p[PATH_CAP];
+   SceIoStat st;
+   int i;
+   if (strncasecmp(name, "CAT_", 4) == 0)
+      return 1;
+   for (i = 0; i < 3; i++)
+      if (snprintf(p, sizeof(p), "%s/%s/%s", base, name, pbp[i]) >= (int)sizeof(p) ||
+          sceIoGetstat(p, &st) >= 0)
+         return 0;
+   return 1;
+}
+
 /* GBAdhoc's folder `name` in <dev>/PSP/GAME, or one folder down (see the top
  * of this file).  1 = found, `eboot` set. */
 static int search(const char *dev, const char *name, char *eboot, size_t cap)
@@ -81,9 +100,10 @@ static int search(const char *dev, const char *name, char *eboot, size_t cap)
    memset(&e, 0, sizeof(e));
    while (!found && sceIoDread(d, &e) > 0)
    {
+      /* the folder rule only for a match, so a miss costs one stat as before */
       if (e.d_name[0] != '.' && FIO_S_ISDIR(e.d_stat.st_mode) &&
           snprintf(dir, sizeof(dir), "%s/%s/%s", base, e.d_name, name) < (int)sizeof(dir))
-         found = gbadhoc_in(dir, eboot, cap);
+         found = gbadhoc_in(dir, eboot, cap) && is_container(base, e.d_name);
       memset(&e, 0, sizeof(e));
    }
    sceIoDclose(d);
@@ -131,6 +151,20 @@ static void fail(const char *what, const char *detail)
 {
    SceCtrlData pad;
    int i;
+#ifdef XMB_DEMO
+   {
+      /* DEMO only (tests): what was said, for launcher/tests/test_launch.sh */
+      SceUID fd = sceIoOpen("ms0:/launcher_fail.txt", PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+      if (fd >= 0)
+      {
+         sceIoWrite(fd, what, strlen(what));
+         sceIoWrite(fd, "\n", 1);
+         if (detail)
+            sceIoWrite(fd, detail, strlen(detail));
+         sceIoClose(fd);
+      }
+   }
+#endif
    pspDebugScreenInit();
    pspDebugScreenSetXY(2, 4);
    pspDebugScreenPrintf("GBAdhoc launcher\n\n  %s\n\n  %s\n\n"
@@ -159,6 +193,11 @@ int main(int argc, char *argv[])
    int fd, n, rc;
    size_t a;
 
+#ifdef XMB_GO_SIM
+   self = go_sim_self(self);     /* tests only: shared/tests/psp_go_sim.h */
+   slash = strrchr(self, '/');
+   colon = strchr(self, ':');
+#endif
    /* This entry's folder and device ("ms0:" / "ef0:"). */
    snprintf(dir, sizeof(dir), "%.*s", slash ? (int)(slash - self) : 0, self);
    snprintf(dev, sizeof(dev), "%.*s", colon ? (int)(colon - self + 1) : 0, self);
