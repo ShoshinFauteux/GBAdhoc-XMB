@@ -1,6 +1,7 @@
 /* xw_cli.c -- xmbwrap on the command line (issue #29, docs/XMB-LAUNCH.md).
  *
  *   xmbwrap --rom-file G:/PSP/GAME/GBAdhoc/roms/Game.gba [options]
+ *   xmbwrap --rom-file G:/PSP/GAME/CAT_Emu/GBAdhoc/roms/Game.gba [options]
  *   xmbwrap --root G:/ --rom Game.gba [options]
  *
  *   --title T        XMB title (default: the ROM's name)
@@ -8,7 +9,8 @@
  *   --background IMG background art (default: GBAdhoc's hero art, if any)
  *   --no-art         no icon or background
  *   --gbadhoc DIR    GBAdhoc's folder (default: inferred, or PSP/GAME/GBAdhoc)
- *   --folder NAME    the entry's folder under PSP/GAME (default: from the title)
+ *   --folder NAME    the entry's folder under PSP/GAME, or CATEGORY/NAME in a
+ *                    Categories Lite category (default: from the title)
  *   --template PBP   the launcher EBOOT.PBP (default: the one built in) */
 #include "xw_core.h"
 #include <stdio.h>
@@ -21,10 +23,10 @@
 static void usage(void)
 {
    fprintf(stderr,
-      "usage: xmbwrap --rom-file <card>/PSP/GAME/<GBAdhoc>/roms/<game> [options]\n"
+      "usage: xmbwrap --rom-file <card>/PSP/GAME/[<category>/]<GBAdhoc>/roms/<game> [options]\n"
       "       xmbwrap --root <card> --rom <game relative to roms/> [options]\n"
       "  --title T  --icon IMG  --background IMG  --no-art\n"
-      "  --gbadhoc PSP/GAME/GBAdhoc  --folder NAME  --template EBOOT.PBP\n");
+      "  --gbadhoc PSP/GAME/GBAdhoc  --folder [CATEGORY/]NAME  --template EBOOT.PBP\n");
 }
 
 static int run(int argc, char **argv);

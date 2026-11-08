@@ -18,6 +18,15 @@
  *            on the other one, so an entry on a PSP Go's internal storage can
  *            start GBAdhoc on its Memory Stick and the other way round.
  *
+ * GBAdhoc moved (GitHub issue #1): when it is not where launch.ini says, its
+ * folder name (the last part of `gbadhoc`) is looked for in PSP/GAME and one
+ * folder down, PSP/GAME/<folder>/<name> -- a Categories Lite category such as
+ * PSP/GAME/CAT_Emulators/GBAdhoc -- on the same device first, then the other.
+ * A folder counts when it holds EBOOT.PBP and roms/ (never an entry: those
+ * have no roms/).  So moving GBAdhoc into a category, out of one, or to
+ * another, keeps every entry working; the entry makers rewrite the path when
+ * the entry is next updated.
+ *
  * Launching: the firmware has a different launch call per device, and on CFW
  * an EBOOT must be started the way the firmware starts it (GBAdhoc's own
  * relaunch_eboot does the same): Ms2 for the Memory Stick, Ef2 for ef0:. */
@@ -39,6 +48,46 @@ static int file_exists(const char *path)
 {
    SceIoStat st;
    return sceIoGetstat(path, &st) >= 0 && !FIO_S_ISDIR(st.st_mode);
+}
+
+/* <dir> is a GBAdhoc to start: EBOOT.PBP and roms/ in it.  `eboot` gets the
+ * EBOOT's path. */
+static int gbadhoc_in(const char *dir, char *eboot, size_t cap)
+{
+   char p[PATH_CAP];
+   SceIoStat st;
+   if (snprintf(eboot, cap, "%s/EBOOT.PBP", dir) >= (int)cap || !file_exists(eboot) ||
+       snprintf(p, sizeof(p), "%s/roms", dir) >= (int)sizeof(p))
+      return 0;
+   return sceIoGetstat(p, &st) >= 0 && FIO_S_ISDIR(st.st_mode);
+}
+
+/* GBAdhoc's folder `name` in <dev>/PSP/GAME, or one folder down (see the top
+ * of this file).  1 = found, `eboot` set. */
+static int search(const char *dev, const char *name, char *eboot, size_t cap)
+{
+   char base[16], dir[PATH_CAP];
+   SceIoDirent e;
+   SceUID d;
+   int found;
+   snprintf(base, sizeof(base), "%s/PSP/GAME", dev);
+   if (snprintf(dir, sizeof(dir), "%s/%s", base, name) < (int)sizeof(dir) &&
+       gbadhoc_in(dir, eboot, cap))
+      return 1;
+   d = sceIoDopen(base);
+   if (d < 0)
+      return 0;
+   found = 0;
+   memset(&e, 0, sizeof(e));
+   while (!found && sceIoDread(d, &e) > 0)
+   {
+      if (e.d_name[0] != '.' && FIO_S_ISDIR(e.d_stat.st_mode) &&
+          snprintf(dir, sizeof(dir), "%s/%s/%s", base, e.d_name, name) < (int)sizeof(dir))
+         found = gbadhoc_in(dir, eboot, cap);
+      memset(&e, 0, sizeof(e));
+   }
+   sceIoDclose(d);
+   return found;
 }
 
 /* `key = value` from an ini held in memory; trims spaces and a trailing \r. */
@@ -102,6 +151,7 @@ int main(int argc, char *argv[])
 {
    static char ini[2048], dir[PATH_CAP], dev[8], rom[PATH_CAP], gb[PATH_CAP];
    static char eboot[PATH_CAP], romcheck[PATH_CAP * 2], args[PATH_CAP * 3];
+   static char leaf[PATH_CAP], first_dev[8];
    struct SceKernelLoadExecVSHParam param;
    const char *self = (argc > 0 && argv && argv[0]) ? argv[0] : "ms0:/";
    const char *slash = strrchr(self, '/'), *colon = strchr(self, ':');
@@ -127,31 +177,57 @@ int main(int argc, char *argv[])
    if (ini_get(ini, "gbadhoc", gb, sizeof(gb)) != 0 || !gb[0])
       snprintf(gb, sizeof(gb), "PSP/GAME/GBAdhoc");
 
-   /* Where GBAdhoc is: as given, or on this device, then the other one. */
+   /* Where GBAdhoc is: as given, or on this device, then the other one;
+    * else, moved, its folder name in PSP/GAME or a category folder. */
    eboot[0] = '\0';
-   if (strchr(gb, ':'))
    {
+      const char *first = dev, *other, *name, *end;
       size_t l = strlen(gb);
-      if (l > 4 && strcasecmp(gb + l - 4, ".PBP") == 0)
-         snprintf(eboot, sizeof(eboot), "%s", gb);
-      else
-         snprintf(eboot, sizeof(eboot), "%s/EBOOT.PBP", gb);
-      if (!file_exists(eboot))
-         fail("GBAdhoc is not where launch.ini says.", eboot);
-   }
-   else
-   {
-      const char *other = strcasecmp(dev, "ef0:") == 0 ? "ms0:" : "ef0:";
-      snprintf(eboot, sizeof(eboot), "%s/%s/EBOOT.PBP", dev, gb);
-      if (!file_exists(eboot))
+      int found;
+      if (strchr(gb, ':'))
       {
-         snprintf(eboot, sizeof(eboot), "%s/%s/EBOOT.PBP", other, gb);
-         if (!file_exists(eboot))
+         snprintf(first_dev, sizeof(first_dev), "%.*s", (int)(strchr(gb, ':') - gb + 1), gb);
+         first = first_dev;
+         if (l > 4 && strcasecmp(gb + l - 4, ".PBP") == 0)
+            snprintf(eboot, sizeof(eboot), "%s", gb);
+         else
+            snprintf(eboot, sizeof(eboot), "%s/EBOOT.PBP", gb);
+         found = file_exists(eboot);
+         other = strcasecmp(first, "ef0:") == 0 ? "ms0:" : "ef0:";
+      }
+      else
+      {
+         other = strcasecmp(dev, "ef0:") == 0 ? "ms0:" : "ef0:";
+         snprintf(eboot, sizeof(eboot), "%s/%s/EBOOT.PBP", dev, gb);
+         found = file_exists(eboot);
+         if (!found)
          {
-            snprintf(path, sizeof(path), "%s/%s", dev, gb);
-            fail("GBAdhoc was not found. Install it, or fix `gbadhoc` in launch.ini.",
-                 path);
+            snprintf(eboot, sizeof(eboot), "%s/%s/EBOOT.PBP", other, gb);
+            found = file_exists(eboot);
          }
+      }
+      if (!found)
+      {
+         /* the folder's own name: "PSP/GAME/CAT_x/GBAdhoc" -> "GBAdhoc" */
+         end = gb + l;
+         if (l > 4 && strcasecmp(gb + l - 4, ".PBP") == 0)
+            while (end > gb && end[-1] != '/')
+               end--;
+         while (end > gb && end[-1] == '/')
+            end--;
+         name = end;
+         while (name > gb && name[-1] != '/' && name[-1] != ':')
+            name--;
+         snprintf(leaf, sizeof(leaf), "%.*s", (int)(end - name), name);
+         found = leaf[0] && (search(first, leaf, eboot, sizeof(eboot)) ||
+                             search(other, leaf, eboot, sizeof(eboot)));
+      }
+      if (!found)
+      {
+         snprintf(path, sizeof(path), "%s%s%s", strchr(gb, ':') ? "" : dev,
+                  strchr(gb, ':') ? "" : "/", gb);
+         fail("GBAdhoc was not found, in PSP/GAME or a category folder.\n"
+              "  Install it, or fix `gbadhoc` in launch.ini.", path);
       }
    }
 

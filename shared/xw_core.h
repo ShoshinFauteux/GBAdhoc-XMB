@@ -8,7 +8,8 @@
  *               a PARAM.SFO with the entry's title, ICON0 (144x80) and PIC1
  *               (480x272) made from the chosen art;
  *   launch.ini  which ROM (relative to GBAdhoc's roms/) and where GBAdhoc is.
- * No ROM goes into an entry. */
+ * No ROM goes into an entry.  <folder> may be <category>/<name>: see
+ * "PSP/GAME and Categories Lite" below. */
 #ifndef XW_CORE_H
 #define XW_CORE_H
 
@@ -60,12 +61,14 @@ typedef struct
    const char *icon_image;   /* NULL = no ICON0 (the XMB's default) */
    const char *bg_image;     /* NULL = no PIC1 */
    const char *root;         /* the card's root ("G:/", "/mnt/psp") */
-   const char *folder;       /* NULL = from the title */
+   const char *folder;       /* under PSP/GAME, "<name>" or "<category>/<name>";
+                                NULL = from the title */
 } xw_entry;
 
-/* A ROM picked on the PSP's card (".../PSP/GAME/<gbadhoc>/roms/<rel>"):
- * the card's root, GBAdhoc's folder ("PSP/GAME/<gbadhoc>") and the ROM
- * relative to roms/.  0 = it is inside a GBAdhoc install; -1 = it is not. */
+/* A ROM picked on the PSP's card (".../PSP/GAME/<gbadhoc>/roms/<rel>", or
+ * one category down, ".../PSP/GAME/<category>/<gbadhoc>/roms/<rel>"): the
+ * card's root, GBAdhoc's folder ("PSP/GAME/[<category>/]<gbadhoc>") and the
+ * ROM relative to roms/.  0 = it is inside a GBAdhoc install; -1 = not. */
 int xw_infer(const char *rom_path, char *root, size_t root_cap, char *gbadhoc,
              size_t gb_cap, char *rel, size_t rel_cap);
 
@@ -83,8 +86,9 @@ void xw_default_art(const char *install, const char *rom_rel, char *hero,
 /* A title from a ROM file name: the stem, "(USA)"-style tags kept. */
 void xw_title_from_rom(const char *rom_rel, char *out, size_t cap);
 
-/* Write PSP/GAME/<folder>/{EBOOT.PBP,launch.ini} under entry->root.  On
- * success `made` holds the folder written.  On failure `err` says why. */
+/* Write PSP/GAME/<folder>/{EBOOT.PBP,launch.ini} under entry->root (a
+ * category folder is made if missing).  On success `made` holds the folder
+ * written.  On failure `err` says why. */
 int xw_make_entry(const xw_entry *e, char *made, size_t made_cap, char *err,
                   size_t err_cap);
 
@@ -133,5 +137,43 @@ int xw_pbp_section_file(const char *pbp_path, int sect, xw_buf *out);
 
 /* CRC-32 (the zlib/No-Intro one); start with crc = 0. */
 unsigned long xw_crc32(unsigned long crc, const void *data, size_t len);
+
+/* ---- PSP/GAME and Categories Lite (GitHub issue #1) --------------------
+ * Categories Lite (codestation/gclite) groups the XMB's games by the folders
+ * directly in PSP/GAME.  A folder there that is not a game (it holds no
+ * EBOOT.PBP, PARAM.PBP or PBOOT.PBP) is a category; with the plugin's
+ * prefix option on, a folder named CAT_<name> is one (v1.6's sort option
+ * only hides two characters after it: CAT_01Name).  The games inside are
+ * real folders, PSP/GAME/<category>/<game>/EBOOT.PBP: the plugin changes
+ * what the XMB lists, never the paths homebrew, the launcher or Windows see.
+ * So GBAdhoc and entries are looked for in PSP/GAME and one folder down, in
+ * each folder xw_is_container() accepts: every mode of the plugin, from the
+ * card alone (its settings are never read).  Never deeper (the plugin has
+ * one level) and never inside a game folder (GBAdhoc's roms/, an entry). */
+
+/* PSP/GAME/<name> is looked inside: its name starts with CAT_ (any case),
+ * or `is_game` is 0 (no EBOOT.PBP, PARAM.PBP or PBOOT.PBP in it). */
+int xw_is_container(const char *name, int is_game);
+
+/* The category of a path under PSP/GAME: "CAT_Emu" for "PSP/GAME/CAT_Emu/
+ * GBAdhoc" or "CAT_Emu/XMB_x", "" for "PSP/GAME/GBAdhoc" or "XMB_x". */
+void xw_category_of(const char *path, char *out, size_t cap);
+
+/* The longest entry folder name to make in `category` ("" = the top of
+ * PSP/GAME): 32 at the top; in a category 30 - strlen(category), as
+ * Categories Lite's folder mode lists <category>/<name> only up to 30
+ * characters (its readme); never below 8. */
+size_t xw_folder_cap(const char *category);
+
+/* 0 when an entry may be written to PSP/GAME/<folder>: "<name>" or
+ * "<category>/<name>", no "." or ".." part, no other separator. */
+int xw_folder_ok(const char *folder);
+
+/* GBAdhoc keeps its own folder, argv[0] up to the last '/' with the device
+ * ("ms0:/PSP/GAME/GBAdhoc"), in 128 bytes (main_psp.c g_dir_base) and runs
+ * from a default folder when it is longer: entries are refused for such an
+ * install.  1 = "ms0:/" + gbadhoc fits. */
+#define XW_GBADHOC_DIR_MAX 127
+int xw_gbadhoc_path_ok(const char *gbadhoc);
 
 #endif
