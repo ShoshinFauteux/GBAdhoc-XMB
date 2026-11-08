@@ -29,7 +29,7 @@ if [ "$KEEP" != keep ] || [ ! -d "$MS" ]; then
 fi
 mkdir -p "$GAME"
 rm -rf "$GAME/log"
-cp "$APP/EBOOT.PBP" "$GAME/EBOOT.PBP"
+cp "${XMB_APP_EBOOT:-$APP/EBOOT.PBP}" "$GAME/EBOOT.PBP"   # XMB_APP_EBOOT: another build (tests)
 printf 'script = %s\n' "$SCRIPT" > "$GAME/xmbapp-harness.ini"
 WLAN=True; [ "$OFFLINE" = offline ] && WLAN=False
 cat > "$MS/PSP/SYSTEM/ppsspp.ini" <<EOF

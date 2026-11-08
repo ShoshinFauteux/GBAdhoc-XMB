@@ -225,11 +225,16 @@ static void wdirent_reset(SceIoDirent *e)
 /* The name a folder opens by: d_name (with the long name's case), or for a
  * name that is not ASCII the long name if it opens, else its 8.3 name
  * (text_fold.h; GitHub issue #19).  A static buffer. */
+static size_t s_wname_bytes;   /* the last name's long form, in UTF-8 bytes */
+
 static const char *wdirent_name(const char *parent, const char *d_name)
 {
    static char dl[1024], ds[13], p[PATHCAP];
    s_wfat.raw[FAT_PRIV_BYTES - 1] = 0;
    fat_private_names(s_wfat.raw, d_name, &s_wfat_layout, dl, sizeof(dl), ds, sizeof(ds));
+   /* the longest of the names the card gives: what Categories Lite measures is the long
+    * name (a non-ASCII letter at least two bytes), never the 8.3 one opened below */
+   s_wname_bytes = strlen(dl) > strlen(d_name) ? strlen(dl) : strlen(d_name);
    if (text_is_ascii(d_name))
       return dl[0] && text_is_ascii(dl) && ieq_str(dl, d_name) ? dl : d_name;
    if (dl[0] && snprintf(p, sizeof(p), "%s/%s", parent, dl) < (int)sizeof(p) && dir_exists(p))
@@ -239,9 +244,55 @@ static const char *wdirent_name(const char *parent, const char *d_name)
    return ds[0] ? ds : d_name;
 }
 
+/* Which folders at the top of PSP/GAME are categories, kept from one walk to the next
+ * until the next scan (model_find_install): the install walk, the entry walk and the
+ * entry walks after every make and remove in a batch then test each folder once (a
+ * make or a remove never turns a game folder into a category or back). */
+#define TOP_MAX 512
+#define TOP_POOL 16384
+static struct
+{
+   char pool[TOP_POOL];
+   unsigned short off[TOP_MAX];
+   unsigned char cat[TOP_MAX];
+   int n, used;
+} s_top[2];
+
+static int s_long_logged;     /* "too long" log lines this scan (at most 8) */
+
+static void top_reset(void)
+{
+   s_top[0].n = s_top[0].used = s_top[1].n = s_top[1].used = 0;
+   s_long_logged = 0;
+}
+
+/* 1 = a category, 0 = not; tested (and kept) the first time */
+static int top_is_category(const char *dev, const char *name, const char *dir)
+{
+   int d = strcmp(dev, "ef0:") == 0, k, cat;
+   size_t len = strlen(name) + 1;
+   for (k = 0; k < s_top[d].n; k++)
+      if (strcmp(s_top[d].pool + s_top[d].off[k], name) == 0)
+         return s_top[d].cat[k];
+   /* CAT_<name> needs no look inside; any other folder is one if it is not a game */
+   cat = xw_is_container(name, 1) || xw_is_container(name, is_game_dir(dir));
+   if (s_top[d].n < TOP_MAX && s_top[d].used + len <= TOP_POOL)
+   {
+      memcpy(s_top[d].pool + s_top[d].used, name, len);
+      s_top[d].off[s_top[d].n] = (unsigned short)s_top[d].used;
+      s_top[d].cat[s_top[d].n++] = (unsigned char)cat;
+      s_top[d].used += (int)len;
+   }
+   return cat;
+}
+
+/* the long-name length of the category being walked (depth 1), for install_cand */
+static size_t s_walk_cat_bytes;
+
 static int walk_game_dirs(const char *dev, game_dir_fn fn, void *ctx)
 {
-   static char cats[MAX_CATS][160];
+   static char cats[MAX_CATS][ENTRY_FOLDER_CAP];
+   static size_t cat_bytes[MAX_CATS];
    static char base[PATHCAP], dir[PATHCAP], rel[PATHCAP];
    char gd[32];
    int ncat = 0, i, stop = 0;
@@ -254,6 +305,7 @@ static int walk_game_dirs(const char *dev, game_dir_fn fn, void *ctx)
          snprintf(base, sizeof(base), "%s", gd);
       else if (snprintf(base, sizeof(base), "%s/%s", gd, cats[i]) >= (int)sizeof(base))
          continue;
+      s_walk_cat_bytes = i < 0 ? 0 : cat_bytes[i];
       dh = sceIoDopen(base);
       if (dh < 0)
          continue;
@@ -263,20 +315,30 @@ static int walk_game_dirs(const char *dev, game_dir_fn fn, void *ctx)
          int is_dir = (e.d_stat.st_mode & 0x1000) != 0 || (e.d_stat.st_attr & 0x0010) != 0;
          if (e.d_name[0] != '.' && is_dir)
          {
-            char name[160];
+            char name[ENTRY_FOLDER_CAP];
             /* copied: wdirent_name's buffer is reused */
             if (snprintf(name, sizeof(name), "%s", wdirent_name(base, e.d_name)) < (int)sizeof(name) &&
                 snprintf(dir, sizeof(dir), "%s/%s", base, name) < (int)sizeof(dir) &&
                 snprintf(rel, sizeof(rel), "%s%s%s", i < 0 ? "" : cats[i], i < 0 ? "" : "/", name) < (int)sizeof(rel))
             {
+               size_t bytes = s_wname_bytes;
                stop = fn(dev, rel, dir, i >= 0, ctx);
-               if (!stop && i < 0 && xw_is_container(name, is_game_dir(dir)))
+               if (!stop && i < 0 && top_is_category(dev, name, dir))
                {
                   if (ncat < MAX_CATS)
+                  {
+                     cat_bytes[ncat] = bytes;
                      snprintf(cats[ncat++], sizeof(cats[0]), "%s", name);
+                  }
                   else
                      LOG("PSP/GAME: more than %d category folders; %s is not looked in", MAX_CATS, name);
                }
+            }
+            else if (s_long_logged < 8)
+            {
+               s_long_logged++;
+               LOG("%s/%s: a path too long for this app (%u bytes); not looked at",
+                   base, e.d_name, (unsigned)(strlen(base) + 1 + strlen(e.d_name)));
             }
          }
          wdirent_reset(&e);
@@ -311,9 +373,15 @@ static int install_cand(const char *dev, const char *rel, const char *dir, int d
       snprintf(g_st.install, sizeof(g_st.install), "%s", dir);
       snprintf(g_st.install_rel, sizeof(g_st.install_rel), "PSP/GAME/%s", rel);
       if (depth)
+      {
          snprintf(g_st.install_cat, sizeof(g_st.install_cat), "%.*s", (int)(name - 1 - rel), rel);
+         g_st.install_cat_bytes = s_walk_cat_bytes > strlen(g_st.install_cat) ? s_walk_cat_bytes : strlen(g_st.install_cat);
+      }
       else
+      {
          g_st.install_cat[0] = 0;
+         g_st.install_cat_bytes = 0;
+      }
       /* the version: the first digit run in the title ("GBAdhoc 4.5.0") */
       while (*v && !(*v >= '0' && *v <= '9'))
          v++;
@@ -329,7 +397,9 @@ int model_find_install(void)
    int d, best_score = 0;
    g_st.found = 0;
    g_st.install_cat[0] = 0;
+   g_st.install_cat_bytes = 0;
    g_st.is_go = dir_exists("ef0:/");
+   top_reset();                  /* a new scan: test the top folders again */
    for (d = 0; d < 2; d++)
       walk_game_dirs(devs[d], install_cand, &best_score);
    if (!g_st.found)
@@ -703,8 +773,19 @@ static int entry_cand(const char *dev, const char *rel, const char *dir, int dep
    (void)ctx;
    if (g_nentries >= MAX_ENTRIES)
       return 1;
-   if (strlen(rel) >= sizeof(en->folder) ||
-       snprintf(ini, sizeof(ini), "%s/launch.ini", dir) >= (int)sizeof(ini) || read_all(ini, &buf, &n) != 0)
+   if (strlen(rel) >= sizeof(en->folder) || snprintf(ini, sizeof(ini), "%s/launch.ini", dir) >= (int)sizeof(ini))
+   {
+      /* no maker writes one this long (GBAdhoc's own path limit keeps them short): one
+       * moved by hand into a long-named category; said, not silently passed over */
+      if (s_long_logged < 8)
+      {
+         s_long_logged++;
+         LOG("PSP/GAME/%s: a folder name too long for this app (%u bytes, %d at most); an entry there is not listed",
+             rel, (unsigned)strlen(rel), ENTRY_FOLDER_CAP - 1);
+      }
+      return 0;
+   }
+   if (read_all(ini, &buf, &n) != 0)
       return 0;
    memset(en, 0, sizeof(*en));
    snprintf(en->dir, sizeof(en->dir), "%s", dir);

@@ -15,6 +15,11 @@ CFLAGS = -O2 -G0 -MMD -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation
 ifeq ($(XMB_DEMO),1)
 CFLAGS += -DXMB_DEMO
 endif
+# make XMB_GO_SIM=1: tests only, a PSP Go in PPSSPP (shared/tests/psp_go_sim.h,
+# tools/test_categories.sh); never in a release
+ifeq ($(XMB_GO_SIM),1)
+CFLAGS += -DXMB_GO_SIM -include ../shared/tests/psp_go_sim.h
+endif
 ASFLAGS = $(CFLAGS)
 LDFLAGS = -Wl,-Map,xmbapp.map
 LIBS   = -lpspgu -lmbedtls -lmbedx509 -lmbedcrypto -lz -lm -lpspwlan -lpsppower

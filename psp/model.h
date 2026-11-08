@@ -7,6 +7,7 @@
 #ifndef XMBAPP_MODEL_H
 #define XMBAPP_MODEL_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include "names.h"
 
@@ -14,6 +15,8 @@
 #define MAX_ENTRIES 400
 #define MAX_FOLDERS 16
 #define PATHCAP 256
+/* <category>/<name> under PSP/GAME: what fits "ms0:/PSP/GAME/<it>/launch.ini" in PATHCAP */
+#define ENTRY_FOLDER_CAP (PATHCAP - 14 - 11)
 #define MAX_CUSTOM 256
 
 enum { ART_NONE = 0, ART_OWN, ART_NET, ART_PIC, ART_ENTRY, ART_CUSTOM };
@@ -86,7 +89,7 @@ typedef struct
 {
    char dir[PATHCAP];        /* "ms0:/PSP/GAME/XMB_Pokemon_Emerald" */
    char dev[8];              /* "ms0:" or "ef0:", where the entry is */
-   char folder[160];         /* under PSP/GAME: "XMB_x", or "CAT_GBA/XMB_x" in a category */
+   char folder[ENTRY_FOLDER_CAP];   /* under PSP/GAME: "XMB_x", or "CAT_GBA/XMB_x" in a category */
    char title[128];
    char rom[PATHCAP];        /* launch.ini rom = */
    char gbadhoc[128];
@@ -106,6 +109,8 @@ typedef struct
    char install_rel[PATHCAP];   /* "PSP/GAME/GBAdhoc", "PSP/GAME/CAT_Emu/GBAdhoc" */
    char install_cat[PATHCAP];   /* its Categories Lite category, "CAT_Emu"; "" at the
                                    top of PSP/GAME.  New entries are made beside it. */
+   size_t install_cat_bytes;    /* the category's long name in UTF-8 bytes, as Categories
+                                   Lite's folder mode counts it (install_cat may be 8.3) */
    char version[48];         /* "4.5.0" from its PARAM.SFO */
    int found;
    char app_dir[PATHCAP];    /* this app's own folder */

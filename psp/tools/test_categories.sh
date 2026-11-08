@@ -16,6 +16,13 @@
 #   gbmoved            Emerald's entry made, then GBAdhoc moved into a category: "GBAdhoc
 #                      moved", Update rewrites launch.ini, the entry stays where it is
 #   top                no categories at all (regression): GBAdhoc and the new entry at the top
+#   go                 a PSP Go: the app built with XMB_GO_SIM=1 (shared/tests/psp_go_sim.h:
+#                      ms0:/EF0 plays the internal storage ef0:, which PPSSPP lacks).  GBAdhoc in
+#                      CAT_Emu on ef0:, the app on ms0:, entries on both: make Kirby (beside
+#                      GBAdhoc, on ef0:), update two on ms0: in place (one made before GBAdhoc
+#                      moved), remove one on ef0:; nothing is written on the other storage
+# The cat-* cases also have an entry inside another game folder (OTHERGAME/Decoy): a game
+# folder is never looked in, so it is never found.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="$(cd "$HERE/.." && pwd)"
@@ -26,6 +33,11 @@ TPL="$TREE/launcher/EBOOT.PBP"
 [ -f "$TPL" ] || { echo "build the launcher first (launcher/Makefile)"; exit 2; }
 rm -rf "$W"; mkdir -p "$W"
 gcc -O2 -I"$TREE/shared" -o "$W/xmbwrap" "$TREE/tools/xw_cli.c" "$TREE/shared/xw_core.c" -lm 2>/dev/null || exit 2
+# the app built with XMB_GO_SIM=1 (for the go case), in a copy so psp/EBOOT.PBP is untouched
+mkdir -p "$W/gosim" && cp -r "$APP" "$W/gosim/psp" && cp -r "$TREE/shared" "$W/gosim/shared"
+docker run --rm -v "$W/gosim":/build -w /build/psp pspdev/pspdev sh -c 'make clean >/dev/null 2>&1; make XMB_GO_SIM=1 >/dev/null 2>&1' \
+  && [ -f "$W/gosim/psp/EBOOT.PBP" ] || { echo "FAIL: building the app with XMB_GO_SIM=1"; exit 2; }
+GOSIM="$W/gosim/psp/EBOOT.PBP"
 rc=0
 FIX=; OUT=; CARD=
 
@@ -62,11 +74,15 @@ for c in CAT_Emulators:Kirby_The_Amazing:CAT_Tools/GBAdhocXMB 01Emus:Kirby_The_A
   mk --rom-file "$M/$G/roms/Pokemon - Emerald Version (USA, Europe).gba" --title "Pokemon Emerald" --folder "$CAT/Pokemon_Emerald"
   mk --root "$M" --rom "racing/Mario Kart - Super Circuit (USA).gba" --gbadhoc "$G" --title "Mario Kart" --folder Mario_Kart
   mkdir -p "$M/PSP/GAME/$CAT/Golden_Sun" && cp "$TPL" "$M/PSP/GAME/$CAT/Golden_Sun/EBOOT.PBP"   # another homebrew
+  mkdir -p "$M/PSP/GAME/OTHERGAME" && cp "$TPL" "$M/PSP/GAME/OTHERGAME/EBOOT.PBP"        # a game folder, never
+  mk --root "$M" --rom "Tetris (World) (Rev 1).gb" --gbadhoc "$G" --title Decoy --folder Decoy   # looked in: an entry
+  mv "$M/PSP/GAME/Decoy" "$M/PSP/GAME/OTHERGAME/"                                         # moved in by hand
   run "cat-$CAT" "home idle demo:make:Amazing_Mirror idle w1200 demo:make:Golden_Sun idle w1200 demo:make:Emerald w900 x idle w1200 demo:remove:Mario_Kart w900 right x idle w1200 quit" "$APPREL"
   L="$OUT/xmbapp.log"
   has "the app runs from PSP/GAME/$APPREL" "$L" "GBAdhoc XMB start, app ms0:/PSP/GAME/$APPREL"
   has "GBAdhoc found in its category" "$L" "GBAdhoc: ms0:/$G, category $CAT"
-  has "12 ROMs and both entries found" "$L" "scan: 12 ROMs, 2 entries"
+  has "12 ROMs and both entries found (none inside a game folder)" "$L" "scan: 12 ROMs, 2 entries"
+  hasnt "nothing found inside a game folder" "$L" "OTHERGAME/"
   has "Kirby made beside GBAdhoc" "$L" "Making PSP/GAME/$KIRBY/"
   has "Golden Sun: the homebrew's name taken, _2" "$L" "Making PSP/GAME/$CAT/Golden_Sun_2/"
   has "Emerald: asked before replacing" "$L" "dialog Replace the existing entry?"
@@ -109,6 +125,37 @@ has "12 ROMs, no entries" "$L" "scan: 12 ROMs, 0 entries"
 has "Kirby made at the top, its whole name" "$L" "Making PSP/GAME/Kirby_The_Amazing_Mirror/"
 echo '{"folders": ["Kirby_The_Amazing_Mirror"], "Kirby_The_Amazing_Mirror": {"gbadhoc": "PSP/GAME/GBAdhoc"}}' > "$W/top-expect.json"
 cardcheck "$W/top-expect.json"
+
+echo "== go: a PSP Go (ef0: = ms0:/EF0): GBAdhoc in CAT_Emu on ef0:, the app and two entries on ms0:, one on ef0:"
+fixture go
+M="$FIX/ms"; E="$M/EF0"; G=PSP/GAME/CAT_Emu/GBAdhoc; KIRBY=CAT_Emu/Kirby_The_Amazing_Mirro
+mkdir -p "$E/PSP/GAME/CAT_Emu" && mv "$M/PSP/GAME/GBAdhoc" "$E/PSP/GAME/CAT_Emu/"
+mk --root "$M" --rom "Pokemon - Emerald Version (USA, Europe).gba" --gbadhoc "$G" --title "Pokemon Emerald" --folder CAT_GBA/Pokemon_Emerald
+mk --root "$M" --rom "racing/Mario Kart - Super Circuit (USA).gba" --gbadhoc PSP/GAME/GBAdhoc --title "Mario Kart" --folder Mario_Kart
+mk --root "$E" --rom "Tetris (World) (Rev 1).gb" --gbadhoc "$G" --title "Tetris" --folder CAT_Emu/Tetris
+XMB_APP_EBOOT="$GOSIM" run go "home idle demo:make:Amazing_Mirror idle w1200 demo:make:Mario_Kart idle w1200 demo:make:Emerald w900 x idle w1200 demo:remove:Tetris w900 right x idle w1200 quit"
+L="$OUT/xmbapp.log"; EC="$CARD/EF0"
+has "a PSP Go" "$L" "GBAdhoc: ef0:/$G, category CAT_Emu"
+has "12 ROMs, the entries on both storages found" "$L" "scan: 12 ROMs, 3 entries"
+has "Kirby made beside GBAdhoc" "$L" "Making PSP/GAME/$KIRBY/"
+has "Mario Kart updated in place (GBAdhoc moved)" "$L" "Making PSP/GAME/Mario_Kart/"
+has "Emerald updated in place" "$L" "Making PSP/GAME/CAT_GBA/Pokemon_Emerald/"
+[ -f "$EC/PSP/GAME/$KIRBY/EBOOT.PBP" ] || fail "Kirby is not on ef0: beside GBAdhoc"
+[ -e "$CARD/PSP/GAME/CAT_Emu" ] && fail "a category made on ms0: for Kirby"
+[ -e "$EC/PSP/GAME/Mario_Kart" ] && fail "Mario Kart's update written on ef0: (a copy)"
+[ -e "$EC/PSP/GAME/CAT_GBA" ] && fail "Emerald's update written on ef0: (a copy)"
+[ -e "$EC/PSP/GAME/CAT_Emu/Tetris" ] && fail "Tetris's entry was not removed from ef0:"
+is "Mario Kart: launch.ini's gbadhoc rewritten on ms0:" "$(ini Mario_Kart gbadhoc)" "$G"
+cat > "$W/go-ef0-expect.json" <<JSON
+{"folders": ["$KIRBY"], "absent": ["CAT_Emu/Tetris", "Mario_Kart", "CAT_GBA/Pokemon_Emerald"],
+ "$KIRBY": {"gbadhoc": "$G", "rom": "Kirby & The Amazing Mirror (USA).gba"}}
+JSON
+SAVE="$CARD"; CARD="$EC"; cardcheck "$W/go-ef0-expect.json"; CARD="$SAVE"
+cat > "$W/go-ms0-expect.json" <<JSON
+{"gbadhocCard": "$EC", "folders": ["Mario_Kart", "CAT_GBA/Pokemon_Emerald"],
+ "Mario_Kart": {"gbadhoc": "$G"}, "CAT_GBA/Pokemon_Emerald": {"gbadhoc": "$G"}}
+JSON
+cardcheck "$W/go-ms0-expect.json"
 
 [ $rc = 0 ] && echo "ALL PASS" || echo "FAILED"
 exit $rc

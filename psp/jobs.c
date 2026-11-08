@@ -785,7 +785,8 @@ static int do_make(int gi, int quiet, char *why, size_t whycap)
        * characters, the plugin's folder mode (xw_folder_cap). */
       char base[48], leaf[48], p[PATHCAP];
       const char *cat = g_st.install_cat;
-      size_t cap = cat[0] ? xw_folder_cap(cat) : sizeof(leaf) - 4, n;   /* the top: as before */
+      /* measured by the category's long name, as the plugin counts it */
+      size_t cap = cat[0] ? xw_folder_cap_n(g_st.install_cat_bytes) : sizeof(leaf) - 4, n;   /* the top: as before */
       int k;
       xw_folder_from_title(g->title, base, sizeof(base));
       for (k = 1; k < 20; k++)
