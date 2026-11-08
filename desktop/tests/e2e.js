@@ -117,6 +117,96 @@
     check('every game made after the resume', now.length === todo.length && now.every(g => !!g.entry), now.filter(g => !g.entry).map(g => g.file));
   }
 
+  // ---- Categories Lite (GitHub issue #1): GBAdhoc and entries in category folders ----
+  const param = (k) => decodeURIComponent((new RegExp('[?&]' + k + '=([^&]*)').exec(location.search) || [0, ''])[1]);
+  const entryFolder = (f) => { const g = byFile(f); return g && g.entry ? g.entry.folder : null; };
+
+  async function category() {
+    // test_app.sh: make_fakepsp.py --category CAT --app-category CAT_Tools; Emerald's entry made
+    // in CAT, Mario Kart's (ROM moved) at the top of PSP/GAME
+    const X = window.XMB, D = window.DESK, cat = param('cat');
+    check('GBAdhoc found in the category', X.storage.gbadhoc === 'PSP/GAME/' + cat + '/GBAdhoc', X.storage.gbadhoc);
+    check('nine ROMs found', X.games.filter(g => !g.orphan).length === 9, X.games.filter(g => !g.orphan).length);
+    check('Emerald: its entry in the category', entryFolder('Pokemon - Emerald Version (USA, Europe).gba') === cat + '/XMB_Pokemon_Emerald', entryFolder('Pokemon - Emerald Version (USA, Europe).gba'));
+    check('Emerald is in the XMB', X.status(byFile('Pokemon - Emerald Version (USA, Europe).gba')).key === 'inxmb');
+    check('Mario Kart: its entry at the top, ROM moved', entryFolder('Mario Kart - Super Circuit (USA).gba') === 'XMB_Mario_Kart_Super_Circuit' && X.status(byFile('Mario Kart - Super Circuit (USA).gba')).key === 'moved');
+    check("the app's custom pictures, from its category folder", X.customs.length === 2, X.customs.map(c => c.path));
+    check('Golden Sun uses its custom icon', X.state[byFile('Golden Sun (USA, Europe).gba').id].icon.kind === 'custom');
+    // a new entry: beside GBAdhoc, in its category, <category>/<name> in 30 characters
+    const k = byFile('Kirby & The Amazing Mirror (USA).gba');
+    const r = await X.makeEntry(k, null, {});
+    check('Kirby made', r.ok, r.code);
+    out.kirby = k.entry ? k.entry.folder : null;
+    check('Kirby: in the category', !!out.kirby && out.kirby.startsWith(cat + '/'), out.kirby);
+    const leaf = (out.kirby || '').split('/').pop();
+    check('Kirby: <category>/<name> in 30 characters (8 at least)', leaf.length >= 8 && leaf.length <= Math.max(8, 30 - new TextEncoder().encode(cat).length), out.kirby);
+    // updates stay where the entry is
+    check('Emerald updated', await X.repairEntry(byFile('Pokemon - Emerald Version (USA, Europe).gba')));
+    check('Mario Kart updated', await X.repairEntry(byFile('Mario Kart - Super Circuit (USA).gba')));
+    await D.scan();
+    check('after rescan: Emerald still in its category', entryFolder('Pokemon - Emerald Version (USA, Europe).gba') === cat + '/XMB_Pokemon_Emerald');
+    check('after rescan: Mario Kart still at the top, not moved', entryFolder('Mario Kart - Super Circuit (USA).gba') === 'XMB_Mario_Kart_Super_Circuit' && X.status(byFile('Mario Kart - Super Circuit (USA).gba')).key === 'inxmb');
+    check('after rescan: Kirby found', entryFolder('Kirby & The Amazing Mirror (USA).gba') === out.kirby);
+    // removed from a category
+    await X.removeEntry(byFile('Pokemon - Emerald Version (USA, Europe).gba'));
+    await D.scan();
+    check('after rescan: Emerald removed', !byFile('Pokemon - Emerald Version (USA, Europe).gba').entry);
+    check('after rescan: 2 entries', X.games.filter(g => g.entry).length === 2, X.games.filter(g => g.entry).length);
+    out.games = summary();
+  }
+
+  async function gbmoved() {
+    // test_app.sh made Emerald's and Mario Kart's entries, then moved GBAdhoc into CAT_Emulators
+    const X = window.XMB, D = window.DESK;
+    const em = () => byFile('Pokemon - Emerald Version (USA, Europe).gba');
+    check('GBAdhoc found where it is now', X.storage.gbadhoc === 'PSP/GAME/CAT_Emulators/GBAdhoc', X.storage.gbadhoc);
+    check('nine ROMs found', X.games.filter(g => !g.orphan).length === 9, X.games.filter(g => !g.orphan).length);
+    check('Emerald: GBAdhoc moved', em().entry && em().entry.gbMoved && X.status(em()).key === 'moved' && X.status(em()).label === 'GBAdhoc moved', X.status(em()));
+    check('Emerald: its ROM is fine', em().entry && !em().entry.romMoved);
+    check('Emerald: launch.ini still names the old place', em().entry && em().entry.gbWas === 'PSP/GAME/GBAdhoc', em().entry && em().entry.gbWas);
+    check('Emerald updated', await X.repairEntry(em()));
+    const k = byFile('Kirby & The Amazing Mirror (USA).gba');
+    const r = await X.makeEntry(k, null, {});
+    out.kirby = k.entry ? k.entry.folder : null;
+    check('a new entry goes beside GBAdhoc', r.ok && out.kirby === 'CAT_Emulators/XMB_Kirby_The_Ama', out.kirby);
+    await D.scan();
+    check('after rescan: Emerald in the XMB, at the top still', X.status(em()).key === 'inxmb' && em().entry.folder === 'XMB_Pokemon_Emerald', X.status(em()));
+    out.games = summary();
+  }
+
+  async function collide() {
+    // test_app.sh made PSP/GAME/XMB_Golden_Sun a category (another homebrew and Tetris's entry in it)
+    const X = window.XMB, D = window.DESK;
+    const tet = () => byFile('Tetris (World) (Rev 1).gb');
+    check('Tetris: its entry in the category XMB_Golden_Sun', tet().entry && tet().entry.folder === 'XMB_Golden_Sun/XMB_Tetris', tet().entry && tet().entry.folder);
+    check('Golden Sun has no entry', !byFile('Golden Sun (USA, Europe).gba').entry);
+    const r = await X.makeEntry(byFile('Golden Sun (USA, Europe).gba'), null, {});
+    check('Golden Sun: the category is never written into', r.code === 'exists', r.code);
+    await X.removeEntry(tet());
+    await D.scan();
+    check('after rescan: Tetris removed from the category', !tet().entry);
+    out.games = summary();
+  }
+
+  async function gotwo() {
+    // a PSP Go: GBAdhoc in CAT_Emu on the internal storage (this device), Emerald's entry in
+    // CAT_GBA on the Memory Stick (the other one)
+    const X = window.XMB, D = window.DESK;
+    const em = () => byFile('Pokemon - Emerald Version (USA, Europe).gba');
+    check('internal storage, GBAdhoc in CAT_Emu', X.storage.kind === 'ef0' && X.storage.gbadhoc === 'PSP/GAME/CAT_Emu/GBAdhoc', X.storage.kind + ' ' + X.storage.gbadhoc);
+    check("Emerald: its entry on the Memory Stick's CAT_GBA", em().entry && em().entry.folder === 'CAT_GBA/XMB_Pokemon_Emerald' && em().entry.dev !== X.storage.id, em().entry);
+    check('Emerald is in the XMB (GBAdhoc found on the other storage)', X.status(em()).key === 'inxmb', X.status(em()));
+    const k = byFile('Kirby & The Amazing Mirror (USA).gba');
+    const r = await X.makeEntry(k, null, {});
+    out.kirby = k.entry ? k.entry.folder : null;
+    check('Kirby made beside GBAdhoc', r.ok && out.kirby === 'CAT_Emu/XMB_Kirby_The_Amazing_M', out.kirby);
+    await X.removeEntry(em());
+    await D.scan();
+    check("after rescan: Emerald's entry removed from the Memory Stick", !em().entry);
+    check('after rescan: Kirby in the XMB', X.status(byFile('Kirby & The Amazing Mirror (USA).gba')).key === 'inxmb');
+    out.games = summary();
+  }
+
   // ---- the Online tab (tests/online/test_online.sh): the real app hosts the relay on
   // loopback, the router is fake_igd.py, and the shell starts two simulated consoles
   const txt = (sel) => { const e = document.querySelector(sel); return e ? e.textContent : ''; };
@@ -187,7 +277,7 @@
     await stopAndCheck();
   }
 
-  const tests = { main, scanonly, makeone, nopsp, full, exists, unplug, online, onlinecgnat, onlinenoupnp };
+  const tests = { main, scanonly, makeone, nopsp, full, exists, unplug, category, gbmoved, collide, gotwo, online, onlinecgnat, onlinenoupnp };
   window.addEventListener('DOMContentLoaded', async () => {
     try {
       await wait(() => window.DESK && !window.DESK.ui.scanning && window.HOST, 60000);

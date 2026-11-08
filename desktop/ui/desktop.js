@@ -41,7 +41,7 @@
     const b = [];
     const sc = X.scenario;
     if (sc.pspDisconnected && lastDevice) b.push(`<div class="banner bad"><b>PSP disconnected.</b> ${esc(lastDevice.where)} is gone. Reconnect the PSP in USB mode (Settings › USB connection) and it will be picked up again; nothing is half-written.<span class="sp"></span><button class="b sm" data-act="retry">Look again</button></div>`);
-    else if (!sc.pspDisconnected && sc.noInstall) b.push(`<div class="banner bad"><b>GBAdhoc is not on this ${esc(X.storage.label)}.</b> Entries open GBAdhoc, so install it in PSP/GAME/GBAdhoc first, then rescan.<span class="sp"></span><button class="b sm" data-act="rescan">Rescan</button></div>`);
+    else if (!sc.pspDisconnected && sc.noInstall) b.push(`<div class="banner bad"><b>GBAdhoc is not on this ${esc(X.storage.label)}.</b> Entries open GBAdhoc, so install it in PSP/GAME, or in a category folder one level down (PSP/GAME/CAT_Emulators/GBAdhoc), first, then rescan.<span class="sp"></span><button class="b sm" data-act="rescan">Rescan</button></div>`);
     if (sc.offline) b.push(`<div class="banner warn"><b>Offline.</b> Entries can still be made with GBAdhoc's own art or your own pictures; box art and hero art cannot be fetched until you are back online.</div>`);
     else if (sc.rateLimited) b.push(`<div class="banner warn"><b>GitHub is rate-limiting this PC.</b> Art already downloaded still works${sc.rateReset ? '; new lookups resume at ' + esc(sc.rateReset) : ''}.</div>`);
     if (!sc.pspDisconnected && X.freeMB() * 1024 < X.ENTRY_KB) b.push(`<div class="banner bad"><b>${esc(X.storage.label)} is full.</b> An entry needs about ${X.ENTRY_KB} KB. Free some space on ${esc(X.where())} and the Make buttons come back.</div>`);
@@ -90,8 +90,8 @@
   const ATTN = ['unknown', 'moved', 'noart', 'missing'];
   const FILTERS = {
     lib: [['all', 'All', g => !g.orphan], ['new', 'Not in XMB', g => !g.entry && !g.orphan], ['inxmb', 'In XMB', g => !!g.entry && !g.orphan], ['noart', 'No art', g => X.status(g).key === 'noart'], ['unk', 'Not recognised', g => !g.recognised && !g.orphan]],
-    xmb: [['all', 'All entries', g => !!g.entry], ['moved', 'ROM moved', g => g.entry && g.entry.romMoved && !g.orphan], ['missing', 'ROM missing', g => !!g.orphan]],
-    attn: [['all', 'All', g => ATTN.includes(X.status(g).key)], ['noart', 'No art', g => X.status(g).key === 'noart'], ['moved', 'ROM moved', g => X.status(g).key === 'moved' || X.status(g).key === 'missing'], ['unk', 'Not recognised', g => X.status(g).key === 'unknown']]
+    xmb: [['all', 'All entries', g => !!g.entry], ['moved', 'Moved', g => g.entry && (g.entry.romMoved || g.entry.gbMoved) && !g.orphan], ['missing', 'ROM missing', g => !!g.orphan]],
+    attn: [['all', 'All', g => ATTN.includes(X.status(g).key)], ['noart', 'No art', g => X.status(g).key === 'noart'], ['moved', 'Moved', g => X.status(g).key === 'moved' || X.status(g).key === 'missing'], ['unk', 'Not recognised', g => X.status(g).key === 'unknown']]
   };
   function visible() {
     const fs = FILTERS[ui.view] || FILTERS.lib; const f = fs.find(x => x[0] === ui.filter) || fs[0];
@@ -158,6 +158,7 @@
     let note = '';
     if (g.orphan) note = `<div class="note bad"><b>This entry's ROM is not on the stick.</b> launch.ini points at <b>${esc(g.entry.rom)}</b>, which is gone. Until it is back, the entry opens GBAdhoc's game list instead. Copy the ROM back and rescan, or remove the entry.</div>`;
     else if (g.entry && g.entry.romMoved) note = `<div class="note bad"><b>This entry's ROM moved.</b> launch.ini points at <b>${esc(g.entry.romWas)}</b>, which is gone; the ROM is now in <b>${esc(g.folder)}</b>. Update the entry to rewrite the path. Until then the entry opens GBAdhoc's game list instead.</div>`;
+    else if (g.entry && g.entry.gbMoved) note = `<div class="note bad"><b>GBAdhoc moved.</b> launch.ini points at <b>${esc(g.entry.gbWas)}</b>, which is gone; GBAdhoc is now in <b>${esc(X.storage.gbadhoc)}</b>. Update the entry to rewrite the path. Entries made by this version find GBAdhoc by its folder name until then; older ones do not start.</div>`;
     else if (!g.recognised) note = `<div class="note warn"><b>Not recognised.</b> "${esc(g.file)}" did not match a No-Intro title, so box art and hero art cannot be looked up. Give it a title and use your own picture, or rename the ROM and rescan.</div>`;
     else if (g.hack) note = `<div class="note info"><b>ROM hack</b> of "${esc(g.base)}": it has that game's code but not its No-Intro dump. Hero art is looked up by ROM name in GBAdhoc-heroart; box art may not exist (the base game's is shown as nearest).</div>`;
     else if (g.how === 'fuzzy') note = `<div class="note info"><b>Matched by name</b> to "${esc(g.nointro)}" (${g.confidence}%). If that is the wrong game, rename the ROM to its No-Intro name and rescan.</div>`;
@@ -181,7 +182,7 @@
     </div>
     <div class="acts">
       <button class="b" id="a-fetch" ${!g.recognised || X.scenario.offline || g.orphan ? 'disabled' : ''}>Get art</button>
-      <button class="b ${g.entry ? 'primary' : 'ok'}" id="a-make" ${!canWrite() || g.orphan || running ? 'disabled' : ''}>${g.entry ? (g.entry.romMoved ? 'Update entry · fix path' : 'Update entry') : 'Make entry'}</button>
+      <button class="b ${g.entry ? 'primary' : 'ok'}" id="a-make" ${!canWrite() || g.orphan || running ? 'disabled' : ''}>${g.entry ? (g.entry.romMoved || g.entry.gbMoved ? 'Update entry · fix path' : 'Update entry') : 'Make entry'}</button>
       ${g.entry ? `<button class="b danger full" id="a-remove" ${connected() && !running ? '' : 'disabled'}>Remove from the XMB</button>` : ''}
     </div>`;
     host.querySelector('.pvbox').insertBefore(X.xmbPreview(g), host.querySelector('.pvbox .tag'));
@@ -252,7 +253,7 @@
       if (which === 'icon') f.box.forEach(c => out.push({ kind: 'scraped', label: c.region, meta: c.below ? 'below the match line' : 'libretro-thumbnails', conf: c.conf, below: c.below, src: c.src, path: c.path, region: c.region }));
       else if (f.hero) out.push({ kind: 'scraped', label: 'GBAdhoc-heroart', meta: f.hero.name + '.png', src: f.hero.src, path: f.hero.path });
     } else if (g.recognised) out.push({ kind: 'fetch', label: 'Internet', meta: X.scenario.offline ? 'offline' : 'look it up' });
-    // the custom folder (PSP/GAME/GBAdhocXMB/custom): this game's own file first, then the rest
+    // the custom folder (the PSP app's, PSP/GAME/GBAdhocXMB/custom or in a category): this game's own file first, then the rest
     const stem = (g.stem || '').toLowerCase(), mine = (c) => { const n = c.name.toLowerCase(); return n.startsWith(stem) && (which === 'bg' ? /^\.bg\.[a-z]+$/ : /^\.[a-z]+$/).test(n.slice(stem.length)); };
     X.customs.filter(mine).concat(X.customs.filter(c => !mine(c))).forEach(c => out.push({ kind: 'custom', label: c.name, meta: mine(c) ? 'custom · matches the ROM' : 'custom folder', src: c.src, name: c.name, path: c.path, cover: which === 'bg' }));
     X.pictures.forEach(p => out.push({ kind: 'picture', label: p.name, meta: 'Pictures on the PSP', src: p.src, name: p.name, path: p.path, cover: true }));
@@ -291,8 +292,8 @@
     const s = X.state[g.id];
     if (!s.title.trim()) { toast('Give the entry a title first', 'warn'); return; }
     if (X.freeMB() * 1024 < X.ENTRY_KB) { dialog({ title: 'Not enough space on the ' + X.storage.label, sub: X.fmtMB(X.freeMB()) + ' free on ' + X.where(), body: `An entry needs about ${X.ENTRY_KB} KB: the launcher EBOOT, ICON0 and PIC1. Free some space and try again.`, buttons: [{ label: 'OK', cls: 'primary' }] }); return; }
-    if (g.entry && !replace && !g.entry.romMoved) { dialog({ title: 'Replace the existing entry?', sub: `PSP/GAME/${g.entry.folder}/ · made ${g.entry.made}`, body: `"${esc(g.entry.title)}" will be rewritten with the title, icon and background shown. The game's saves and settings are untouched: they belong to GBAdhoc, not to the entry.`, buttons: [{ label: 'Replace', cls: 'primary', action: () => makeFlow(g, true) }, { label: 'Keep it' }] }); return; }
-    const d = dialog({ title: g.entry ? 'Updating entry' : 'Making entry', sub: X.where() + '/PSP/GAME/… · ' + s.title, body: '', buttons: [], dismiss: false });
+    if (g.entry && !replace && !g.entry.romMoved && !g.entry.gbMoved) { dialog({ title: 'Replace the existing entry?', sub: `PSP/GAME/${g.entry.folder}/ · made ${g.entry.made}`, body: `"${esc(g.entry.title)}" will be rewritten with the title, icon and background shown. The game's saves and settings are untouched: they belong to GBAdhoc, not to the entry.`, buttons: [{ label: 'Replace', cls: 'primary', action: () => makeFlow(g, true) }, { label: 'Keep it' }] }); return; }
+    const d = dialog({ title: g.entry ? 'Updating entry' : 'Making entry', sub: X.where() + '/PSP/GAME/' + (g.entry ? g.entry.folder : X.folderFor(s.title)) + ' · ' + s.title, body: '', buttons: [], dismiss: false });
     const steps = [];
     running = true;
     (async () => {

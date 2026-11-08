@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""make_fakepsp.py DIR [--go] -- a fake PSP for testing GBAdhoc XMB (no real games).
+"""make_fakepsp.py DIR [--go] [--category NAME] [--app-category NAME]
+-- a fake PSP for testing GBAdhoc XMB (no real games).
 
 DIR/PSP/GAME/GBAdhoc   a GBAdhoc install (a stand-in EBOOT.PBP titled "GBAdhoc")
   roms/...             placeholder ROMs: correct headers and No-Intro names,
@@ -8,6 +9,11 @@ DIR/PSP/GAME/GBAdhoc   a GBAdhoc install (a stand-in EBOOT.PBP titled "GBAdhoc")
 DIR/PSP/GAME/SOMEAPP   another homebrew, which the app must leave alone
 DIR/PICTURE            two pictures
 DIR/PSP/GAME/GBAdhocXMB/custom   Golden Sun's own icon and background (custom folder)
+--category NAME      GBAdhoc in a Categories Lite category folder instead:
+                     DIR/PSP/GAME/NAME/GBAdhoc, beside another homebrew in it
+                     (NAME/OTHERAPP), which the app must leave alone too
+--app-category NAME  the XMB app in one: DIR/PSP/GAME/NAME/GBAdhocXMB, with its
+                     EBOOT.PBP (titled "GBAdhoc XMB") and custom folder
 The design's sample library: Emerald, Kirby, Mario Kart (in roms/racing),
 Golden Sun, two ROM hacks (roms/hacks), Crystal (GBC), Tetris (GB) and one
 ROM no list knows.  Existing entries are made by the test with xmbwrap."""
@@ -96,9 +102,17 @@ def pbp(title):
     return hdr + s + body
 
 
+def opt(name):
+    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else None
+
+
 def main():
     root = sys.argv[1]
-    g = os.path.join(root, "PSP", "GAME", "GBAdhoc")
+    cat, appcat = opt("--category"), opt("--app-category")
+    g = os.path.join(root, "PSP", "GAME", *([cat] if cat else []), "GBAdhoc")
+    if cat:
+        os.makedirs(os.path.join(root, "PSP", "GAME", cat, "OTHERAPP"), exist_ok=True)
+        open(os.path.join(root, "PSP", "GAME", cat, "OTHERAPP", "EBOOT.PBP"), "wb").write(pbp("Other homebrew in a category"))
     roms = os.path.join(g, "roms")
     for d in ("", "racing", "hacks", "GBA", "GB", "GBC"):   # GBAdhoc 4.6: roms/GBA, roms/GB, roms/GBC
         os.makedirs(os.path.join(roms, d), exist_ok=True)
@@ -135,7 +149,11 @@ def main():
     png(os.path.join(g, "boxart", "Pokemon - Crystal Version (USA, Europe) (Rev 1).png"), 224, 224, (57, 198, 232), (21, 58, 110), (170, 196))
     # the owner's own pictures in the XMB app's custom folder: Golden Sun's
     # icon (box-art shaped) and background (not 480x272, so it is scaled)
-    cust = os.path.join(root, "PSP", "GAME", "GBAdhocXMB", "custom")
+    app = os.path.join(root, "PSP", "GAME", *([appcat] if appcat else []), "GBAdhocXMB")
+    cust = os.path.join(app, "custom")
+    if appcat:
+        os.makedirs(app, exist_ok=True)
+        open(os.path.join(app, "EBOOT.PBP"), "wb").write(pbp("GBAdhoc XMB"))
     png(os.path.join(cust, "Golden Sun (USA, Europe).png"), 200, 240, (250, 200, 60), (120, 40, 10), (150, 180))
     png(os.path.join(cust, "Golden Sun (USA, Europe).bg.png"), 640, 360, (120, 40, 10), (250, 200, 60))
     png(os.path.join(root, "PICTURE", "sunset.png"), 480, 272, (240, 140, 60), (60, 20, 70))

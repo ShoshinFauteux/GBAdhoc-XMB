@@ -22,7 +22,8 @@ typedef struct
    int go;                /* storage of a PSP Go */
    int psp;               /* reports itself as a PSP (not only a PSP/ folder) */
    double total_mb, free_mb;
-   char install[256];     /* GBAdhoc's folder, "PSP/GAME/GBAdhoc", or "" */
+   char install[256];     /* GBAdhoc's folder, "PSP/GAME/GBAdhoc", "PSP/GAME/CAT_Emu/GBAdhoc"
+                             (a Categories Lite category), or "" */
    char install_title[128];
    int fake;
 } psp_dev;
@@ -39,11 +40,13 @@ void psp_devices_json(sb *b);
 int psp_find(const char *id, psp_dev *out);    /* 0 = found */
 
 /* Everything the app shows about one storage: ROMs (recognised against
- * No-Intro), entries in PSP/GAME, art GBAdhoc already has.  Writes a JSON
+ * No-Intro), entries in PSP/GAME and its category folders, art GBAdhoc
+ * already has.  Writes a JSON
  * object to `out`. */
 int psp_scan(const jv *args, psp_prog cb, void *ctx, sb *out, char *err, size_t cap);
 
-/* Make or update one entry (staged, then moved into PSP/GAME). 0 = ok;
+/* Make or update one entry (staged, then moved into PSP/GAME/<folder>; the
+ * folder may be <category>/<name>). 0 = ok;
  * else `code` is "nospace", "disconnected", "exists", "bad", "io". */
 int psp_make(const jv *args, psp_prog cb, void *ctx, sb *out, char *code,
              char *err, size_t cap);
@@ -51,7 +54,8 @@ int psp_remove(const jv *args, sb *out, char *code, char *err, size_t cap);
 
 /* Pictures on the stick (PSP/PICTURE, PICTURE). */
 void psp_pictures(const jv *args, sb *out);
-/* PSP/GAME/GBAdhocXMB/custom: [{name, path, url}] */
+/* The PSP app's custom folder (PSP/GAME/GBAdhocXMB/custom, or the app in a
+ * category folder): [{name, path, url}] */
 void psp_custom(const jv *args, sb *out);
 /* Folders on the stick worth scanning (for Settings). */
 void psp_dirs(const jv *args, sb *out);

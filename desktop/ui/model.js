@@ -15,7 +15,7 @@
   const games = [];
   const state = {};
   const pictures = [];
-  const customs = [];   // PSP/GAME/GBAdhocXMB/custom: {name, src, path}
+  const customs = [];   // the PSP app's custom folder (PSP/GAME/GBAdhocXMB/custom, or in a category): {name, src, path}
   const storage = { device: '', id: '', letter: '', label: 'Memory Stick', totalMB: 0, freeMB: 0, isGo: false, kind: 'ms0',
     gbadhoc: 'PSP/GAME/GBAdhoc', gbadhocVersion: '', installTitle: '', folders: [], root: '' };
   let devices = [];
@@ -130,6 +130,7 @@ ${text}
     if (g.orphan) return { key: 'missing', label: 'ROM missing', tone: 'bad' };
     if (!g.recognised && !g.entry) return { key: 'unknown', label: 'Not recognised', tone: 'warn' };
     if (g.entry && g.entry.romMoved) return { key: 'moved', label: 'ROM moved', tone: 'bad' };
+    if (g.entry && g.entry.gbMoved) return { key: 'moved', label: 'GBAdhoc moved', tone: 'bad' };
     if (g.entry) return { key: 'inxmb', label: 'In XMB', tone: 'ok' };
     if (!g.recognised) return { key: 'unknown', label: 'Not recognised', tone: 'warn' };
     if (!hasIcon(g)) return { key: 'noart', label: 'No art yet', tone: 'muted' };
@@ -165,8 +166,9 @@ ${text}
     return d.getDate() + ' ' + d.toLocaleString('en-GB', { month: 'short' });
   }
   function entryOf(e, moved) {
-    return { title: e.title, folder: e.folder, dir: e.dir, made: fmtDate(e.made), rom: e.rom, icon: e.iconUrl ? 'entry' : 'none',
-      iconUrl: e.iconUrl || null, picUrl: e.picUrl || null, launcher: e.launcher, romMoved: !!moved || !e.romOk, romWas: e.rom };
+    return { title: e.title, folder: e.folder, dir: e.dir, dev: e.dev, made: fmtDate(e.made), rom: e.rom, icon: e.iconUrl ? 'entry' : 'none',
+      iconUrl: e.iconUrl || null, picUrl: e.picUrl || null, launcher: e.launcher, romMoved: !!moved || !e.romOk, romWas: e.rom,
+      gbMoved: !!e.gbMoved, gbWas: e.gbadhoc };
   }
   function freshState(g, prev) {
     const s = {
@@ -424,8 +426,17 @@ ${text}
     } else drawFit(ctx, im, 480, 272, true);
     return cv.toDataURL('image/png');
   }
+  // GBAdhoc's Categories Lite category: PSP/GAME/CAT_Emu/GBAdhoc -> 'CAT_Emu'; '' at the top of PSP/GAME
+  function categoryOf(gbadhoc) { const m = /^PSP\/GAME\/([^/]+)\/[^/]+$/i.exec(gbadhoc || ''); return m ? m[1] : ''; }
+  // A new entry goes beside GBAdhoc: in its category when it is in one. There the name fits
+  // <category>/<name> in 30 characters, Categories Lite's folder mode (shared/xw_core.h xw_folder_cap).
   function folderFor(title) {
-    return 'XMB_' + (title.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 24).replace(/_+$/, '') || 'game');
+    let leaf = 'XMB_' + (title.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 24).replace(/_+$/, '') || 'game');
+    const cat = categoryOf(storage.gbadhoc);
+    if (!cat) return leaf;
+    const cap = Math.max(8, 30 - new TextEncoder().encode(cat).length);
+    if (leaf.length > cap) leaf = leaf.slice(0, cap).replace(/_+$/, '');
+    return cat + '/' + leaf;
   }
 
   // ---------- the entry store ----------
@@ -470,7 +481,7 @@ ${text}
     }
   }
   async function removeEntry(g) {
-    await H.call('remove', { dev: storage.id, folder: g.entry.folder });
+    await H.call('remove', { dev: g.entry.dev || storage.id, folder: g.entry.folder });
     g.entry = null;
     const s = state[g.id];
     if (s.icon.kind === 'entry') s.icon = { kind: 'none' };
@@ -479,7 +490,7 @@ ${text}
     if (g.orphan) { const i = games.indexOf(g); if (i >= 0) games.splice(i, 1); }
     return true;
   }
-  async function repairEntry(g) { const r = await makeEntry(g, null, { replace: true }); if (r.ok && g.entry) { delete g.entry.romMoved; } return r.ok; }
+  async function repairEntry(g) { const r = await makeEntry(g, null, { replace: true }); if (r.ok && g.entry) { delete g.entry.romMoved; delete g.entry.gbMoved; } return r.ok; }
 
   function delay(ms) { return new Promise(r => setTimeout(r, ms)); }
   function fmtMB(mb) { return mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : mb < 1 ? Math.round(mb * 1024) + ' KB' : Math.round(mb) + ' MB'; }
@@ -578,5 +589,5 @@ ${text}
 
   window.XMB = { scenario, games, state, pictures, customs, FITS, fitName, onComposed: null, storage, prefs, get devices() { return devices; }, freeMB, fmtMB, ENTRY_KB, titleCard, iconSrc, bgSrc,
     iconHTML, hasIcon, fitLabel, sourceLabel, status, fetchArt, applyFetch, makeEntry, removeEntry, repairEntry, scan, refreshDevice,
-    pickDevice, setDevice, netStatus, delay, xmbPreview, injectPreviewCSS, savePrefs, where, folderFor, composeIcon, composePic, freshState };
+    pickDevice, setDevice, netStatus, delay, xmbPreview, injectPreviewCSS, savePrefs, where, folderFor, categoryOf, composeIcon, composePic, freshState };
 })();
