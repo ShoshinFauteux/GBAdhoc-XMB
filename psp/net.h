@@ -48,6 +48,8 @@ enum { NET_OFF = 0, NET_CONNECTING = 1, NET_ONLINE = 2 };
 int net_init(void);
 /* Wi-Fi switch position: 1 on, 0 off (always 1 on a PSP Go / in PPSSPP). */
 int net_wlan_switch(void);
+/* poll the switch for up to max_ms (it can read 0 just after net_init on a Go) */
+int net_wlan_switch_wait(unsigned max_ms, volatile int *cancel);
 /* Connect to stored connection `config` (>= 1) and wait for an IP.
  * Blocking (up to ~30 s, GBAdhoc's own Wi-Fi budget; a phone hotspot can
  * take 5-15 s to answer a scan); when apctl gives up early (scan missed a

@@ -88,6 +88,25 @@ int net_wlan_switch(void)
    return sceWlanGetSwitchState() != 0;
 }
 
+/* The switch read is advisory. On the owner's PSP Go (2026-11-08) it read 0
+ * about 0.4 s after the network modules loaded, with the switch on, and a
+ * one-shot check refused to try. Wait for it after net_init, then let apctl
+ * decide: a switch that is really off fails the connect with 0x80410A06. */
+int net_wlan_switch_wait(unsigned max_ms, volatile int *cancel)
+{
+   unsigned t0 = (unsigned)sceKernelGetSystemTimeLow();
+   for (;;)
+   {
+      if (sceWlanGetSwitchState() != 0)
+         return 1;
+      if (cancel && *cancel)
+         return 0;
+      if ((unsigned)sceKernelGetSystemTimeLow() - t0 >= max_ms * 1000u)
+         return 0;
+      sceKernelDelayThread(100 * 1000);
+   }
+}
+
 /* ---- the apctl handler ----
  * It runs on apctl's own thread, so it only stores numbers (GBAdhoc's rule
  * for library-thread callbacks).  Polling the state alone never sees the
@@ -297,10 +316,23 @@ int net_connect(int config, volatile int *cancel)
 {
    unsigned t0, el;
    int rc, seen = 0, last = 0, issued = 0;
-   if (!net_wlan_switch())
-      return fail(NET_E_OFFLINE, "Wi-Fi switch off", 0);
+   unsigned sw0;
    if ((rc = net_init()) != NET_OK)
       return rc;
+   sw0 = (unsigned)sceKernelGetSystemTimeLow();
+   if (!net_wlan_switch_wait(5000, cancel))
+   {
+      if (cancel && *cancel)
+         return fail(NET_E_OFFLINE, "cancelled", 0);
+      if (net_trace)
+         net_trace("switch still reads off after 5000 ms; trying apctl anyway");
+   }
+   else if (net_trace)
+   {
+      char b[64];
+      snprintf(b, sizeof(b), "switch on after %u ms", ((unsigned)sceKernelGetSystemTimeLow() - sw0) / 1000u);
+      net_trace(b);
+   }
    if (net_state() == NET_ONLINE)
       return NET_OK;
    if (!ensure_idle())
