@@ -21,6 +21,10 @@
 #                      CAT_Emu on ef0:, the app on ms0:, entries on both: make Kirby (beside
 #                      GBAdhoc, on ef0:), update two on ms0: in place (one made before GBAdhoc
 #                      moved), remove one on ef0:; nothing is written on the other storage
+#   names              GBAdhoc in a 22-byte category (names cut to 8): Kirby's name and _2.._19
+#                      taken by other entries (_20, none replaced), Golden Sun's and _2.._99 all
+#                      taken (refused); an entry in a 197-byte category updated in its own folder
+#   manycats           70 category folders listed before GBAdhoc's: GBAdhoc and the entries found
 # The cat-* cases also have an entry inside another game folder (OTHERGAME/Decoy): a game
 # folder is never looked in, so it is never found.
 set -u
@@ -156,6 +160,49 @@ cat > "$W/go-ms0-expect.json" <<JSON
  "Mario_Kart": {"gbadhoc": "$G"}, "CAT_GBA/Pokemon_Emerald": {"gbadhoc": "$G"}}
 JSON
 cardcheck "$W/go-ms0-expect.json"
+
+echo "== names: GBAdhoc in a 22-byte category (names cut to 8). Kirby's name and _2.._19 taken by other"
+echo "   entries: _20.  Golden Sun's name and _2.._99 all taken: refused.  An entry in a 197-byte category:"
+echo "   updated in its own folder"
+CAT=CAT_GameBoyAdvanceHack; LONG="CAT_$(printf 'x%.0s' $(seq 193))"
+fixture names --category "$CAT"
+M="$FIX/ms"; G="PSP/GAME/$CAT/GBAdhoc"
+for k in Th $(seq 2 19); do      # Kirby_The_Amazing_Mirror cut to 8, then Kirby_2 .. Kirby_19
+  mk --root "$M" --rom "Tetris (World) (Rev 1).gb" --gbadhoc "$G" --title "Tetris $k" --folder "$CAT/Kirby_$k"
+done
+mkdir -p "$M/PSP/GAME/$CAT/Golden_S"      # Golden_Sun cut to 8, Golden_2 .. Golden_9, Golde_10 .. Golde_99
+for k in $(seq 2 9); do mkdir -p "$M/PSP/GAME/$CAT/Golden_$k"; done
+for k in $(seq 10 99); do mkdir -p "$M/PSP/GAME/$CAT/Golde_$k"; done
+mk --root "$M" --rom "Pokemon - Emerald Version (USA, Europe).gba" --gbadhoc "$G" --title "Pokemon Emerald" --folder "$LONG/Pokemon_Emerald"
+run names "home idle demo:make:Amazing_Mirror idle w1200 demo:make:Golden_Sun idle w1200 demo:make:Emerald w900 x idle w1200 quit"
+L="$OUT/xmbapp.log"
+has "GBAdhoc in its category" "$L" "GBAdhoc: ms0:/$G, category $CAT"
+has "Kirby: its name and _2.._19 taken, _20" "$L" "Making PSP/GAME/$CAT/Kirby_20/"
+n=0; for k in Th $(seq 2 19); do [ "$(ini "$CAT/Kirby_$k" rom)" = "Tetris (World) (Rev 1).gb" ] || n=$((n + 1)); done
+is "the 19 other entries untouched" "$n" 0
+has "Golden Sun: every name taken, refused" "$L" "Every folder name for \"Golden Sun\" is taken"
+is "Golden Sun's taken folders not written into" "$(ls "$CARD/PSP/GAME/$CAT"/Golde*/launch.ini 2>/dev/null | wc -l)" 0
+grep "entry written rc 0" "$L" | grep -qF "ms0:/PSP/GAME/$LONG/Pokemon_Emerald" && echo "  ok   Emerald updated in its own 213-byte folder" \
+  || fail "Emerald's update not written to ms0:/PSP/GAME/$LONG/Pokemon_Emerald"
+is "nothing else made in the long category" "$(ls "$CARD/PSP/GAME/$LONG")" "Pokemon_Emerald"
+cat > "$W/names-expect.json" <<EOF
+{"folders": ["$CAT/Kirby_20", "$CAT/Kirby_Th", "$CAT/Kirby_19", "$LONG/Pokemon_Emerald"],
+ "$CAT/Kirby_20": {"gbadhoc": "$G", "rom": "Kirby & The Amazing Mirror (USA).gba"},
+ "$CAT/Kirby_19": {"rom": "Tetris (World) (Rev 1).gb"}}
+EOF
+cardcheck "$W/names-expect.json"
+
+echo "== manycats: 70 category folders listed before GBAdhoc's (CAT_A00 .. CAT_A69, then CAT_Zz_Emus)"
+fixture manycats --category CAT_Zz_Emus
+M="$FIX/ms"; G=PSP/GAME/CAT_Zz_Emus/GBAdhoc
+for i in $(seq -w 0 69); do mkdir -p "$M/PSP/GAME/CAT_A$i/Empty"; done
+mk --rom-file "$M/$G/roms/Pokemon - Emerald Version (USA, Europe).gba" --title "Pokemon Emerald" --folder CAT_Zz_Emus/Pokemon_Emerald
+mk --root "$M" --rom "Tetris (World) (Rev 1).gb" --gbadhoc "$G" --title "Tetris" --folder CAT_A69/Tetris
+run manycats "home idle w600 quit"
+L="$OUT/xmbapp.log"
+has "GBAdhoc found in the 71st category" "$L" "GBAdhoc: ms0:/$G, category CAT_Zz_Emus"
+has "12 ROMs, both entries (in CAT_A69 and CAT_Zz_Emus)" "$L" "scan: 12 ROMs, 2 entries"
+hasnt "no category folder passed over" "$L" "is not looked in"
 
 [ $rc = 0 ] && echo "ALL PASS" || echo "FAILED"
 exit $rc

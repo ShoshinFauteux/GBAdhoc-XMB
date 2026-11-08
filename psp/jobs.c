@@ -742,10 +742,22 @@ static int copy_file(const char *from, const char *to)
    return rc;
 }
 
+/* xw_folder_unique's test: anything at <dev>/PSP/GAME/<folder> (a folder, or a file of
+ * that name), or a path too long to look at */
+static int folder_taken(const char *folder, void *ctx)
+{
+   char p[PATHCAP];
+   SceIoStat st;
+   if (snprintf(p, sizeof(p), "%s/PSP/GAME/%s", (const char *)ctx, folder) >= (int)sizeof(p))
+      return 1;
+   return sceIoGetstat(p, &st) >= 0;
+}
+
 static int do_make(int gi, int quiet, char *why, size_t whycap)
 {
    game *g = &g_games[gi];
-   char folder[200], root[16], made[PATHCAP], err[256], icon_tmp[PATHCAP], pic_tmp[PATHCAP];
+   /* folder: as long as an entry's (an update keeps the folder the walk listed) */
+   char folder[sizeof(g_entries[0].folder)], root[16], made[PATHCAP], err[256], icon_tmp[PATHCAP], pic_tmp[PATHCAP];
    image ic = { 0 }, pic = { 0 };
    unsigned char *icon_png = NULL, *pic_png = NULL;
    size_t icon_len = 0, pic_len = 0;
@@ -782,30 +794,20 @@ static int do_make(int gi, int quiet, char *why, size_t whycap)
       /* a new entry: beside GBAdhoc, in its category if it is in one (with
        * Categories Lite's default "Show uncategorized: No", the top of
        * PSP/GAME is not shown).  The name fits <category>/<name> in 30
-       * characters, the plugin's folder mode (xw_folder_cap). */
-      char base[48], leaf[48], p[PATHCAP];
+       * characters, the plugin's folder mode (xw_folder_cap), and is never
+       * one that is there: the first free of <name>, <name>_2 ... _99
+       * (xw_folder_unique, the Windows app's rule too). */
+      char base[48];
       const char *cat = g_st.install_cat;
       /* measured by the category's long name, as the plugin counts it */
-      size_t cap = cat[0] ? xw_folder_cap_n(g_st.install_cat_bytes) : sizeof(leaf) - 4, n;   /* the top: as before */
-      int k;
+      size_t cap = cat[0] ? xw_folder_cap_n(g_st.install_cat_bytes) : 44;   /* the top: as before, never cut */
       xw_folder_from_title(g->title, base, sizeof(base));
-      for (k = 1; k < 20; k++)
+      if (xw_folder_unique(cat, base, cap, folder_taken, g_st.dev, folder, sizeof(folder)) != 0)
       {
-         char sfx[8] = "";
-         if (k > 1)
-            snprintf(sfx, sizeof(sfx), "_%d", k);
-         n = strlen(base);
-         if (n + strlen(sfx) > cap)
-         {
-            n = cap - strlen(sfx);
-            while (n > 1 && base[n - 1] == '_')
-               n--;
-         }
-         snprintf(leaf, sizeof(leaf), "%.*s%s", (int)n, base, sfx);
-         snprintf(folder, sizeof(folder), "%s%s%s", cat, cat[0] ? "/" : "", leaf);
-         snprintf(p, sizeof(p), "%s/PSP/GAME/%s", g_st.dev, folder);
-         if (!dir_exists(p))
-            break;
+         if (!quiet) step(STEP_BAD, "Every folder name for \"%s\" is taken (%s and _2 to _%d): give the entry another title.",
+                          g->title, base, XW_FOLDER_SUFFIX_MAX);
+         snprintf(why, whycap, "Folder names taken");
+         return RES_FAIL;
       }
       snprintf(root, sizeof(root), "%s/", g_st.dev);
    }

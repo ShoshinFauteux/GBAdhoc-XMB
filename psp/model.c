@@ -192,8 +192,6 @@ static void dev_label(const char *dev)
  * "CAT_Emu/GBAdhoc"), its full path and the depth, 0 or 1; nonzero stops. */
 typedef int (*game_dir_fn)(const char *dev, const char *rel, const char *dir, int depth, void *ctx);
 
-#define MAX_CATS 64
-
 /* Categories Lite's own test: EBOOT.PBP, PARAM.PBP or PBOOT.PBP in it */
 static int is_game_dir(const char *dir)
 {
@@ -289,13 +287,42 @@ static int top_is_category(const char *dev, const char *name, const char *dir)
 /* the long-name length of the category being walked (depth 1), for install_cand */
 static size_t s_walk_cat_bytes;
 
+/* The categories found at the top, walked after it: as many as there are (Categories Lite
+ * keeps its own in a list with no limit either), on the heap for the walk. */
+typedef struct
+{
+   char *name;
+   size_t bytes;              /* the long name's UTF-8 bytes (s_wname_bytes) */
+} walk_cat;
+
+static int walk_cat_add(walk_cat **cats, int *n, int *cap, const char *name, size_t bytes)
+{
+   size_t len = strlen(name) + 1;
+   char *s;
+   if (*n == *cap)
+   {
+      int nc = *cap ? *cap * 2 : 16;
+      walk_cat *nw = (walk_cat *)realloc(*cats, (size_t)nc * sizeof(**cats));
+      if (!nw)
+         return -1;
+      *cats = nw;
+      *cap = nc;
+   }
+   if (!(s = (char *)malloc(len)))
+      return -1;
+   memcpy(s, name, len);
+   (*cats)[*n].name = s;
+   (*cats)[*n].bytes = bytes;
+   (*n)++;
+   return 0;
+}
+
 static int walk_game_dirs(const char *dev, game_dir_fn fn, void *ctx)
 {
-   static char cats[MAX_CATS][ENTRY_FOLDER_CAP];
-   static size_t cat_bytes[MAX_CATS];
    static char base[PATHCAP], dir[PATHCAP], rel[PATHCAP];
+   walk_cat *cats = NULL;
    char gd[32];
-   int ncat = 0, i, stop = 0;
+   int ncat = 0, capc = 0, i, stop = 0;
    snprintf(gd, sizeof(gd), "%s/PSP/GAME", dev);
    for (i = -1; i < ncat && !stop; i++)
    {
@@ -303,9 +330,9 @@ static int walk_game_dirs(const char *dev, game_dir_fn fn, void *ctx)
       SceIoDirent e;
       if (i < 0)
          snprintf(base, sizeof(base), "%s", gd);
-      else if (snprintf(base, sizeof(base), "%s/%s", gd, cats[i]) >= (int)sizeof(base))
+      else if (snprintf(base, sizeof(base), "%s/%s", gd, cats[i].name) >= (int)sizeof(base))
          continue;
-      s_walk_cat_bytes = i < 0 ? 0 : cat_bytes[i];
+      s_walk_cat_bytes = i < 0 ? 0 : cats[i].bytes;
       dh = sceIoDopen(base);
       if (dh < 0)
          continue;
@@ -319,20 +346,13 @@ static int walk_game_dirs(const char *dev, game_dir_fn fn, void *ctx)
             /* copied: wdirent_name's buffer is reused */
             if (snprintf(name, sizeof(name), "%s", wdirent_name(base, e.d_name)) < (int)sizeof(name) &&
                 snprintf(dir, sizeof(dir), "%s/%s", base, name) < (int)sizeof(dir) &&
-                snprintf(rel, sizeof(rel), "%s%s%s", i < 0 ? "" : cats[i], i < 0 ? "" : "/", name) < (int)sizeof(rel))
+                snprintf(rel, sizeof(rel), "%s%s%s", i < 0 ? "" : cats[i].name, i < 0 ? "" : "/", name) < (int)sizeof(rel))
             {
                size_t bytes = s_wname_bytes;
                stop = fn(dev, rel, dir, i >= 0, ctx);
-               if (!stop && i < 0 && top_is_category(dev, name, dir))
-               {
-                  if (ncat < MAX_CATS)
-                  {
-                     cat_bytes[ncat] = bytes;
-                     snprintf(cats[ncat++], sizeof(cats[0]), "%s", name);
-                  }
-                  else
-                     LOG("PSP/GAME: more than %d category folders; %s is not looked in", MAX_CATS, name);
-               }
+               if (!stop && i < 0 && top_is_category(dev, name, dir) &&
+                   walk_cat_add(&cats, &ncat, &capc, name, bytes) != 0)
+                  LOG("PSP/GAME: out of memory listing category folders; %s is not looked in", name);
             }
             else if (s_long_logged < 8)
             {
@@ -345,6 +365,9 @@ static int walk_game_dirs(const char *dev, game_dir_fn fn, void *ctx)
       }
       sceIoDclose(dh);
    }
+   for (i = 0; i < ncat; i++)
+      free(cats[i].name);
+   free(cats);
    return stop;
 }
 
