@@ -164,6 +164,10 @@ void xw_category_of(const char *path, char *out, size_t cap);
  * Categories Lite's folder mode lists <category>/<name> only up to 30
  * characters (its readme); never below 8. */
 size_t xw_folder_cap(const char *category);
+/* The same for a category whose long name is `category_bytes` UTF-8 bytes (a non-ASCII
+ * letter counts at least two, as the plugin counts it), when the name at hand may be the
+ * shorter 8.3 one (the PSP app). */
+size_t xw_folder_cap_n(size_t category_bytes);
 
 /* 0 when an entry may be written to PSP/GAME/<folder>: "<name>" or
  * "<category>/<name>", no "." or ".." part, no other separator. */

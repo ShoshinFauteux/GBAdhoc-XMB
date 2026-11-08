@@ -631,12 +631,16 @@ void xw_category_of(const char *path, char *out, size_t cap)
       snprintf(out, cap, "%s", "");
 }
 
-size_t xw_folder_cap(const char *category)
+size_t xw_folder_cap_n(size_t n)
 {
-   size_t n = category ? strlen(category) : 0;
    if (!n)
       return 32;
    return n + 8 >= 30 ? 8 : 30 - n;
+}
+
+size_t xw_folder_cap(const char *category)
+{
+   return xw_folder_cap_n(category ? strlen(category) : 0);
 }
 
 int xw_folder_ok(const char *folder)
@@ -649,7 +653,9 @@ int xw_folder_ok(const char *folder)
    {
       const char *e = part_end(p);
       size_t n = (size_t)(e - p);
-      if (!n || (n == 1 && p[0] == '.') || (n == 2 && p[0] == '.' && p[1] == '.') || *e == '\\')
+      /* no "." or ".." (or "...": all dots), and nothing the walks pass over or
+       * FAT trims: a part starting with '.' or ' ', or ending with '.' or ' ' */
+      if (!n || p[0] == '.' || p[0] == ' ' || p[n - 1] == '.' || p[n - 1] == ' ' || *e == '\\')
          return -1;
       if (++parts > 2)
          return -1;
@@ -886,6 +892,30 @@ int xw_make_entry(const xw_entry *e, char *made, size_t made_cap, char *err,
       xw_folder_from_title(e->title, folder, sizeof(folder));
    join(path, sizeof(path), e->root, "PSP/GAME");
    join(dir, sizeof(dir), path, folder);
+   {
+      /* <category>/<name>: never inside a game folder (xw_is_container), where
+       * neither app nor Categories Lite would ever find the entry */
+      const char *sl = strchr(folder, '/');
+      if (sl)
+      {
+         static const char *game[] = { "EBOOT.PBP", "PARAM.PBP", "PBOOT.PBP" };
+         char cat[520], cdir[1100], p[1200];
+         int i, is_game = 0;
+         snprintf(cat, sizeof(cat), "%.*s", (int)(sl - folder), folder);
+         join(cdir, sizeof(cdir), path, cat);
+         for (i = 0; i < 3; i++)
+         {
+            join(p, sizeof(p), cdir, game[i]);
+            is_game |= exists(p);
+         }
+         if (is_dir(cdir) && !xw_is_container(cat, is_game))
+         {
+            snprintf(err, err_cap, "PSP/GAME/%s is a game folder, not a category folder: an entry in it "
+                                   "would never be found. Choose another folder.", cat);
+            goto out;
+         }
+      }
+   }
    /* never into a folder that is there and not an entry: another program,
     * or a category folder (an EBOOT.PBP would make it a game) */
    join(path, sizeof(path), dir, "launch.ini");

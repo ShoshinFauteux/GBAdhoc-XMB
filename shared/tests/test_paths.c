@@ -60,6 +60,9 @@ int main(int argc, char **argv)
    ok(xw_folder_cap("CAT_01Pokemon") == 17, "CAT_01Pokemon: 17");
    ok(xw_folder_cap("CAT_Game Boy Advance") == 10, "CAT_Game Boy Advance: 10");
    ok(xw_folder_cap("CAT_A very long category name") == 8, "never below 8");
+   ok(xw_folder_cap_n(0) == 32 && xw_folder_cap_n(7) == 23 && xw_folder_cap_n(40) == 8,
+      "by the long name's bytes (the PSP app may hold the 8.3 name): the same rule");
+   ok(xw_folder_cap_n(strlen("\xC3\x89mulateurs")) == 19, "\"\xC3\x89mulateurs\" counts 11 bytes: 19 (the 8.3 EMULAT~1 would give 22)");
 
    printf("== xw_folder_ok\n");
    ok(xw_folder_ok("XMB_Pokemon_Emerald") == 0, "a name");
@@ -72,6 +75,11 @@ int main(int argc, char **argv)
    ok(xw_folder_ok("x/") != 0, "a trailing / refused");
    ok(xw_folder_ok("a\\b") != 0, "a backslash refused");
    ok(xw_folder_ok("") != 0, "empty refused");
+   ok(xw_folder_ok("CAT_X/...") != 0, "a part of dots only refused");
+   ok(xw_folder_ok(".hidden") != 0 && xw_folder_ok("CAT_x/.y") != 0, "a part starting with . refused (the walks pass over it)");
+   ok(xw_folder_ok("x.") != 0 && xw_folder_ok("CAT_x /y") != 0 && xw_folder_ok(" x") != 0,
+      "a part ending in . or a space, or starting with a space, refused (FAT trims them)");
+   ok(xw_folder_ok("CAT_x.y/XMB_a.b") == 0, "a dot inside a part is fine");
 
    printf("== xw_gbadhoc_path_ok: GBAdhoc's own folder in 128 bytes\n");
    ok(xw_gbadhoc_path_ok("PSP/GAME/CAT_Emulators/GBAdhoc"), "a category install");

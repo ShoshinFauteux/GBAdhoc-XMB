@@ -96,7 +96,11 @@ mkdir -p "$CARD/PSP/GAME/SOMEGAME/GBAdhoc/roms"; cp "$TPL" "$CARD/PSP/GAME/SOMEG
 cp "$GB/roms/Test Game (USA).gba" "$CARD/PSP/GAME/SOMEGAME/GBAdhoc/roms/"
 if "$W/xmbwrap" --template "$TPL" --rom-file "$CARD/PSP/GAME/SOMEGAME/GBAdhoc/roms/Test Game (USA).gba" 2>/dev/null; then
   echo "FAIL: an install inside a game folder accepted"; rc=1; else echo "ok: an install inside a game folder refused"; fi
-for f in "a/b/c" "../x" "CAT_x/.." "x/"; do
+# and an entry inside a game folder (SOMEGAME has an EBOOT.PBP): it would never be found
+if "$W/xmbwrap" --template "$TPL" --root "$CARD" --rom "Test Game (USA).gba" --folder SOMEGAME/XMB_In --no-art 2>/dev/null; then
+  echo "FAIL: an entry inside a game folder accepted"; rc=1; else echo "ok: an entry inside a game folder refused"; fi
+[ -e "$CARD/PSP/GAME/SOMEGAME/XMB_In" ] && { echo "FAIL: SOMEGAME/XMB_In written"; rc=1; }
+for f in "a/b/c" "../x" "CAT_x/.." "CAT_x/..." "x/" ".x" "CAT_x/y."; do
   if "$W/xmbwrap" --template "$TPL" --root "$CARD" --rom "Test Game (USA).gba" --folder "$f" --no-art 2>/dev/null; then
     echo "FAIL: --folder $f accepted"; rc=1; else echo "ok: --folder $f refused"; fi
 done
