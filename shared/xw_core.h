@@ -173,6 +173,18 @@ size_t xw_folder_cap_n(size_t category_bytes);
  * "<category>/<name>", no "." or ".." part, no other separator. */
 int xw_folder_ok(const char *folder);
 
+/* A NEW entry's folder, the same rule in both apps: "<category>/<name>" ("<name>" when
+ * `category` is "" or NULL) for the first of <name>, <name>_2 ... <name>_99 that `taken`
+ * says is free (0), each cut to `cap` characters with its suffix kept (and no '_' left
+ * just before it).  Names cut that short collide often (a Categories Lite category leaves
+ * 8 to 29 characters), so a new entry never goes into a folder that is there: another
+ * game's entry, another program, a category.  `taken` gets the folder under PSP/GAME.
+ * 0 = `out` holds it; -1 = all 99 are taken, or it does not fit `out`. */
+#define XW_FOLDER_SUFFIX_MAX 99
+int xw_folder_unique(const char *category, const char *name, size_t cap,
+                     int (*taken)(const char *folder, void *ctx), void *ctx,
+                     char *out, size_t out_cap);
+
 /* GBAdhoc keeps its own folder, argv[0] up to the last '/' with the device
  * ("ms0:/PSP/GAME/GBAdhoc"), in 128 bytes (main_psp.c g_dir_base) and runs
  * from a default folder when it is longer: entries are refused for such an

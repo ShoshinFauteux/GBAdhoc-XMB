@@ -23,6 +23,28 @@ static void streq(const char *got, const char *want, const char *what)
    ok(strcmp(got, want) == 0, m);
 }
 
+/* xw_folder_unique's `taken`: the names in a NULL-ended list, any case (FAT) */
+static int in_list(const char *folder, void *ctx)
+{
+   const char **l = (const char **)ctx;
+   for (; *l; l++)
+   {
+      const char *a = *l, *b = folder;
+      while (*a && *b && ((*a | 32) == (*b | 32)))
+         a++, b++;
+      if (!*a && !*b)
+         return 1;
+   }
+   return 0;
+}
+
+static int all_taken(const char *folder, void *ctx)
+{
+   (void)folder;
+   (*(int *)ctx)++;
+   return 1;
+}
+
 static void touch(const char *p)
 {
    FILE *f = fopen(p, "wb");
@@ -80,6 +102,46 @@ int main(int argc, char **argv)
    ok(xw_folder_ok("x.") != 0 && xw_folder_ok("CAT_x /y") != 0 && xw_folder_ok(" x") != 0,
       "a part ending in . or a space, or starting with a space, refused (FAT trims them)");
    ok(xw_folder_ok("CAT_x.y/XMB_a.b") == 0, "a dot inside a part is fine");
+
+   printf("== xw_folder_unique: a new entry's folder, never one that is there\n");
+   {
+      static const char *none[] = { NULL };
+      static const char *nfs[] = { "CAT_Emulators/XMB_Need_for_Spee", NULL };
+      static const char *nfs2[] = { "cat_emulators/xmb_need_for_spee", "CAT_Emulators/XMB_Need_for_Sp_2", NULL };
+      static const char *top[] = { "XMB_Golden_Sun", NULL };
+      static char names[XW_FOLDER_SUFFIX_MAX + 1][64];
+      static const char *first19[XW_FOLDER_SUFFIX_MAX + 1];
+      int k, calls = 0;
+      ok(xw_folder_unique("CAT_Emulators", "XMB_Need_for_Spee", 17, in_list, none, out, sizeof(out)) == 0, "free: 0");
+      streq(out, "CAT_Emulators/XMB_Need_for_Spee", "  the name itself");
+      ok(xw_folder_unique("CAT_Emulators", "XMB_Need_for_Spee", 17, in_list, nfs, out, sizeof(out)) == 0, "another game's entry there: 0");
+      streq(out, "CAT_Emulators/XMB_Need_for_Sp_2", "  _2, cut to 17 with the suffix kept");
+      ok(xw_folder_unique("CAT_Emulators", "XMB_Need_for_Spee", 17, in_list, nfs2, out, sizeof(out)) == 0, "the name (other case) and _2 there");
+      streq(out, "CAT_Emulators/XMB_Need_for_Sp_3", "  _3");
+      ok(xw_folder_unique("", "XMB_Golden_Sun", 40, in_list, top, out, sizeof(out)) == 0, "the top: another program's folder of that name");
+      streq(out, "XMB_Golden_Sun_2", "  _2 added, nothing cut");
+      ok(xw_folder_unique(NULL, "XMB_Need_for_Speed_Carbon_Ow", 40, in_list, none, out, sizeof(out)) == 0 &&
+         !strcmp(out, "XMB_Need_for_Speed_Carbon_Ow"), "the top, NULL category: as before (28 characters, uncut)");
+      ok(xw_folder_unique("CAT_Game Boy Advance Hacks", "Pokemon_Hack_01", 8, in_list, none, out, sizeof(out)) == 0, "cap 8");
+      streq(out, "CAT_Game Boy Advance Hacks/Pokemon", "  cut to 8, no '_' left at the end");
+      /* the PSP app stopped at _19 and then wrote into it (verifier r2, N1): the 20th is _20 */
+      for (k = 1; k <= 19; k++)
+      {
+         if (k == 1)
+            snprintf(names[k - 1], sizeof(names[0]), "C/Pokemon");
+         else
+            snprintf(names[k - 1], sizeof(names[0]), "C/Poke%s_%d", k < 10 ? "mo" : "m", k);
+         first19[k - 1] = names[k - 1];
+      }
+      first19[19] = NULL;
+      ok(xw_folder_unique("C", "Pokemon_Hack_20", 8, in_list, first19, out, sizeof(out)) == 0, "the name and _2.._19 there: 0");
+      streq(out, "C/Pokem_20", "  _20 (not _19, another game's entry)");
+      ok(xw_folder_unique("C", "Pokemon_Hack_99", 8, all_taken, &calls, out, sizeof(out)) != 0 && !out[0],
+         "every name taken: -1, nothing to write into");
+      ok(calls == XW_FOLDER_SUFFIX_MAX, "  the name and _2.._99 each looked at once");
+      ok(xw_folder_unique("CAT_x", "XMB_y", 40, in_list, none, out, 8) != 0, "too long for out: -1");
+      ok(xw_folder_unique("CAT_x", "", 40, in_list, none, out, sizeof(out)) != 0, "no name: -1");
+   }
 
    printf("== xw_gbadhoc_path_ok: GBAdhoc's own folder in 128 bytes\n");
    ok(xw_gbadhoc_path_ok("PSP/GAME/CAT_Emulators/GBAdhoc"), "a category install");

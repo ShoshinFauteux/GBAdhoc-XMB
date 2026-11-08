@@ -24,7 +24,10 @@ psp-gcc for the PSP (`psp/xw_core_psp.c` includes `shared/xw_core.c` unchanged).
   `PSP/GAME/<name>` looked inside. `xw_category_of(path, out, cap)`: the category of a path
   under PSP/GAME. `xw_folder_cap(category)`: the longest entry folder name there (30 characters
   with the category, at least 8); `xw_folder_cap_n(bytes)` the same by the category's long
-  name in UTF-8 bytes (the PSP app may hold its 8.3 name). `xw_folder_ok(folder)`: `<name>` or
+  name in UTF-8 bytes (the PSP app may hold its 8.3 name). `xw_folder_unique(category, name,
+  cap, taken, ctx, out, cap)`: a new entry's folder, the first of `<name>`, `<name>_2` ...
+  `_99` that `taken` says is free, each cut to `cap` with the suffix kept (both apps; -1 when
+  all are taken), so a new entry never lands in a folder that is there. `xw_folder_ok(folder)`: `<name>` or
   `<category>/<name>`, no part that starts with `.` or a space or ends with one; `xw_make_entry`
   never writes inside a game folder.
   `xw_gbadhoc_path_ok(gbadhoc)`: GBAdhoc's own path fits its 128 bytes. `xw_infer` reads

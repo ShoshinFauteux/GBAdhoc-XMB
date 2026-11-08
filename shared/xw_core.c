@@ -666,6 +666,39 @@ int xw_folder_ok(const char *folder)
    return 0;
 }
 
+int xw_folder_unique(const char *category, const char *name, size_t cap,
+                     int (*taken)(const char *folder, void *ctx), void *ctx,
+                     char *out, size_t out_cap)
+{
+   const char *cat = category ? category : "";
+   size_t len = name ? strlen(name) : 0;
+   int k;
+   if (!len || !out_cap)
+      return -1;
+   for (k = 1; k <= XW_FOLDER_SUFFIX_MAX; k++)
+   {
+      char sfx[8] = "";
+      size_t n = len, sl;
+      int w;
+      if (k > 1)
+         snprintf(sfx, sizeof(sfx), "_%d", k);
+      sl = strlen(sfx);
+      if (n + sl > cap)
+      {
+         n = cap > sl + 1 ? cap - sl : 1;
+         while (n > 1 && name[n - 1] == '_')
+            n--;
+      }
+      w = snprintf(out, out_cap, "%s%s%.*s%s", cat, cat[0] ? "/" : "", (int)n, name, sfx);
+      if (w < 0 || (size_t)w >= out_cap)
+         break;
+      if (!taken(out, ctx))
+         return 0;
+   }
+   out[0] = '\0';
+   return -1;
+}
+
 int xw_gbadhoc_path_ok(const char *gbadhoc)
 {
    return gbadhoc && strlen("ms0:/") + strlen(gbadhoc) <= XW_GBADHOC_DIR_MAX;
