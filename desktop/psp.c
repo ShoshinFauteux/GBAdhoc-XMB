@@ -291,7 +291,7 @@ static int install_cand(const char *rel, const char *dir, int depth, void *ctx)
    return 0;
 }
 
-static void find_install(const char *root, char *install, size_t icap, char *title, size_t tcap)
+static void find_install_walk(const char *root, char *install, size_t icap, char *title, size_t tcap)
 {
    inst_find f;
    install[0] = title[0] = '\0';
@@ -301,6 +301,34 @@ static void find_install(const char *root, char *install, size_t icap, char *tit
    f.tcap = tcap;
    f.best = 0;
    walk_game_dirs(root, install_cand, &f);
+}
+
+/* psp_devices() runs on the UI thread every poll and for every image request,
+ * and the category-aware walk reads every top folder, so the install found on
+ * a storage is kept for a few seconds.  A scan, make or remove forgets it. */
+#define INSTALL_CACHE_MS 5000
+static struct { char root[260]; DWORD at; char install[256]; char title[128]; } g_icache[8];
+static void install_cache_clear(void) { memset(g_icache, 0, sizeof(g_icache)); }
+static void find_install(const char *root, char *install, size_t icap, char *title, size_t tcap)
+{
+   DWORD now = GetTickCount();
+   int i, slot = 0;
+   for (i = 0; i < 8; i++)
+   {
+      if (g_icache[i].root[0] && !strcmp(g_icache[i].root, root) && now - g_icache[i].at < INSTALL_CACHE_MS)
+      {
+         snprintf(install, icap, "%s", g_icache[i].install);
+         snprintf(title, tcap, "%s", g_icache[i].title);
+         return;
+      }
+      if (g_icache[i].at < g_icache[slot].at || !g_icache[i].root[0])
+         slot = i;
+   }
+   find_install_walk(root, install, icap, title, tcap);
+   snprintf(g_icache[slot].root, sizeof(g_icache[slot].root), "%s", root);
+   snprintf(g_icache[slot].install, sizeof(g_icache[slot].install), "%s", install);
+   snprintf(g_icache[slot].title, sizeof(g_icache[slot].title), "%s", title);
+   g_icache[slot].at = now;
 }
 
 static void fill_space(psp_dev *d)
@@ -974,6 +1002,7 @@ static void file_url(const char *path, char *out, size_t cap)
 
 int psp_scan(const jv *args, psp_prog cb, void *ctx, sb *out, char *err, size_t cap)
 {
+   install_cache_clear();   /* GBAdhoc may have moved: walk again */
    psp_dev d, all[8];
    rom_list roms = { 0, 0, 0 };
    entry_rec *ent = NULL;
@@ -1218,8 +1247,8 @@ static void step(psp_prog cb, void *ctx, const char *msg, int ok, int warn)
 
 /* An entry's folder under PSP/GAME: "<name>", or "<category>/<name>" in a
  * Categories Lite category.  The name: letters, digits, - and _, at most 40.
- * The category: any folder name FAT allows (spaces, CAT_, UTF-8), no '~'
- * (stage names, recover). */
+ * The category: any folder name FAT allows (spaces, CAT_, UTF-8, '~'; the
+ * stage name splits at the last '~', and entry names never hold one). */
 static int valid_folder(const char *f)
 {
    const char *n = strrchr(f, '/');
@@ -1230,7 +1259,7 @@ static int valid_folder(const char *f)
       if (!cl || cl > 200 || f[0] == '.' || f[cl - 1] == '.' || f[cl - 1] == ' ' || f[0] == ' ')
          return 0;
       for (i = 0; i < cl; i++)
-         if ((unsigned char)f[i] < 0x20 || strchr("\\/:*?\"<>|~", f[i]))
+         if ((unsigned char)f[i] < 0x20 || strchr("\\/:*?\"<>|", f[i]))
             return 0;
       f = n + 1;
    }
@@ -1314,6 +1343,7 @@ static int folder_taken(const char *folder, void *ctx)
 int psp_make(const jv *args, psp_prog cb, void *ctx, sb *out, char *code,
              char *err, size_t cap)
 {
+   install_cache_clear();   /* GBAdhoc may have moved: walk again */
    psp_dev d, gd;
    const char *folder = jv_str(args, "folder", ""), *title = jv_str(args, "title", "");
    const char *rom = jv_str(args, "rom", ""), *gb = jv_str(args, "gbadhoc", "");
@@ -1598,6 +1628,7 @@ out:
 
 int psp_remove(const jv *args, sb *out, char *code, char *err, size_t cap)
 {
+   install_cache_clear();   /* GBAdhoc may have moved: walk again */
    psp_dev d;
    const char *folder = jv_str(args, "folder", "");
    char fin[1500], ini[1600], xmb[1400], tdir[1500], sname[1200];
