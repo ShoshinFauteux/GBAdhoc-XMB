@@ -180,9 +180,10 @@ Something not working? See the [FAQ and troubleshooting](#faq-and-troubleshootin
 - **Box art from libretro-thumbnails** in every region it exists in, **hero art from
   GBAdhoc-heroart**, or your own pictures, from the PSP's PICTURE folder or from the PC.
 - **Make, update and remove,** one game or a whole queue, with a preview of the XMB for each.
-- **Safe staged writes.** An entry is written to `<GBAdhoc>/xmb/stage/`, flushed, read back and
-  only then moved into `PSP/GAME` in one rename. After an unplug, the next scan finishes or
-  undoes what was interrupted, and the queue resumes at the game it stopped on.
+- **Safe staged writes.** An entry is written to `<GBAdhoc>/xmb/stage/` (on a PSP Go's other
+  storage, `PSP/xmb/` there), flushed, read back and only then moved into `PSP/GAME` in one
+  rename. After an unplug, the next scan finishes or undoes what was interrupted, and the queue
+  resumes at the game it stopped on.
 - **Hosts GBAdhoc online play** (experimental): the Online tab runs GBAdhoc's relay on this
   PC, opens its ports with UPnP while you host, and shows the rooms, the players and their
   ping. See [Play online](#play-online-host-from-your-pc).
@@ -319,6 +320,7 @@ desktop/tests/online/test_online.sh  # Windows: online hosting, loopback only (r
 psp/tools/run_ppsspp.sh   # Linux/WSL: the PSP app in PPSSPP, driven by a key script
 psp/tools/test_categories.sh    # Linux/WSL: the PSP app in PPSSPP with Categories Lite folders
 launcher/tests/test_launch.sh   # Linux/WSL: the launcher in PPSSPP: where it finds GBAdhoc
+launcher/tests/test_real_gbadhoc.sh <GBAdhoc zip>   # Linux/WSL: a real GBAdhoc started from a category
 python tools/test_themes.py                  # every theme defines every token, in both apps
 python psp/tools/check_shots.py <shots dir>  # contrast, size and overlap of the text in those shots
 ```

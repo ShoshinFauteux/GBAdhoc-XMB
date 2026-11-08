@@ -19,10 +19,14 @@ psp-gcc for the PSP (`psp/xw_core_psp.c` includes `shared/xw_core.c` unchanged).
 - `xw_png_size(png, len, &w, &h)` and `xw_crc32(crc, data, len)` (zlib's CRC-32, as No-Intro
   DATs give it).
 - Categories Lite (GitHub issue #1, [XMB-LAUNCH.md](XMB-LAUNCH.md#categories-lite)): the one
-  rule every maker and the launcher follow. `xw_is_container(name, is_game)`: is
+  rule every maker and the launcher follow (the launcher has its own copy of the test, in
+  `launcher/main.c`). `xw_is_container(name, is_game)`: is
   `PSP/GAME/<name>` looked inside. `xw_category_of(path, out, cap)`: the category of a path
   under PSP/GAME. `xw_folder_cap(category)`: the longest entry folder name there (30 characters
-  with the category, at least 8). `xw_folder_ok(folder)`: `<name>` or `<category>/<name>`.
+  with the category, at least 8); `xw_folder_cap_n(bytes)` the same by the category's long
+  name in UTF-8 bytes (the PSP app may hold its 8.3 name). `xw_folder_ok(folder)`: `<name>` or
+  `<category>/<name>`, no part that starts with `.` or a space or ends with one; `xw_make_entry`
+  never writes inside a game folder.
   `xw_gbadhoc_path_ok(gbadhoc)`: GBAdhoc's own path fits its 128 bytes. `xw_infer` reads
   `PSP/GAME/<category>/<GBAdhoc>/roms/...` too.
 
