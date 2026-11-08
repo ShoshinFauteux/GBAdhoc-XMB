@@ -71,14 +71,18 @@ harm: launching goes by path.
 - **Folder names:** in the plugin's *Folders* mode, `<category>/<folder>` is listed only up to 30
   characters (its readme). In a category, both makers cut the entry's folder name to
   `30 - length(category)` characters, at least 8 (`xw_folder_cap`); the XMB title comes from
-  PARAM.SFO, so the name is never seen.
+  PARAM.SFO, so the name is never seen. Names that short often match, so a new entry goes in
+  the first free one of `<name>`, `<name>_2` ... `<name>_99`, each cut to the same length with
+  its suffix kept (`xw_folder_unique`, both makers); when all 99 are there, nothing is written.
+  A new entry never replaces a folder that is there, another game's entry included; only an
+  update writes into an entry's folder.
 - **Updates and removal** happen where the entry is, on its own storage, in its own category:
   on a PSP Go an entry on the other storage is updated there, never copied beside GBAdhoc.
 - **GBAdhoc's own path** is kept in 128 bytes by GBAdhoc (`g_dir_base`), the device included; a
   longer one is replaced by a default. The makers refuse to make entries for such an install.
 - **Never written into:** a folder that exists and is not an entry (another program, or a
-  category with the name an entry would get). The PSP app picks the next free name (`_2`); the
-  Windows app and `xmbwrap` say so.
+  category with the name an entry would get). Both apps pick the next free name (`_2`);
+  `xmbwrap`, given a folder by hand, says so.
 
 ## The makers
 

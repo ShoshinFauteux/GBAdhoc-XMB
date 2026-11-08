@@ -380,8 +380,9 @@ prefix option on) or any folder that is not a game (prefix off), sorted ones (`C
   0.2.0-beta.1 cannot look for GBAdhoc, so update them after moving it.
 - **Folder mode needs short names.** In the plugin's *Folders* mode, the category folder's name
   and the entry folder's name together must fit in 30 characters (a non-ASCII letter counts as
-  two), or the entry does not show. Entry folders made in a category are cut to fit; keep to it
-  when you rename or move one by hand. A category folder name longer than 22 characters leaves
+  two), or the entry does not show. Entry folders made in a category are cut to fit (two games
+  whose names start alike get `_2`, `_3` ... so neither replaces the other); keep to it when you
+  rename or move one by hand. A category folder name longer than 22 characters leaves
   no room: use a shorter one.
 - **One level only,** as in the plugin: a folder inside a category folder is not looked in.
 - **GBAdhoc's own folder path** (from `ms0:/` to the end of its name) must stay within 127
