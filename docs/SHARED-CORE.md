@@ -5,7 +5,9 @@ psp-gcc for the PSP (`psp/xw_core_psp.c` includes `shared/xw_core.c` unchanged).
 
 ## xw_core.h: writing and reading entries
 
-- `xw_make_entry(e, ...)`: one entry, `EBOOT.PBP` and `launch.ini`, in `PSP/GAME/<folder>/`.
+- `xw_make_entry(e, ...)`: one entry, `EBOOT.PBP` and `launch.ini`, in `PSP/GAME/<folder>/`;
+  `<folder>` may be `<category>/<name>`. It never writes into a folder that is there and is not
+  an entry (another program, a category).
 - `xw_build_pbp(e, icon_png, pic_png, &pbp, err, cap)`: the entry's EBOOT.PBP in memory.
   `icon_png` / `pic_png` are finished PNGs (must be 144x80 / 480x272) or NULL to make them from
   `e->icon_image` / `e->bg_image`. `xw_make_entry` calls it.
@@ -16,6 +18,13 @@ psp-gcc for the PSP (`psp/xw_core_psp.c` includes `shared/xw_core.c` unchanged).
 - `xw_pbp_section_file(path, XW_ICON0, &buf)`: one section of a PBP on disk.
 - `xw_png_size(png, len, &w, &h)` and `xw_crc32(crc, data, len)` (zlib's CRC-32, as No-Intro
   DATs give it).
+- Categories Lite (GitHub issue #1, [XMB-LAUNCH.md](XMB-LAUNCH.md#categories-lite)): the one
+  rule every maker and the launcher follow. `xw_is_container(name, is_game)`: is
+  `PSP/GAME/<name>` looked inside. `xw_category_of(path, out, cap)`: the category of a path
+  under PSP/GAME. `xw_folder_cap(category)`: the longest entry folder name there (30 characters
+  with the category, at least 8). `xw_folder_ok(folder)`: `<name>` or `<category>/<name>`.
+  `xw_gbadhoc_path_ok(gbadhoc)`: GBAdhoc's own path fits its 128 bytes. `xw_infer` reads
+  `PSP/GAME/<category>/<GBAdhoc>/roms/...` too.
 
 The desktop app writes an entry to a staging folder and moves it into PSP/GAME in one rename
 (an unplug never leaves half an entry in the XMB), composes ICON0/PIC1 itself, and lists the

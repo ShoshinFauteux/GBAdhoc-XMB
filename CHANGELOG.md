@@ -2,6 +2,43 @@
 
 ## Unreleased (planned 0.3.0-beta.1)
 
+**GBAdhoc in a Categories Lite folder ([#1](https://github.com/ShoshinFauteux/GBAdhoc-XMB/issues/1)).**
+With GBAdhoc in `PSP/GAME/CAT_Emulators/GBAdhoc`, neither app found it. Both apps and every entry
+now look in `PSP/GAME` and one folder down, in the category folders, as Categories Lite uses them.
+
+- **Every mode, no settings read.** A category is a folder in `PSP/GAME` named `CAT_<name>`, or
+  any folder there that is not a game (the plugin's prefix option on or off); sorted names
+  (`CAT_01Name`, `01Name`) too. One level only, as in the plugin. GBAdhoc, the PSP app and its
+  `custom` folder, and entries are all found this way, on the Memory Stick and a Go's internal
+  storage.
+- **New entries go beside GBAdhoc:** in its category when it is in one, else in `PSP/GAME` as
+  before. By default Categories Lite hides games left directly in `PSP/GAME`, so an entry there
+  would not show. In a category the entry's folder name is cut so the category and the name fit
+  the plugin's Folders mode limit of 30 characters (8 at least); the XMB title is unchanged.
+- **Entries moved by hand** to a category are found there, and updated and removed in place. On
+  the PSP an update is now written on the entry's own storage (it went to GBAdhoc's, so an entry
+  on a Go's other storage got a second copy), and the Windows app removes an entry on a Go's
+  other storage there.
+- **GBAdhoc moved after entries were made:** the launcher looks for GBAdhoc's folder name in
+  `PSP/GAME` and in each folder there, the entry's storage first, when it is not where
+  `launch.ini` says. Moving GBAdhoc into, out of or between categories keeps every entry
+  working. The apps show such an entry as *GBAdhoc moved*, and *Update entry* writes the new
+  path. Entries made by 0.2.0-beta.1 have the old launcher: update them after moving GBAdhoc.
+- **Safer writes.** No maker writes into a folder that is there and is not an entry, such as a
+  category with the name an entry would get (the PSP app takes the next name, `_2`). Entries
+  are refused when GBAdhoc's own path is longer than GBAdhoc holds (127 characters with `ms0:/`;
+  GBAdhoc runs from a default folder past that); the Windows app checked 200. The PSP app no
+  longer cuts that path at 95 characters.
+- **Tests.** The launcher in PPSSPP with a probe in GBAdhoc's place: at the top, in a `CAT_`
+  category, moved into a category with no prefix, out of a sorted one, between two (passing a
+  same-named folder without `roms/`), and two folders down (refused); the 0.2.0-beta.1 launcher
+  fails the three moves. The real GBAdhoc 4.6.0-beta.4.1 started from an entry in
+  `PSP/GAME/CAT_Emulators` in PPSSPP, reading its ROM from its own folder there. The PSP app in
+  PPSSPP: GBAdhoc and the app in categories, `CAT_` and sorted with no prefix, a homebrew with
+  the new entry's name, GBAdhoc moved, and no categories. The Windows app: four category styles,
+  an unplug while writing into a category, GBAdhoc moved, a category named like an entry, and a
+  Go with GBAdhoc on one storage and an entry on the other. Not yet run on hardware.
+
 **Friends outside your network join with a code (Windows, experimental).** A PSP no longer has
 to be pointed at this PC with `online_relay`: it types a code in GBAdhoc's Wireless › Online ›
 Join with code.

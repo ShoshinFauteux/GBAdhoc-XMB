@@ -8,7 +8,9 @@ GBAdhoc 4.6.0-beta.4 and later.
 ## The design
 
 - **A small launcher per game, not a copy of the emulator.** An entry is a folder
-  `PSP/GAME/<folder>/` holding an `EBOOT.PBP` of about 130 KB plus its art, and a `launch.ini`.
+  `PSP/GAME/<folder>/` (or `PSP/GAME/<category>/<folder>/`, see
+  [Categories Lite](#categories-lite)) holding an `EBOOT.PBP` of about 130 KB plus its art, and a
+  `launch.ini`.
   The EBOOT's code is the same launcher for every game (`launcher/`); what makes it a game is
   its PARAM.SFO title, its ICON0 (144x80) and PIC1 (480x272), and `launch.ini`.
 - **The launcher starts the installed GBAdhoc** with
@@ -32,11 +34,47 @@ gbadhoc = PSP/GAME/GBAdhoc
 - `rom`: relative to GBAdhoc's `roms` folder (subfolders allowed, such as `GBA/` or `hacks/`),
   or an absolute `dev:/` path. A name with non-ASCII characters is written in its FAT 8.3 form,
   which the firmware always opens (the makers read it off the card; GBAdhoc's list does the same).
-- `gbadhoc`: GBAdhoc's folder. A bare `PSP/GAME/...` is looked for on the entry's own device
-  first, then on the other one (ms0: and ef0:), so an entry on a PSP Go's internal storage can
-  start a GBAdhoc on its Memory Stick and the other way round.
+- `gbadhoc`: GBAdhoc's folder, `PSP/GAME/GBAdhoc` or `PSP/GAME/<category>/GBAdhoc`. A bare
+  `PSP/GAME/...` is looked for on the entry's own device first, then on the other one (ms0: and
+  ef0:), so an entry on a PSP Go's internal storage can start a GBAdhoc on its Memory Stick and
+  the other way round.
+- If GBAdhoc is not there (it moved after the entry was made), the launcher looks for its folder
+  name, the last part of `gbadhoc`, in `PSP/GAME` and one folder down,
+  `PSP/GAME/<any folder>/<name>`: on the entry's device first, then the other one. A folder
+  counts when it holds `EBOOT.PBP` and `roms/` (an entry has no `roms/`, so it is never taken
+  for GBAdhoc). Launchers in entries made by 0.2.0-beta.1 do not look.
 
 The launcher checks both before launching and says on screen what is missing.
+
+## Categories Lite
+
+[Categories Lite](https://github.com/codestation/gclite) groups the Game column by the folders
+directly in `PSP/GAME`. A folder there that is not a game (it holds no `EBOOT.PBP`, `PARAM.PBP`
+or `PBOOT.PBP`) is a category; with the plugin's prefix option on, a folder named `CAT_<name>` is
+one. Version 1.6's sort option only hides two characters after it (`CAT_01Name`, `01Name`). The
+games inside are real folders, `PSP/GAME/<category>/<game>/EBOOT.PBP`: the plugin changes what
+the XMB lists, not the paths homebrew, the launcher or Windows see. One level only.
+
+Every part of GBAdhoc XMB uses one rule for it (`shared/xw_core.h`): GBAdhoc, the PSP app and
+entries are looked for in `PSP/GAME` and inside each folder there whose name starts with `CAT_`
+(any case) or that is not a game folder. Never deeper, never inside a game folder. The plugin's
+settings (`seplugins/gclite.bin`) are not read; the rule covers every mode. It finds a little
+more than the XMB shows (a non-`CAT_` folder with the prefix on, a filtered name), which does no
+harm: launching goes by path.
+
+- **Where new entries go:** beside GBAdhoc, in its category when it is in one, else in
+  `PSP/GAME` as before. With the plugin's default *Show uncategorized: No*, a game directly in
+  `PSP/GAME` is hidden, so an entry there would not show next to a GBAdhoc in a category.
+- **Folder names:** in the plugin's *Folders* mode, `<category>/<folder>` is listed only up to 30
+  characters (its readme). In a category, both makers cut the entry's folder name to
+  `30 - length(category)` characters, at least 8 (`xw_folder_cap`); the XMB title comes from
+  PARAM.SFO, so the name is never seen.
+- **Updates and removal** happen where the entry is, on its own storage, in its own category.
+- **GBAdhoc's own path** is kept in 128 bytes by GBAdhoc (`g_dir_base`), the device included; a
+  longer one is replaced by a default. The makers refuse to make entries for such an install.
+- **Never written into:** a folder that exists and is not an entry (another program, or a
+  category with the name an entry would get). The PSP app picks the next free name (`_2`); the
+  Windows app and `xmbwrap` say so.
 
 ## The makers
 
@@ -45,7 +83,8 @@ bytes whichever one made it.
 
 ### On the PSP (`psp/`)
 
-A standalone EBOOT. It finds GBAdhoc on the Memory Stick or the Go's internal storage, scans its
+A standalone EBOOT. It finds GBAdhoc on the Memory Stick or the Go's internal storage, in
+`PSP/GAME` or a category folder, scans its
 `roms` folder (and any folders added in Settings), recognises each ROM by its No-Intro name,
 fetches box art (libretro-thumbnails) and hero art (GBAdhoc-heroart) over Wi-Fi with TLS
 (mbedTLS), and makes, updates and removes entries. The names it recognises are baked into the
@@ -65,7 +104,10 @@ and makes, updates and removes entries one at a time or as a queue.
 - Writing is staged: an entry is written to `<GBAdhoc>/xmb/stage/`, flushed, read back and
   only then moved into PSP/GAME in one rename. Pulling the cable never leaves half an entry in
   the XMB; the next scan finishes or undoes what was interrupted, and a queue resumes at the
-  game it stopped on.
+  game it stopped on. An entry for a category is staged as `<category>~<name>` (a name never
+  holds `~`), so the next scan finishes it in the same category.
+- The PSP app's `custom` folder is found where the app is: `PSP/GAME/GBAdhocXMB`, or a folder
+  of that name, or titled *GBAdhoc XMB*, in a category folder.
 - Lists and art are cached in `%LOCALAPPDATA%\GBAdhoc XMB`; GitHub's API is asked a few times a
   week (ETags), and when it rate-limits, thumbnails.libretro.com is used instead.
 
@@ -76,6 +118,7 @@ and makes, updates and removes entries one at a time or as a queue.
 ```
 xmbwrap.exe --rom-file G:\PSP\GAME\GBAdhoc\roms\Game.gba [--title T]
             [--icon IMG] [--background IMG] [--no-art] [--folder NAME]
+xmbwrap.exe --rom-file G:\PSP\GAME\CAT_Emu\GBAdhoc\roms\Game.gba --folder CAT_Emu/NAME
 ```
 
 Any PNG, JPEG or BMP works as art; the icon is fitted into 144x80 and the background fills
@@ -85,13 +128,22 @@ Any PNG, JPEG or BMP works as art; the icon is fitted into 144x80 and the backgr
 
 - `tools/test_core.sh` (WSL or Linux, docker): a fake card, one entry per case, each checked by
   `tools/check_entry.py` (PBP layout, DATA.PSP is the launcher's, art sizes, launch.ini), and
-  every PARAM.SFO byte-identical to the SDK's own `mksfoex` for the same title. It also runs
-  the No-Intro matcher's unit test and builds the shared code with psp-gcc.
+  every PARAM.SFO byte-identical to the SDK's own `mksfoex` for the same title; GBAdhoc and
+  entries in category folders (`CAT_`, none, sorted), and the shared PSP/GAME rules
+  (`shared/tests/test_paths.c`). It also runs the No-Intro matcher's unit test and builds the
+  shared code with psp-gcc.
+- `launcher/tests/test_launch.sh` (WSL or Linux, docker, a PPSSPP SDL build): the launcher in
+  PPSSPP, starting a probe in GBAdhoc's place that records its argv: GBAdhoc at the top, in a
+  category, moved into one, out of one and between two, and two folders down (not found).
 - `desktop/test_app.sh` (Windows, Git Bash): the real app, host, WebView2 and UI, on fake PSPs
   made by `desktop/tests/make_fakepsp.py` (placeholder ROMs, no games), offline, including
-  a pulled cable in the middle of a queue and a PSP Go's internal storage.
+  a pulled cable in the middle of a queue and a PSP Go's internal storage; and with category
+  folders: GBAdhoc, the app and entries in them, an unplug while writing into one, GBAdhoc moved
+  after entries were made, a category named like an entry, and a Go with an entry on the other
+  storage.
 - `psp/tools/run_ppsspp.sh` (Linux or WSL, a PPSSPP SDL build): the PSP app on a fixture card
   from `psp/tools/make_fixture.py` (empty placeholder ROMs), driven by a key script, with
-  screenshots.
+  screenshots. `psp/tools/test_categories.sh` runs it with category folders (the app in one
+  too), GBAdhoc moved after an entry was made, and none at all.
 - On hardware: an entry on the Memory Stick and one on a PSP Go's internal storage; Exit, Quit
   to game list, sleep in the launched game, a save made from the entry seen from the list.
