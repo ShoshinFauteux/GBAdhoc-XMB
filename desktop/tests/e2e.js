@@ -8,7 +8,11 @@
   const out = { test: T[1], checks: [], fail: 0 };
   const check = (name, ok, got) => { out.checks.push({ name, ok: !!ok, got: got === undefined ? null : got }); if (!ok) out.fail++; };
   const wait = (f, ms) => new Promise((res, rej) => { const t0 = Date.now(); const iv = setInterval(() => { let v = false; try { v = f(); } catch (e) { /* not yet */ } if (v) { clearInterval(iv); res(v); } else if (Date.now() - t0 > (ms || 30000)) { clearInterval(iv); rej(new Error('timeout')); } }, 100); });
-  const done = () => window.HOST.call('testResult', out);
+  // the window is off every monitor in a test run (XMB_TEST_OFFSCREEN): the page must still be
+  // a shown one, with full-rate timers, or the run is not the app's real behaviour
+  let hidden = document.visibilityState === 'hidden' ? 'at load' : '';
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && !hidden) hidden = 'during the test'; });
+  const done = () => { check('the page was never hidden', !hidden, hidden); return window.HOST.call('testResult', out); };
   const byFile = (f) => window.XMB.games.find(g => g.file === f);
   const summary = () => window.XMB.games.map(g => ({ file: g.file, title: window.XMB.state[g.id].title, status: window.XMB.status(g).key, recognised: g.recognised, how: g.how, hack: !!g.hack, nointro: g.nointro, entry: g.entry ? g.entry.folder : null, rom: g.launchRom }));
 

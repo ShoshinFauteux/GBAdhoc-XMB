@@ -3,8 +3,11 @@
 # (Git Bash).  Every case runs the real app -- host, WebView2, UI -- on a fake PSP
 # made by make_fakepsp.py (placeholder ROMs, no games), offline (XMB_NET=offline) so
 # nothing depends on GitHub, with its own app-data folder.  The app is never pointed
-# at a real drive: --fake-psp makes it ignore every drive letter.
-#   main       scan + recognition, make all (one write "unplugged" -> the queue
+# at a real drive: --fake-psp makes it ignore every drive letter.  Its window is never
+# seen: XMB_TEST_OFFSCREEN=1 puts it off every monitor, with no taskbar button, never
+# activated (desktop/host.c g_offscreen), and every case checks that the page still
+# counted as shown.
+#   main      scan + recognition, make all (one write "unplugged" -> the queue
 #              stops there and resumes there), fix a moved ROM's entry, remove one;
 #              every entry then checked by check_entry.py --card
 #   eboot      unplugged after EBOOT.PBP: nothing reaches PSP/GAME; next scan clears it
@@ -59,7 +62,7 @@ app() {     # app CASE TEST [fake spec ...] -- one run of the real app; result i
   for s in "$@"; do fakes+=(--fake-psp "$(win "$s")"); done
   rm -f "$OUT/$c.json"
   mkdir -p "$OUT/appdata-$c/cache/dat" && cp "$OUT"/dats/*.dat "$OUT/appdata-$c/cache/dat/"
-  XMB_NET=offline XMB_APPDATA="$(win "$OUT/appdata-$c")" timeout 120 "$EXE" "${fakes[@]}" \
+  XMB_TEST_OFFSCREEN=1 XMB_NET=offline XMB_APPDATA="$(win "$OUT/appdata-$c")" timeout 120 "$EXE" "${fakes[@]}" \
      --ui-dir "$(win "$HERE/ui")" --script "$(win "$HERE/tests/e2e.js")" --open "?test=$t" \
      --result "$(win "$OUT/$c.json")"
   [ -f "$OUT/$c.json" ] || { echo "FAIL: $c: the app gave no result"; rc=1; return 1; }
