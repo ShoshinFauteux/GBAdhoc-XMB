@@ -10,14 +10,15 @@
 # `keep`, the sandbox card of the previous run is reused (entries made stay),
 # so a later run sees "In XMB" and "ROM moved" for real.  `offline` turns
 # PPSSPP's WLAN off.  The sandbox is $XMB_SANDBOX, default $HOME/xmbapp-e2e/app.
-# Only the processes started here are stopped.
+# The app goes in PSP/GAME/$XMB_APP_REL (default GBAdhocXMB; CAT_Tools/GBAdhocXMB puts
+# it in a Categories Lite category folder).  Only the processes started here are stopped.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="$(cd "$HERE/.." && pwd)"
 FIX="$1"; OUT="$2"; SCRIPT="$3"; KEEP="${4:-}"; OFFLINE="${5:-}"
 SB="${XMB_SANDBOX:-$HOME/xmbapp-e2e/app}"
 MS="$SB/ppsspp"
-GAME="$MS/PSP/GAME/GBAdhocXMB"
+GAME="$MS/PSP/GAME/${XMB_APP_REL:-GBAdhocXMB}"
 PPSSPP="${PPSSPP:-$HOME/ppsspp/build/PPSSPPSDL}"
 TIMEOUT_S="${TIMEOUT_S:-240}"
 mkdir -p "$OUT"
@@ -66,6 +67,6 @@ for b in "$GAME"/log/*.bmp; do
   [ -f "$b" ] || continue
   python3 -c "import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2])" "$b" "$OUT/$(basename "${b%.bmp}").png" 2>/dev/null || cp "$b" "$OUT/"
 done
-# the card's PSP/GAME after the run (entries made)
-ls -la "$MS/PSP/GAME" > "$OUT/psp_game.txt" 2>&1
+# the card's PSP/GAME after the run (entries made), category folders included
+( cd "$MS/PSP/GAME" && find . -maxdepth 2 -type d | sort ) > "$OUT/psp_game.txt" 2>&1
 tail -5 "$OUT/xmbapp.log" 2>/dev/null || { echo "no app log"; tail -20 "$OUT/emu.log"; }

@@ -745,7 +745,7 @@ static int copy_file(const char *from, const char *to)
 static int do_make(int gi, int quiet, char *why, size_t whycap)
 {
    game *g = &g_games[gi];
-   char folder[64], root[16], made[PATHCAP], err[256], icon_tmp[PATHCAP], pic_tmp[PATHCAP];
+   char folder[200], root[16], made[PATHCAP], err[256], icon_tmp[PATHCAP], pic_tmp[PATHCAP];
    image ic = { 0 }, pic = { 0 };
    unsigned char *icon_png = NULL, *pic_png = NULL;
    size_t icon_len = 0, pic_len = 0;
@@ -762,21 +762,51 @@ static int do_make(int gi, int quiet, char *why, size_t whycap)
       snprintf(why, whycap, "No space");
       return RES_NOSPACE;
    }
+   /* GBAdhoc keeps its own folder in 128 bytes (shared/xw_core.h) */
+   if (!xw_gbadhoc_path_ok(g_st.install_rel))
+   {
+      if (!quiet) step(STEP_BAD, "GBAdhoc's folder path is too long for GBAdhoc itself (%u characters, %d at most): move it to a shorter folder.",
+                       (unsigned)(strlen(g_st.dev) + 1 + strlen(g_st.install_rel)), XW_GBADHOC_DIR_MAX);
+      snprintf(why, whycap, "Path too long");
+      return RES_FAIL;
+   }
    if (g->entry >= 0)
+   {
+      /* an update: in place, on the entry's own device and in its own
+       * folder (moved into a category by hand, it stays there) */
       snprintf(folder, sizeof(folder), "%s", g_entries[g->entry].folder);
+      snprintf(root, sizeof(root), "%s/", g_entries[g->entry].dev);
+   }
    else
    {
-      char base[48], p[PATHCAP];
+      /* a new entry: beside GBAdhoc, in its category if it is in one (with
+       * Categories Lite's default "Show uncategorized: No", the top of
+       * PSP/GAME is not shown).  The name fits <category>/<name> in 30
+       * characters, the plugin's folder mode (xw_folder_cap). */
+      char base[48], leaf[48], p[PATHCAP];
+      const char *cat = g_st.install_cat;
+      size_t cap = cat[0] ? xw_folder_cap(cat) : sizeof(leaf) - 4, n;   /* the top: as before */
       int k;
       xw_folder_from_title(g->title, base, sizeof(base));
-      snprintf(folder, sizeof(folder), "%s", base);
-      for (k = 2; k < 20; k++)
+      for (k = 1; k < 20; k++)
       {
+         char sfx[8] = "";
+         if (k > 1)
+            snprintf(sfx, sizeof(sfx), "_%d", k);
+         n = strlen(base);
+         if (n + strlen(sfx) > cap)
+         {
+            n = cap - strlen(sfx);
+            while (n > 1 && base[n - 1] == '_')
+               n--;
+         }
+         snprintf(leaf, sizeof(leaf), "%.*s%s", (int)n, base, sfx);
+         snprintf(folder, sizeof(folder), "%s%s%s", cat, cat[0] ? "/" : "", leaf);
          snprintf(p, sizeof(p), "%s/PSP/GAME/%s", g_st.dev, folder);
          if (!dir_exists(p))
             break;
-         snprintf(folder, sizeof(folder), "%.40s_%d", base, k);
       }
+      snprintf(root, sizeof(root), "%s/", g_st.dev);
    }
    if (!quiet) step(STEP_OK, "Making PSP/GAME/%s/", folder);
    /* ICON0 */
@@ -843,7 +873,6 @@ static int do_make(int gi, int quiet, char *why, size_t whycap)
       mkdirs(cd);
    }
    memset(&e, 0, sizeof(e));
-   snprintf(root, sizeof(root), "%s/", g_st.dev);
    e.template_pbp = xw_launcher_pbp;
    e.template_len = xw_launcher_pbp_len;
    e.title = g->title;

@@ -34,7 +34,7 @@ int game_status(const game *g)
       return ST_MISSING;
    if (!g->m.recognised)
       return ST_UNKNOWN;
-   if (g->entry >= 0 && g_entries[g->entry].rom_moved)
+   if (g->entry >= 0 && (g_entries[g->entry].rom_moved || g_entries[g->entry].gb_moved))
       return ST_MOVED;
    if (g->entry >= 0)
       return ST_INXMB;
@@ -54,6 +54,14 @@ const char *status_label(int st)
    case ST_MISSING: return "ROM missing";
    default: return "Ready";
    }
+}
+
+const char *game_status_label(const game *g)
+{
+   int st = game_status(g);
+   if (st == ST_MOVED && !g_entries[g->entry].rom_moved)
+      return "GBAdhoc moved";
+   return status_label(st);
 }
 
 uint32_t status_colour(int st)
@@ -177,62 +185,157 @@ static void dev_label(const char *dev)
    snprintf(g_st.label, sizeof(g_st.label), "%s", strcmp(dev, "ef0:") == 0 ? "internal storage" : "Memory Stick");
 }
 
+/* ---- PSP/GAME and its category folders (shared/xw_core.h) ----
+ * Every folder in <dev>/PSP/GAME, then every folder inside the ones
+ * xw_is_container() accepts (Categories Lite's categories: CAT_<name>, or any
+ * folder that is not a game).  `fn` gets the folder under PSP/GAME ("GBAdhoc",
+ * "CAT_Emu/GBAdhoc"), its full path and the depth, 0 or 1; nonzero stops. */
+typedef int (*game_dir_fn)(const char *dev, const char *rel, const char *dir, int depth, void *ctx);
+
+#define MAX_CATS 64
+
+/* Categories Lite's own test: EBOOT.PBP, PARAM.PBP or PBOOT.PBP in it */
+static int is_game_dir(const char *dir)
+{
+   static const char *pbp[] = { "EBOOT.PBP", "PARAM.PBP", "PBOOT.PBP" };
+   char p[PATHCAP];
+   SceIoStat st;
+   int i;
+   for (i = 0; i < 3; i++)
+      if (snprintf(p, sizeof(p), "%s/%s", dir, pbp[i]) < (int)sizeof(p) && sceIoGetstat(p, &st) >= 0)
+         return 1;
+   return 0;
+}
+
+static union
+{
+   SceIoFatDirentPrivate fat;
+   unsigned char raw[FAT_PRIV_BYTES + 3];
+} s_wfat;
+static int s_wfat_layout;
+
+static void wdirent_reset(SceIoDirent *e)
+{
+   memset(e, 0, sizeof(*e));
+   memset(&s_wfat, 0, sizeof(s_wfat));
+   s_wfat.fat.size = sizeof(s_wfat.fat);
+   e->d_private = &s_wfat.fat;
+}
+
+/* The name a folder opens by: d_name (with the long name's case), or for a
+ * name that is not ASCII the long name if it opens, else its 8.3 name
+ * (text_fold.h; GitHub issue #19).  A static buffer. */
+static const char *wdirent_name(const char *parent, const char *d_name)
+{
+   static char dl[1024], ds[13], p[PATHCAP];
+   s_wfat.raw[FAT_PRIV_BYTES - 1] = 0;
+   fat_private_names(s_wfat.raw, d_name, &s_wfat_layout, dl, sizeof(dl), ds, sizeof(ds));
+   if (text_is_ascii(d_name))
+      return dl[0] && text_is_ascii(dl) && ieq_str(dl, d_name) ? dl : d_name;
+   if (dl[0] && snprintf(p, sizeof(p), "%s/%s", parent, dl) < (int)sizeof(p) && dir_exists(p))
+      return dl;
+   if (snprintf(p, sizeof(p), "%s/%s", parent, d_name) < (int)sizeof(p) && dir_exists(p))
+      return d_name;
+   return ds[0] ? ds : d_name;
+}
+
+static int walk_game_dirs(const char *dev, game_dir_fn fn, void *ctx)
+{
+   static char cats[MAX_CATS][160];
+   static char base[PATHCAP], dir[PATHCAP], rel[PATHCAP];
+   char gd[32];
+   int ncat = 0, i, stop = 0;
+   snprintf(gd, sizeof(gd), "%s/PSP/GAME", dev);
+   for (i = -1; i < ncat && !stop; i++)
+   {
+      SceUID dh;
+      SceIoDirent e;
+      if (i < 0)
+         snprintf(base, sizeof(base), "%s", gd);
+      else if (snprintf(base, sizeof(base), "%s/%s", gd, cats[i]) >= (int)sizeof(base))
+         continue;
+      dh = sceIoDopen(base);
+      if (dh < 0)
+         continue;
+      wdirent_reset(&e);
+      while (!stop && sceIoDread(dh, &e) > 0)
+      {
+         int is_dir = (e.d_stat.st_mode & 0x1000) != 0 || (e.d_stat.st_attr & 0x0010) != 0;
+         if (e.d_name[0] != '.' && is_dir)
+         {
+            char name[160];
+            /* copied: wdirent_name's buffer is reused */
+            if (snprintf(name, sizeof(name), "%s", wdirent_name(base, e.d_name)) < (int)sizeof(name) &&
+                snprintf(dir, sizeof(dir), "%s/%s", base, name) < (int)sizeof(dir) &&
+                snprintf(rel, sizeof(rel), "%s%s%s", i < 0 ? "" : cats[i], i < 0 ? "" : "/", name) < (int)sizeof(rel))
+            {
+               stop = fn(dev, rel, dir, i >= 0, ctx);
+               if (!stop && i < 0 && xw_is_container(name, is_game_dir(dir)))
+               {
+                  if (ncat < MAX_CATS)
+                     snprintf(cats[ncat++], sizeof(cats[0]), "%s", name);
+                  else
+                     LOG("PSP/GAME: more than %d category folders; %s is not looked in", MAX_CATS, name);
+               }
+            }
+         }
+         wdirent_reset(&e);
+      }
+      sceIoDclose(dh);
+   }
+   return stop;
+}
+
+static int install_cand(const char *dev, const char *rel, const char *dir, int depth, void *ctx)
+{
+   int *best_score = (int *)ctx, score = 0;
+   char p[PATHCAP], title[128];
+   const char *name = strrchr(rel, '/') ? strrchr(rel, '/') + 1 : rel;
+   snprintf(p, sizeof(p), "%s/roms", dir);
+   if (!dir_exists(p))
+      return 0;
+   score = 1;
+   snprintf(p, sizeof(p), "%s/EBOOT.PBP", dir);
+   title[0] = 0;
+   if (file_exists(p) && sfo_title(p, title, sizeof(title), NULL, NULL) == 0 && strstr(title, "GBAdhoc"))
+      score += 2;
+   if (ieq_str(name, "GBAdhoc"))
+      score += 4;
+   /* the first best wins: ms0: before ef0:, the top of PSP/GAME before a
+    * category (the walk lists the top first) */
+   if (score > *best_score)
+   {
+      const char *v = title;
+      *best_score = score;
+      dev_label(dev);
+      snprintf(g_st.install, sizeof(g_st.install), "%s", dir);
+      snprintf(g_st.install_rel, sizeof(g_st.install_rel), "PSP/GAME/%s", rel);
+      if (depth)
+         snprintf(g_st.install_cat, sizeof(g_st.install_cat), "%.*s", (int)(name - 1 - rel), rel);
+      else
+         g_st.install_cat[0] = 0;
+      /* the version: the first digit run in the title ("GBAdhoc 4.5.0") */
+      while (*v && !(*v >= '0' && *v <= '9'))
+         v++;
+      snprintf(g_st.version, sizeof(g_st.version), "%s", *v ? v : "");
+      g_st.found = 1;
+   }
+   return 0;
+}
+
 int model_find_install(void)
 {
    static const char *devs[] = { "ms0:", "ef0:" };
    int d, best_score = 0;
    g_st.found = 0;
+   g_st.install_cat[0] = 0;
    g_st.is_go = dir_exists("ef0:/");
    for (d = 0; d < 2; d++)
-   {
-      char gd[64];
-      SceUID dh;
-      SceIoDirent e;
-      snprintf(gd, sizeof(gd), "%s/PSP/GAME", devs[d]);
-      dh = sceIoDopen(gd);
-      if (dh < 0)
-         continue;
-      memset(&e, 0, sizeof(e));
-      while (sceIoDread(dh, &e) > 0)
-      {
-         char dir[PATHCAP], p[PATHCAP], title[128];
-         int score = 0;
-         if (e.d_name[0] == '.' || !FIO_S_ISDIR(e.d_stat.st_mode))
-         {
-            memset(&e, 0, sizeof(e));
-            continue;
-         }
-         snprintf(dir, sizeof(dir), "%s/%s", gd, e.d_name);
-         snprintf(p, sizeof(p), "%s/roms", dir);
-         if (dir_exists(p))
-         {
-            score = 1;
-            snprintf(p, sizeof(p), "%s/EBOOT.PBP", dir);
-            title[0] = 0;
-            if (file_exists(p) && sfo_title(p, title, sizeof(title), NULL, NULL) == 0 && strstr(title, "GBAdhoc"))
-               score += 2;
-            if (ieq_str(e.d_name, "GBAdhoc"))
-               score += 4;
-            if (score > best_score)
-            {
-               const char *v = title;
-               best_score = score;
-               dev_label(devs[d]);
-               snprintf(g_st.install, sizeof(g_st.install), "%s", dir);
-               snprintf(g_st.install_rel, sizeof(g_st.install_rel), "PSP/GAME/%s", e.d_name);
-               /* the version: the first digit run in the title ("GBAdhoc 4.5.0") */
-               while (*v && !(*v >= '0' && *v <= '9'))
-                  v++;
-               snprintf(g_st.version, sizeof(g_st.version), "%s", *v ? v : "");
-               g_st.found = 1;
-            }
-         }
-         memset(&e, 0, sizeof(e));
-      }
-      sceIoDclose(dh);
-   }
+      walk_game_dirs(devs[d], install_cand, &best_score);
    if (!g_st.found)
       dev_label(strncmp(g_st.app_dir, "ef0", 3) == 0 ? "ef0:" : "ms0:");
+   else
+      LOG("GBAdhoc: %s%s%s", g_st.install, g_st.install_cat[0] ? ", category " : "", g_st.install_cat);
    model_refresh_free();
    return g_st.found ? 0 : -1;
 }
@@ -572,6 +675,64 @@ static long stat_unix(const ScePspDateTime *t)
    return (era * 146097L + doe - 719468L) * 86400L + t->hour * 3600L + t->minute * 60L + t->second;
 }
 
+/* launch.ini's gbadhoc is there, where the launcher looks first: on the
+ * entry's own device, then the other one */
+static int gbadhoc_there(const char *dev, const char *gb)
+{
+   char p[PATHCAP];
+   const char *g = gb[0] ? gb : "PSP/GAME/GBAdhoc";
+   if (strchr(g, ':'))
+   {
+      snprintf(p, sizeof(p), "%s%s", g, ends_with_i(g, ".PBP") ? "" : "/EBOOT.PBP");
+      return file_exists(p);
+   }
+   snprintf(p, sizeof(p), "%s/%s/EBOOT.PBP", dev, g);
+   if (file_exists(p))
+      return 1;
+   snprintf(p, sizeof(p), "%s/%s/EBOOT.PBP", strcmp(dev, "ef0:") == 0 ? "ms0:" : "ef0:", g);
+   return file_exists(p);
+}
+
+static int entry_cand(const char *dev, const char *rel, const char *dir, int depth, void *ctx)
+{
+   char ini[PATHCAP], eboot[PATHCAP], v[PATHCAP];
+   unsigned char *buf;
+   size_t n;
+   entry_t *en = &g_entries[g_nentries];
+   (void)depth;
+   (void)ctx;
+   if (g_nentries >= MAX_ENTRIES)
+      return 1;
+   if (strlen(rel) >= sizeof(en->folder) ||
+       snprintf(ini, sizeof(ini), "%s/launch.ini", dir) >= (int)sizeof(ini) || read_all(ini, &buf, &n) != 0)
+      return 0;
+   memset(en, 0, sizeof(*en));
+   snprintf(en->dir, sizeof(en->dir), "%s", dir);
+   snprintf(en->dev, sizeof(en->dev), "%s", dev);
+   snprintf(en->folder, sizeof(en->folder), "%s", rel);
+   if (ini_get((char *)buf, "rom", v, sizeof(v)) == 0)
+      snprintf(en->rom, sizeof(en->rom), "%s", v);
+   if (ini_get((char *)buf, "gbadhoc", v, sizeof(v)) == 0)
+      snprintf(en->gbadhoc, sizeof(en->gbadhoc), "%s", v);
+   free(buf);
+   snprintf(eboot, sizeof(eboot), "%s/EBOOT.PBP", en->dir);
+   if (sfo_title(eboot, en->title, sizeof(en->title), &en->has_icon, &en->has_pic) != 0)
+      snprintf(en->title, sizeof(en->title), "%s", base_name(rel));
+   {
+      SceIoStat st;
+      if (sceIoGetstat(ini, &st) >= 0)
+         en->made = stat_unix(&st.sce_st_mtime);
+   }
+   en->game = -1;
+   /* GBAdhoc moved since the entry was made (into a category, out of one):
+    * this version's launcher still finds it, an older one does not.  Update
+    * rewrites launch.ini. */
+   en->gb_moved = g_st.found && !gbadhoc_there(dev, en->gbadhoc);
+   if (en->rom[0])
+      g_nentries++;
+   return g_nentries >= MAX_ENTRIES;
+}
+
 void model_scan_entries(void)
 {
    static const char *devs[] = { "ms0:", "ef0:" };
@@ -583,53 +744,7 @@ void model_scan_entries(void)
    for (i = 0; i < g_ngames; i++)
       g_games[i].entry = -1;
    for (d = 0; d < 2; d++)
-   {
-      char gd[64];
-      SceUID dh;
-      SceIoDirent e;
-      snprintf(gd, sizeof(gd), "%s/PSP/GAME", devs[d]);
-      dh = sceIoDopen(gd);
-      if (dh < 0)
-         continue;
-      memset(&e, 0, sizeof(e));
-      while (sceIoDread(dh, &e) > 0 && g_nentries < MAX_ENTRIES)
-      {
-         char ini[PATHCAP], eboot[PATHCAP], v[PATHCAP];
-         unsigned char *buf;
-         size_t n;
-         entry_t *en = &g_entries[g_nentries];
-         if (e.d_name[0] == '.' || !FIO_S_ISDIR(e.d_stat.st_mode))
-         {
-            memset(&e, 0, sizeof(e));
-            continue;
-         }
-         snprintf(ini, sizeof(ini), "%s/%s/launch.ini", gd, e.d_name);
-         if (read_all(ini, &buf, &n) == 0)
-         {
-            memset(en, 0, sizeof(*en));
-            snprintf(en->dir, sizeof(en->dir), "%s/%s", gd, e.d_name);
-            snprintf(en->folder, sizeof(en->folder), "%s", e.d_name);
-            if (ini_get((char *)buf, "rom", v, sizeof(v)) == 0)
-               snprintf(en->rom, sizeof(en->rom), "%s", v);
-            if (ini_get((char *)buf, "gbadhoc", v, sizeof(v)) == 0)
-               snprintf(en->gbadhoc, sizeof(en->gbadhoc), "%s", v);
-            free(buf);
-            snprintf(eboot, sizeof(eboot), "%s/EBOOT.PBP", en->dir);
-            if (sfo_title(eboot, en->title, sizeof(en->title), &en->has_icon, &en->has_pic) != 0)
-               snprintf(en->title, sizeof(en->title), "%s", e.d_name);
-            {
-               SceIoStat st;
-               if (sceIoGetstat(ini, &st) >= 0)
-                  en->made = stat_unix(&st.sce_st_mtime);
-            }
-            en->game = -1;
-            if (en->rom[0])
-               g_nentries++;
-         }
-         memset(&e, 0, sizeof(e));
-      }
-      sceIoDclose(dh);
-   }
+      walk_game_dirs(devs[d], entry_cand, NULL);
    /* tie each entry to its game: the same path, else the same file name
     * somewhere else (the ROM moved) */
    for (i = 0; i < g_nentries; i++)

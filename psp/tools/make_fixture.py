@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """A test Memory Stick for GBAdhoc XMB runs in PPSSPP (tools/run_ppsspp.sh).
 
-    python tools/make_fixture.py <out dir> [<GBAdhoc EBOOT.PBP>]
+    python tools/make_fixture.py <out dir> [<GBAdhoc EBOOT.PBP>] [--category NAME]
 
-Writes <out>/ms/ : PSP/GAME/GBAdhoc with the design's sample library as
+Writes <out>/ms/ : PSP/GAME/GBAdhoc (with --category, PSP/GAME/NAME/GBAdhoc: a
+Categories Lite category folder, GitHub issue #1) with the design's sample library as
 PLACEHOLDER files (zero bytes, sparse, at the real sizes: the app reads only
 names and sizes -- no ROM is involved), GBAdhoc's own boxart/hero for some
 of them (drawn here: gradients, shapes and the title, no copyrighted art),
 and a PICTURE folder.  The GBAdhoc EBOOT, if given, is copied so the app
-finds a real install (its PARAM.SFO title carries the version).
+finds a real install (its PARAM.SFO title carries the version); without one,
+a stand-in EBOOT.PBP titled "GBAdhoc" (no code), so the folder is a game
+folder as an install always is.
 """
-import os, shutil, sys
+import os, shutil, struct, sys
 from PIL import Image, ImageDraw, ImageFont
 
 ROMS = [
@@ -70,11 +73,33 @@ def hero(a, b, c):
     return im
 
 
+def standin_pbp(title):
+    """A PBP with a PARAM.SFO (TITLE, CATEGORY MG) and no code: an install's EBOOT.PBP for the scan."""
+    keys = [('CATEGORY', b'MG\0', 4), ('TITLE', title.encode() + b'\0', 128)]
+    kt = 20 + 16 * len(keys)
+    names = b''.join(k.encode() + b'\0' for k, _, _ in keys)
+    names += b'\0' * ((4 - len(names) % 4) % 4)
+    idx, data, ko, do = b'', b'', 0, 0
+    for k, v, mx in keys:
+        idx += struct.pack('<HHIII', ko, 0x0204, len(v), mx, do)
+        data += v.ljust(mx, b'\0')
+        ko += len(k) + 1
+        do += mx
+    sfo = b'\0PSF' + struct.pack('<IIII', 0x0101, kt, kt + len(names), len(keys)) + idx + names + data
+    return b'\0PBP' + struct.pack('<II', 0x10000, 0x28) + struct.pack('<7I', *([0x28 + len(sfo)] * 7)) + sfo
+
+
 def main():
-    out = os.path.join(sys.argv[1], 'ms')
+    args = [a for a in sys.argv[1:]]
+    cat = None
+    if '--category' in args:
+        i = args.index('--category')
+        cat = args[i + 1]
+        del args[i:i + 2]
+    out = os.path.join(args[0], 'ms')
     if os.path.exists(out):
         shutil.rmtree(out)
-    gb = os.path.join(out, 'PSP', 'GAME', 'GBAdhoc')
+    gb = os.path.join(out, 'PSP', 'GAME', *([cat] if cat else []), 'GBAdhoc')
     for folder, name, mb in ROMS:
         d = os.path.join(gb, folder)
         os.makedirs(d, exist_ok=True)
@@ -91,8 +116,10 @@ def main():
         boxart(a, b, t).save(os.path.join(gb, 'boxart', stem + '.png'))
     for stem, (a, b, c) in OWN_HERO.items():
         hero(a, b, c).save(os.path.join(gb, 'hero', stem + '.png'))
-    if len(sys.argv) > 2:
-        shutil.copy(sys.argv[2], os.path.join(gb, 'EBOOT.PBP'))
+    if len(args) > 1:
+        shutil.copy(args[1], os.path.join(gb, 'EBOOT.PBP'))
+    else:
+        open(os.path.join(gb, 'EBOOT.PBP'), 'wb').write(standin_pbp('GBAdhoc'))
     pic = os.path.join(out, 'PICTURE')
     os.makedirs(pic, exist_ok=True)
     hero((40, 90, 160), (20, 30, 70), (255, 255, 255)).save(os.path.join(pic, 'IMG_0412.JPG'), 'JPEG')
