@@ -291,9 +291,10 @@
   function makeFlow(g, replace) {
     const s = X.state[g.id];
     if (!s.title.trim()) { toast('Give the entry a title first', 'warn'); return; }
-    if (X.freeMB() * 1024 < X.ENTRY_KB) { dialog({ title: 'Not enough space on the ' + X.storage.label, sub: X.fmtMB(X.freeMB()) + ' free on ' + X.where(), body: `An entry needs about ${X.ENTRY_KB} KB: the launcher EBOOT, ICON0 and PIC1. Free some space and try again.`, buttons: [{ label: 'OK', cls: 'primary' }] }); return; }
+    const dev = g.entry ? X.devOf(g) : X.storage.id;   // an update is written where the entry is (a PSP Go has two storages)
+    if (X.freeMBOn(dev) * 1024 < X.ENTRY_KB) { dialog({ title: 'Not enough space on ' + X.whereOf(dev), sub: X.fmtMB(X.freeMBOn(dev)) + ' free on ' + X.whereOf(dev), body: `An entry needs about ${X.ENTRY_KB} KB: the launcher EBOOT, ICON0 and PIC1. Free some space and try again.`, buttons: [{ label: 'OK', cls: 'primary' }] }); return; }
     if (g.entry && !replace && !g.entry.romMoved && !g.entry.gbMoved) { dialog({ title: 'Replace the existing entry?', sub: `PSP/GAME/${g.entry.folder}/ · made ${g.entry.made}`, body: `"${esc(g.entry.title)}" will be rewritten with the title, icon and background shown. The game's saves and settings are untouched: they belong to GBAdhoc, not to the entry.`, buttons: [{ label: 'Replace', cls: 'primary', action: () => makeFlow(g, true) }, { label: 'Keep it' }] }); return; }
-    const d = dialog({ title: g.entry ? 'Updating entry' : 'Making entry', sub: X.where() + '/PSP/GAME/' + (g.entry ? g.entry.folder : X.folderFor(s.title)) + ' · ' + s.title, body: '', buttons: [], dismiss: false });
+    const d = dialog({ title: g.entry ? 'Updating entry' : 'Making entry', sub: X.whereOf(dev) + '/PSP/GAME/' + (g.entry ? g.entry.folder : X.folderFor(s.title)) + ' · ' + s.title, body: '', buttons: [], dismiss: false });
     const steps = [];
     running = true;
     (async () => {

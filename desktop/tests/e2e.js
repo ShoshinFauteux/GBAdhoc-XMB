@@ -131,6 +131,8 @@
     check('Emerald is in the XMB', X.status(byFile('Pokemon - Emerald Version (USA, Europe).gba')).key === 'inxmb');
     check('Mario Kart: its entry at the top, ROM moved', entryFolder('Mario Kart - Super Circuit (USA).gba') === 'XMB_Mario_Kart_Super_Circuit' && X.status(byFile('Mario Kart - Super Circuit (USA).gba')).key === 'moved');
     check("the app's custom pictures, from its category folder", X.customs.length === 2, X.customs.map(c => c.path));
+    check('nothing found inside a game folder (SOMEAPP/XMB_Decoy)', !X.games.some(g => g.entry && /^SOMEAPP\//i.test(g.entry.folder)) &&
+      !X.games.find(g => g.file === 'Pokemon - Crystal Version (USA, Europe) (Rev 1).gbc').entry, X.games.filter(g => g.entry).map(g => g.entry.folder));
     check('Golden Sun uses its custom icon', X.state[byFile('Golden Sun (USA, Europe).gba').id].icon.kind === 'custom');
     // a new entry: beside GBAdhoc, in its category, <category>/<name> in 30 characters
     const k = byFile('Kirby & The Amazing Mirror (USA).gba');
@@ -190,21 +192,48 @@
 
   async function gotwo() {
     // a PSP Go: GBAdhoc in CAT_Emu on the internal storage (this device), Emerald's entry in
-    // CAT_GBA on the Memory Stick (the other one)
+    // CAT_GBA on the Memory Stick (the other one), and Tetris's at the top there, made when
+    // GBAdhoc was in PSP/GAME/GBAdhoc (it moved)
     const X = window.XMB, D = window.DESK;
     const em = () => byFile('Pokemon - Emerald Version (USA, Europe).gba');
+    const tet = () => byFile('Tetris (World) (Rev 1).gb');
+    const ms = () => (X.devices.find(d => d.kind === 'ms0') || {}).id;
     check('internal storage, GBAdhoc in CAT_Emu', X.storage.kind === 'ef0' && X.storage.gbadhoc === 'PSP/GAME/CAT_Emu/GBAdhoc', X.storage.kind + ' ' + X.storage.gbadhoc);
-    check("Emerald: its entry on the Memory Stick's CAT_GBA", em().entry && em().entry.folder === 'CAT_GBA/XMB_Pokemon_Emerald' && em().entry.dev !== X.storage.id, em().entry);
+    check("Emerald: its entry on the Memory Stick's CAT_GBA", em().entry && em().entry.folder === 'CAT_GBA/XMB_Pokemon_Emerald' && em().entry.dev === ms() && ms() !== X.storage.id, em().entry);
     check('Emerald is in the XMB (GBAdhoc found on the other storage)', X.status(em()).key === 'inxmb', X.status(em()));
+    check("Tetris: its entry on the Memory Stick, GBAdhoc moved", tet().entry && tet().entry.dev === ms() && tet().entry.gbMoved && X.status(tet()).label === 'GBAdhoc moved', tet().entry);
+    // Update entry . fix path: launch.ini rewritten where the entry is, not copied beside GBAdhoc
+    check('Tetris updated', await X.repairEntry(tet()));
+    check('Tetris: still on the Memory Stick, same folder', tet().entry && tet().entry.dev === ms() && tet().entry.folder === 'XMB_Tetris', tet().entry);
+    const ru = await X.makeEntry(em(), null, { replace: true });
+    check('Emerald updated', ru.ok, ru.steps.map(s => s.msg));
+    check('Emerald: still in CAT_GBA on the Memory Stick', em().entry && em().entry.dev === ms() && em().entry.folder === 'CAT_GBA/XMB_Pokemon_Emerald', em().entry);
     const k = byFile('Kirby & The Amazing Mirror (USA).gba');
     const r = await X.makeEntry(k, null, {});
     out.kirby = k.entry ? k.entry.folder : null;
-    check('Kirby made beside GBAdhoc', r.ok && out.kirby === 'CAT_Emu/XMB_Kirby_The_Amazing_M', out.kirby);
+    check('Kirby made beside GBAdhoc', r.ok && out.kirby === 'CAT_Emu/XMB_Kirby_The_Amazing_M' && k.entry.dev === X.storage.id, out.kirby);
+    await D.scan();
+    check('after rescan: no entry without its ROM (no copy left behind)', X.games.filter(g => g.orphan).length === 0, X.games.filter(g => g.orphan).map(g => g.folder + '@' + g.entry.dev));
+    check('after rescan: Tetris in the XMB, on the Memory Stick', X.status(tet()).key === 'inxmb' && tet().entry.dev === ms() && !tet().entry.gbMoved, tet().entry);
+    check('after rescan: Emerald in the XMB, on the Memory Stick', X.status(em()).key === 'inxmb' && em().entry.dev === ms(), em().entry);
     await X.removeEntry(em());
     await D.scan();
     check("after rescan: Emerald's entry removed from the Memory Stick", !em().entry);
     check('after rescan: Kirby in the XMB', X.status(byFile('Kirby & The Amazing Mirror (USA).gba')).key === 'inxmb');
     out.games = summary();
+  }
+
+  async function updateone() {
+    // update one entry where it is, Tetris's or the game named by &rom= (the start of its
+    // file name); the host may be told to fail it (XMB_FAULT)
+    const X = window.XMB, want = param('rom') || 'Tetris';
+    const g = X.games.find(x => x.entry && !x.orphan && x.file.startsWith(want));
+    check(want + ' has an entry', !!g);
+    if (!g) return;
+    const r = await X.makeEntry(g, null, { replace: true });
+    out.code = r.code || 'ok';
+    out.dev = g.entry && g.entry.dev;
+    out.steps = r.steps.map(s => s.msg);
   }
 
   // ---- the Online tab (tests/online/test_online.sh): the real app hosts the relay on
@@ -277,7 +306,7 @@
     await stopAndCheck();
   }
 
-  const tests = { main, scanonly, makeone, nopsp, full, exists, unplug, category, gbmoved, collide, gotwo, online, onlinecgnat, onlinenoupnp };
+  const tests = { main, scanonly, makeone, updateone, nopsp, full, exists, unplug, category, gbmoved, collide, gotwo, online, onlinecgnat, onlinenoupnp };
   window.addEventListener('DOMContentLoaded', async () => {
     try {
       await wait(() => window.DESK && !window.DESK.ui.scanning && window.HOST, 60000);

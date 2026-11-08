@@ -157,6 +157,18 @@ ${text}
     storage.folders = [storage.gbadhoc + '/roms', ...prefs.folders.filter(f => f)];
   }
   function where() { return storage.letter || (storage.fake ? 'the test folder' : storage.label); }
+  // An entry's own storage (a PSP Go has two): where it is updated and removed.
+  function devOf(g) { return (g && g.entry && g.entry.dev) || storage.id; }
+  function whereOf(id) {
+    if (!id || id === storage.id) return where();
+    const d = devices.find(x => x.id === id);
+    return d ? (d.letter || (d.fake ? 'the test folder' : d.kind === 'ef0' ? 'Internal storage' : 'Memory Stick')) : where();
+  }
+  function freeMBOn(id) {
+    if (!id || id === storage.id) return freeMB();
+    const d = devices.find(x => x.id === id);
+    return scenario.pspDisconnected || !d ? 0 : d.freeMB;
+  }
 
   // ---------- scanning ----------
   function fmtDate(t) {
@@ -445,8 +457,10 @@ ${text}
     const s = state[g.id];
     const steps = [];
     const step = (x) => { steps.push(x); onStep && onStep(x, steps); };
+    // an update is written where the entry is (on a PSP Go maybe the other storage), a new entry beside GBAdhoc
+    const dev = g.entry ? devOf(g) : storage.id;
     if (scenario.pspDisconnected) { step({ ok: false, code: 'disconnected', msg: 'The PSP was disconnected. Reconnect it in USB mode and run the queue again; nothing was half-written.' }); return { ok: false, code: 'disconnected', steps }; }
-    if (freeMB() * 1024 < ENTRY_KB) { step({ ok: false, code: 'nospace', msg: `Not enough space on the ${storage.label}: an entry needs about ${ENTRY_KB} KB and ${fmtMB(freeMB())} is free.` }); return { ok: false, code: 'nospace', steps }; }
+    if (freeMBOn(dev) * 1024 < ENTRY_KB) { step({ ok: false, code: 'nospace', msg: `Not enough space on ${whereOf(dev)}: an entry needs about ${ENTRY_KB} KB and ${fmtMB(freeMBOn(dev))} is free.` }); return { ok: false, code: 'nospace', steps }; }
     if (g.entry && !opts.replace) { step({ ok: false, code: 'exists', msg: `An entry called "${g.entry.title}" already exists for this game.` }); return { ok: false, code: 'exists', steps }; }
     if (!g.launchRom) { step({ ok: false, code: 'bad', msg: 'This entry has no ROM on the stick to point at.' }); return { ok: false, code: 'bad', steps }; }
     const folder = g.entry ? g.entry.folder : folderFor(s.title);
@@ -465,12 +479,15 @@ ${text}
       if (s.bg.kind === 'scraped' && s.bg.path) keep.push({ src: s.bg.path, dst: 'hero/' + g.stem + '.png' });
     }
     try {
-      const r = await H.call('make', { dev: storage.id, folder, title: s.title.trim(), rom: g.launchRom, gbadhoc: storage.gbadhoc,
+      const r = await H.call('make', { dev, gbDev: storage.id, folder, title: s.title.trim(), rom: g.launchRom, gbadhoc: storage.gbadhoc,
         icon, pic, replace: !!g.entry || !!opts.replace, keep }, (p) => step({ msg: p.msg, ok: p.ok, warn: p.warn }));
-      g.entry = { title: s.title.trim(), folder: r.folder, dir: r.dir, made: 'today', icon: 'entry', iconUrl: null, picUrl: null, rom: g.launchRom, launcher: true };
+      g.entry = { title: s.title.trim(), folder: r.folder, dir: r.dir, dev: r.dev || dev, made: 'today', icon: 'entry', iconUrl: null, picUrl: null,
+        rom: g.launchRom, launcher: true, gbWas: r.gbadhoc || storage.gbadhoc };
       if (g.orphan) g.orphan = false;
-      storage.freeMB = Math.max(0, storage.freeMB - (r.kb + 32) / 1024);
-      scenario.stickFull = storage.freeMB * 1024 < ENTRY_KB;
+      if (dev === storage.id) {
+        storage.freeMB = Math.max(0, storage.freeMB - (r.kb + 32) / 1024);
+        scenario.stickFull = storage.freeMB * 1024 < ENTRY_KB;
+      }
       for (const k of keep) { if (k.dst.startsWith('boxart/')) g.ownBoxart = g.ownBoxart || s.icon.src; else g.ownHero = g.ownHero || s.bg.src; }
       step({ ok: true, msg: `Done: "${s.title.trim()}" is in the XMB's Game column.` });
       return { ok: true, steps };
@@ -481,12 +498,13 @@ ${text}
     }
   }
   async function removeEntry(g) {
-    await H.call('remove', { dev: g.entry.dev || storage.id, folder: g.entry.folder });
+    const dev = devOf(g);
+    await H.call('remove', { dev, folder: g.entry.folder });
     g.entry = null;
     const s = state[g.id];
     if (s.icon.kind === 'entry') s.icon = { kind: 'none' };
     if (s.bg.kind === 'entry') s.bg = { kind: 'none' };
-    storage.freeMB += 0.2;
+    if (dev === storage.id) storage.freeMB += 0.2;
     if (g.orphan) { const i = games.indexOf(g); if (i >= 0) games.splice(i, 1); }
     return true;
   }
@@ -589,5 +607,5 @@ ${text}
 
   window.XMB = { scenario, games, state, pictures, customs, FITS, fitName, onComposed: null, storage, prefs, get devices() { return devices; }, freeMB, fmtMB, ENTRY_KB, titleCard, iconSrc, bgSrc,
     iconHTML, hasIcon, fitLabel, sourceLabel, status, fetchArt, applyFetch, makeEntry, removeEntry, repairEntry, scan, refreshDevice,
-    pickDevice, setDevice, netStatus, delay, xmbPreview, injectPreviewCSS, savePrefs, where, folderFor, categoryOf, composeIcon, composePic, freshState };
+    pickDevice, setDevice, netStatus, delay, xmbPreview, injectPreviewCSS, savePrefs, where, whereOf, devOf, freeMBOn, folderFor, categoryOf, composeIcon, composePic, freshState };
 })();
