@@ -7,11 +7,24 @@
 #   ./build.sh            all three
 #   ./build.sh psp        launcher + PSP app
 #   ./build.sh desktop    launcher + Windows app
+#   ./build.sh netdiag    psp/netdiag/EBOOT.PBP: "GBAdhoc XMB Net Test", the art-speed
+#                         diagnostic (psp/netdiag/netdiag.h); netdiag-test: its
+#                         XMB_NETTEST build for psp/netdiag/tools/ndserver.py
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
 export MSYS_NO_PATHCONV=1
 if command -v cygpath >/dev/null 2>&1; then MNT="$(cygpath -m "$HERE")"; else MNT="$HERE"; fi
 what="${1:-all}"
+
+if [ "$what" = netdiag ] || [ "$what" = netdiag-test ]; then
+  T=0; [ "$what" = netdiag-test ] && T=1
+  echo "== GBAdhoc XMB Net Test (XMB_NETTEST=$T)"
+  # always clean: the two builds share object names and differ only in flags
+  docker run --rm -v "$MNT":/build -w /build/psp pspdev/pspdev \
+    sh -c "make XMB_NETDIAG=1 clean >/dev/null && make XMB_NETDIAG=1 XMB_NETTEST=$T"
+  ls -la "$HERE/psp/netdiag/EBOOT.PBP"
+  exit 0
+fi
 
 echo "== launcher"
 docker run --rm -v "$MNT":/build -w /build/launcher pspdev/pspdev make
