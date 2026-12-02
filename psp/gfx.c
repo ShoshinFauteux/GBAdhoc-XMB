@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "util.h"
 #include "gen/xmb_fonts.h"
 
 #define BUF_W 512
@@ -30,6 +31,7 @@ static int g_ntrec[2], g_tcur, g_tlog;
 static void free_late(void);
 static float clampf_(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 static const void *g_bound;
+static const uint32_t *g_bound_clut;
 static int g_bound_filter = -1, g_bound_tcc = -1;
 
 /* ---- colour ---------------------------------------------------------- */
@@ -182,6 +184,15 @@ static void reset_state(uint32_t clear)
    sceGuClear(GU_COLOR_BUFFER_BIT);
 }
 
+/* when the frame's work ended: the display list is built and the GE has drawn it (what is
+ * left is the wait for the vertical blank) */
+static uint64_t g_work_end;
+
+uint64_t gfx_work_end_us(void)
+{
+   return g_work_end;
+}
+
 void gfx_frame_begin(uint32_t clear)
 {
    g_tcur ^= 1;
@@ -195,9 +206,11 @@ void gfx_frame_end_with(void (*between)(void))
 {
    sceGuFinish();
    sceGuSync(0, 0);
+   g_work_end = sceKernelGetSystemTimeWide();
    free_late();
    if (between)
       between();
+
    sceDisplayWaitVblankStart();
    g_disp_rel = g_draw_rel;
    g_draw_rel = sceGuSwapBuffers();
@@ -209,6 +222,7 @@ void gfx_frame_end(void)
 {
    sceGuFinish();
    sceGuSync(0, 0);
+   g_work_end = sceKernelGetSystemTimeWide();
    free_late();
    sceDisplayWaitVblankStart();
    g_disp_rel = g_draw_rel;
@@ -234,6 +248,18 @@ void gfx_target_end(void)
 const gtex *gfx_target_tex(void)
 {
    return &g_target;
+}
+
+/* The frame on screen, copied into the offscreen target inside VRAM (a GE block
+ * transfer: no heap, no CPU copy).  Call between gfx_frame_begin and the first
+ * draw; gfx_target_tex() is then that frame, to cross-fade a screen change. */
+void gfx_snapshot(void)
+{
+   char *vram = (char *)sceGeEdramGetAddr();
+   sceGuCopyImage(GU_PSM_8888, 0, 0, SCR_W, SCR_H, BUF_W, vram + (uintptr_t)g_disp_rel,
+                  0, 0, BUF_W, vram + FB_BYTES * 2);
+   sceGuTexFlush();
+   g_bound = NULL;
 }
 
 const uint32_t *gfx_front_pixels(int *stride)
@@ -276,6 +302,17 @@ void gfx_grad(float x, float y, float w, float h, uint32_t tl, uint32_t tr, uint
    v[3].c = C(br); v[3].x = X(x + w); v[3].y = Y(y + h); v[3].z = 0;
    sceGuDisable(GU_TEXTURE_2D);
    sceGuDrawArray(GU_TRIANGLE_STRIP, CV_FMT, 4, 0, v);
+}
+
+void gfx_tri(float x0, float y0, float x1, float y1, float x2, float y2, uint32_t c)
+{
+   cv *v = (cv *)sceGuGetMemory(3 * sizeof(cv));
+   v[0].c = v[1].c = v[2].c = C(c);
+   v[0].x = X(x0); v[0].y = Y(y0); v[0].z = 0;
+   v[1].x = X(x1); v[1].y = Y(y1); v[1].z = 0;
+   v[2].x = X(x2); v[2].y = Y(y2); v[2].z = 0;
+   sceGuDisable(GU_TEXTURE_2D);
+   sceGuDrawArray(GU_TRIANGLES, CV_FMT, 3, 0, v);
 }
 
 void gfx_vgrad(float x, float y, float w, float h, uint32_t top, uint32_t bottom)
@@ -344,17 +381,20 @@ void gtex_wrap(gtex *t, const void *px, int w, int h, int tw, int th)
 
 static void bind(const gtex *t, int smooth, int tcc)
 {
+   const uint32_t *clut = t->psm == GU_PSM_T8 ? (t->clut ? t->clut : g_clut) : NULL;
    sceGuEnable(GU_TEXTURE_2D);
-   if (g_bound != t->px)
+   if (g_bound != t->px || g_bound_clut != clut)
    {
-      if (t->psm == GU_PSM_T8)
+      if (clut)
       {
+         /* coverage (the alpha ramp), or a picture's own 256 colours */
          sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
-         sceGuClutLoad(256 / 8, g_clut);
+         sceGuClutLoad(256 / 8, clut);
       }
       sceGuTexMode(t->psm, 0, 0, 0);
       sceGuTexImage(0, t->tw, t->th, t->bw, t->px);
       g_bound = t->px;
+      g_bound_clut = clut;
    }
    if (g_bound_filter != smooth)
    {
@@ -582,6 +622,7 @@ static tile *get_tile(float r, float stroke, float blur)
    int kr = (int)(r * 4 + 0.5f), ks = (int)(stroke * 4 + 0.5f), kb = (int)(blur * 2 + 0.5f);
    int key = 1 + kr + (ks << 10) + (kb << 18), i;
    tile *t;
+   uint64_t t0;
    for (i = 0; i < NTILES; i++)
       if (g_tiles[i].key == key)
       {
@@ -592,6 +633,7 @@ static tile *get_tile(float r, float stroke, float blur)
    r = kr / 4.0f;
    stroke = ks / 4.0f;
    blur = kb / 2.0f;
+   t0 = sceKernelGetSystemTimeWide();
    t->o = (int)ceilf(blur * 1.6f) + 1;                                   /* >= 1 texel of nothing outside */
    t->c = (int)ceilf((r > stroke ? r : stroke) + blur * 1.6f) + 1;       /* reach inward from an edge */
    if (tile_alloc(t, 2 * (t->o + t->c)) != 0)
@@ -615,6 +657,8 @@ static tile *get_tile(float r, float stroke, float blur)
       }
       sceKernelDcacheWritebackRange(p, (unsigned)(t->t.bw * t->t.h));
    }
+   if (g_tlog && sceKernelGetSystemTimeWide() - t0 > 2000)
+      LOG("shape tile r %.2f stroke %.2f blur %.1f: %d px square, %.1f ms", r, stroke, blur, t->S, (sceKernelGetSystemTimeWide() - t0) / 1000.0);
    return t;
 }
 
@@ -766,9 +810,42 @@ void gfx_shadow(float x, float y, float w, float h, float r, float ox, float oy,
    nine(get_tile(r, 0, blur), x, y, w, h, c, 1);
 }
 
+void gfx_warm(float r, float blur)
+{
+   /* a soft shadow's tile costs tens of milliseconds to compute (a Gaussian per texel):
+    * made before the first frame, not in the frame that first shows it */
+   get_tile(r, 0, blur);
+}
+
 void gfx_circle(float cx, float cy, float rad, uint32_t c)
 {
+
    gfx_rrect(cx - rad, cy - rad, rad * 2, rad * 2, rad, c);
+}
+
+/* A large disc with no texture (a 150 px coverage tile would be 24 KB of
+ * heap): a fan, and a one-pixel ring around it whose alpha falls to nothing,
+ * so the edge is anti-aliased by the GE's own interpolation. */
+void gfx_disc(float cx, float cy, float rad, uint32_t c)
+{
+   enum { SEG = 64 };
+   cv *f = (cv *)sceGuGetMemory((SEG + 2) * sizeof(cv)), *r = (cv *)sceGuGetMemory((SEG + 1) * 2 * sizeof(cv));
+   uint32_t in = C(c), out = in & 0x00FFFFFFu;
+   float ri = S(rad) - 0.5f, ro = S(rad) + 0.5f;
+   int i;
+   if (rad <= 0 || !(in >> 24))
+      return;
+   f[0].c = in; f[0].x = X(cx); f[0].y = Y(cy); f[0].z = 0;
+   for (i = 0; i <= SEG; i++)
+   {
+      float a = (float)i * (2 * 3.14159265f / SEG), ca = cosf(a), sa = sinf(a);
+      f[i + 1].c = in; f[i + 1].x = X(cx) + ca * ri; f[i + 1].y = Y(cy) + sa * ri; f[i + 1].z = 0;
+      r[i * 2].c = in; r[i * 2].x = f[i + 1].x; r[i * 2].y = f[i + 1].y; r[i * 2].z = 0;
+      r[i * 2 + 1].c = out; r[i * 2 + 1].x = X(cx) + ca * ro; r[i * 2 + 1].y = Y(cy) + sa * ro; r[i * 2 + 1].z = 0;
+   }
+   sceGuDisable(GU_TEXTURE_2D);
+   sceGuDrawArray(GU_TRIANGLE_FAN, CV_FMT, SEG + 2, 0, f);
+   sceGuDrawArray(GU_TRIANGLE_STRIP, CV_FMT, (SEG + 1) * 2, 0, r);
 }
 
 void gfx_ring(float cx, float cy, float rad, float stroke, uint32_t c)
@@ -874,7 +951,7 @@ unsigned xf_utf8(const char **ps)
    return cp;
 }
 
-const xf_glyph *xf_find(const xf_face *f, unsigned cp)
+static const xf_glyph *find_in(const xf_face *f, unsigned cp)
 {
    int lo = 0, hi = f->ng - 1;
    while (lo <= hi)
@@ -883,7 +960,29 @@ const xf_glyph *xf_find(const xf_face *f, unsigned cp)
       if (f->g[m].cp == cp) return &f->g[m];
       if (f->g[m].cp < cp) lo = m + 1; else hi = m - 1;
    }
-   return cp == '?' ? NULL : xf_find(f, '?');
+   return NULL;
+}
+
+const xf_glyph *xf_glyph_of(const xf_face *f, unsigned cp, const xf_face **owner)
+{
+   const xf_glyph *g = find_in(f, cp);
+   *owner = f;
+   if (!g && f->fallback >= 0)
+   {
+      /* a symbol the face leaves to another (Shippori Mincho -> Inter) */
+      g = find_in(&xf_faces[f->fallback], cp);
+      if (g)
+         *owner = &xf_faces[f->fallback];
+   }
+   if (!g && cp != '?')
+      g = find_in(f, '?');
+   return g;
+}
+
+const xf_glyph *xf_find(const xf_face *f, unsigned cp)
+{
+   const xf_face *owner;
+   return xf_glyph_of(f, cp, &owner);
 }
 
 int xf_kerning(const xf_face *f, unsigned a, unsigned b)
@@ -1000,8 +1099,8 @@ float gfx_text_n(int face, float x, float y, const char *s, int n, float track, 
    float pen = 0, bx0 = 1e9f, by0 = 1e9f, bx1 = -1e9f, by1 = -1e9f;
    unsigned prev = 0;
    uint32_t gc = C(c);
-   int count = 0, cap = 0;
-   tv *v;
+   int count = 0, cap = 0, count2 = 0;
+   tv *v, *v2 = NULL;         /* v2: glyphs drawn from the fallback face's atlas */
    const char *p;
    if (!(gc >> 24))
       return xf_width(f, s, n, track);
@@ -1013,17 +1112,21 @@ float gfx_text_n(int face, float x, float y, const char *s, int n, float track, 
    while (s < end && *s)
    {
       unsigned cp = xf_utf8(&s);
-      const xf_glyph *g = xf_find(f, cp);
+      const xf_face *owner;
+      const xf_glyph *g = xf_glyph_of(f, cp, &owner);
       if (prev) pen += xf_kerning(f, prev, cp) / 64.0f;
       prev = cp;
       if (!g)
          continue;
-      if (g->w && count < cap)
+      if (g->w && count + count2 < cap)
       {
          /* snap the glyph to the device pixel grid, keep the pen fractional */
          float gx = floorf(X(x + pen) + 0.5f) + g->xo * ST.s;
          float gy = floorf(Y(y) + 0.5f) + g->yo * ST.s;
-         tv *q = &v[count * 2];
+         tv *q;
+         if (owner != f && !v2)
+            v2 = (tv *)sceGuGetMemory((unsigned)(cap * 2 * sizeof(tv)));
+         q = owner != f ? &v2[count2 * 2] : &v[count * 2];
          q[0].u = g->x; q[0].v = g->y; q[0].c = gc; q[0].x = gx; q[0].y = gy; q[0].z = 0;
          q[1].u = g->x + g->w; q[1].v = g->y + g->h; q[1].c = gc;
          q[1].x = gx + g->w * ST.s; q[1].y = gy + g->h * ST.s; q[1].z = 0;
@@ -1031,7 +1134,7 @@ float gfx_text_n(int face, float x, float y, const char *s, int n, float track, 
          if (gy < by0) by0 = gy;
          if (q[1].x > bx1) bx1 = q[1].x;
          if (q[1].y > by1) by1 = q[1].y;
-         count++;
+         if (owner != f) count2++; else count++;
       }
       pen += g->adv / 64.0f + track;
    }
@@ -1040,8 +1143,14 @@ float gfx_text_n(int face, float x, float y, const char *s, int n, float track, 
       bind(face_tex(face), ST.s != 1.0f, GU_TCC_RGBA);
       /* positions are already transformed: draw with an identity mapping */
       sceGuDrawArray(GU_SPRITES, TV_FMT, count * 2, 0, v);
-      text_rec(s0, (int)(end - s0), bx0, by0, bx1, by1, c, f->px * ST.s);
    }
+   if (count2)
+   {
+      bind(face_tex(f->fallback), ST.s != 1.0f, GU_TCC_RGBA);
+      sceGuDrawArray(GU_SPRITES, TV_FMT, count2 * 2, 0, v2);
+   }
+   if (count + count2)
+      text_rec(s0, (int)(end - s0), bx0, by0, bx1, by1, c, f->px * ST.s);
    return pen;
 }
 

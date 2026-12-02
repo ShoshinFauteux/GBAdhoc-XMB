@@ -33,11 +33,16 @@ typedef struct
    int bw;             /* buffer width in pixels (multiple of 4 for 8888) */
    int psm;            /* GU_PSM_8888 or GU_PSM_T8 */
    int owned;          /* px is malloc'd here */
+   const uint32_t *clut;   /* T8 only: its 256 colours (GE order, 16-aligned); NULL = coverage */
 } gtex;
 
 void gfx_init(void);
 void gfx_frame_begin(uint32_t clear);
 void gfx_frame_end(void);         /* waits for vblank, swaps */
+/* the system clock (us) when the last frame's own work was done: its list built and drawn
+ * by the GE, before the wait for the vertical blank */
+uint64_t gfx_work_end_us(void);
+
 /* the same, calling `between` after the GE finished and before the swap
  * (a firmware utility dialog draws there) */
 void gfx_frame_end_with(void (*between)(void));
@@ -46,6 +51,9 @@ void gfx_frame_end_with(void (*between)(void));
 void gfx_target_begin(void);
 void gfx_target_end(void);
 const gtex *gfx_target_tex(void);
+/* the frame on screen into that target, by the GE (first thing in a frame): the
+ * picture a screen change cross-fades from */
+void gfx_snapshot(void);
 /* The frame just shown, as 32-bit RGBA rows (for harness screenshots). */
 const uint32_t *gfx_front_pixels(int *stride);
 
@@ -60,6 +68,7 @@ void gfx_rect(float x, float y, float w, float h, uint32_t c);
 void gfx_grad(float x, float y, float w, float h, uint32_t tl, uint32_t tr, uint32_t bl, uint32_t br);
 void gfx_vgrad(float x, float y, float w, float h, uint32_t top, uint32_t bottom);
 void gfx_hgrad(float x, float y, float w, float h, uint32_t left, uint32_t right);
+void gfx_tri(float x0, float y0, float x1, float y1, float x2, float y2, uint32_t c);
 void gfx_rrect(float x, float y, float w, float h, float r, uint32_t c);
 /* the rounded rect with a vertical gradient (panels) */
 void gfx_rrect_grad(float x, float y, float w, float h, float r, uint32_t top, uint32_t bottom);
@@ -67,7 +76,13 @@ void gfx_rrect_grad(float x, float y, float w, float h, float r, uint32_t top, u
 void gfx_rring(float x, float y, float w, float h, float r, float stroke, uint32_t c);
 /* CSS box-shadow: offset (ox,oy), blur, spread, of the box (x,y,w,h,r) */
 void gfx_shadow(float x, float y, float w, float h, float r, float ox, float oy, float blur, float spread, uint32_t c);
+/* compute now the tile gfx_shadow will want for a box of radius r (after its spread) and
+ * this blur, so the frame that first draws the shadow does not pay for it */
+void gfx_warm(float r, float blur);
+
 void gfx_circle(float cx, float cy, float rad, uint32_t c);
+/* a large disc drawn as triangles, its edge anti-aliased (no coverage tile) */
+void gfx_disc(float cx, float cy, float rad, uint32_t c);
 void gfx_ring(float cx, float cy, float rad, float stroke, uint32_t c);
 
 /* textures */

@@ -29,11 +29,14 @@ typedef struct
    int nk;
    float asc, desc, cap, px;
    int weight;
+   int fallback;                /* the face (index) that has the code points this one lacks; -1 = none */
 } xf_face;
 
 /* Decode one UTF-8 code point; advances *s.  Bad bytes come back as '?'. */
 unsigned xf_utf8(const char **s);
 const xf_glyph *xf_find(const xf_face *f, unsigned cp);
+/* the same, and which face's atlas the glyph is in (f, or f's fallback) */
+const xf_glyph *xf_glyph_of(const xf_face *f, unsigned cp, const xf_face **owner);
 int xf_kerning(const xf_face *f, unsigned a, unsigned b);   /* 1/64 px */
 /* Width in px of `s` (UTF-8), with `track` px of letter-spacing after every
  * glyph (CSS letter-spacing).  n < 0 = whole string, else first n bytes. */
