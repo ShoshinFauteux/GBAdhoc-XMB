@@ -457,6 +457,21 @@ static void net_attempt(void)
    g_net_state = NET_OFF;
 }
 
+static void (*volatile g_net_call)(void);
+
+void jobs_net_call(void (*fn)(void))
+{
+   g_net_call = fn;
+}
+
+void jobs_net_prefer(int slot)
+{
+   if (slot < 1 || slot > 10 || slot == g_net_slot)
+      return;
+   g_net_slot = slot;
+   net_slot_save(slot);
+}
+
 static int net_thread(SceSize a, void *b)
 {
    (void)a; (void)b;
@@ -474,6 +489,13 @@ static int net_thread(SceSize a, void *b)
       while (!g_net_retry)
       {
          sceKernelDelayThread(500 * 1000);
+         if (g_net_call)
+         {
+            /* newconn.c's scan / save / test: Wi-Fi stays on this thread */
+            void (*f)(void) = g_net_call;
+            f();
+            g_net_call = NULL;
+         }
          if (g_net_state == NET_ONLINE && net_state() != NET_ONLINE)
             g_net_state = NET_OFF;
       }

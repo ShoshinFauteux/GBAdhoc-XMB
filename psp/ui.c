@@ -1,6 +1,7 @@
 /* ui.c -- GBAdhoc XMB's screens, dialogs and input: design A's psp.js, one
  * view per function, on a stack.  Copy is the design's, sentence case. */
 #include "ui.h"
+#include "newconn.h"
 
 #include <pspkernel.h>
 #include <pspiofilemgr.h>
@@ -2038,15 +2039,7 @@ static void key_settings(view *v, int k)
          prefs_save();
          break;
       case SET_NET:
-         if (jobs_online() == 1)
-         {
-            char s[64], m[100];
-            jobs_net_info(s, sizeof(s));
-            snprintf(m, sizeof(m), "Connected to \"%s\"", s);
-            toast(m, TOAST_OK);
-         }
-         else
-            ui_network_connect();
+         ui_network_connect();   /* the Wi-Fi panel (newconn.c) */
          break;
       case SET_GB: toast(g_st.found ? (g_st.install_cat[0] ? "Entries launch this GBAdhoc and are made beside it, in its category" : "Entries launch this GBAdhoc; updating it updates every entry")
                                : "Install GBAdhoc in PSP/GAME or a category folder first", g_st.found ? TOAST_OK : TOAST_WARN); break;
@@ -2720,6 +2713,7 @@ void ui_draw(void)
       kit_hints(h, nh);
    }
    draw_overlay();
+   nc_draw();
    if (now_s() - g_toast_t < 2.4 && !immersive(cur()->kind))
       kit_toast(g_toast, g_toast_col, (float)(now_s() - g_toast_t));
 }
@@ -2728,6 +2722,7 @@ void ui_key(int k)
 {
    view *v = cur();
    if (!v) return;
+   if (nc_active()) { nc_key(k); return; }
    if (g_o.kind != O_NONE) { key_overlay(k); return; }
    switch (v->kind)
    {

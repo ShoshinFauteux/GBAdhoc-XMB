@@ -37,6 +37,7 @@
 #include "ui.h"
 #include "util.h"
 #include "labtest.h"
+#include "newconn.h"
 
 PSP_MODULE_INFO("GBAdhocXMB", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
@@ -148,13 +149,31 @@ void ui_netconf_open(void)
    }
 }
 
-/* Settings > Network, the "Network settings" button */
+/* Settings > Network, the "Network settings" button: the Wi-Fi panel
+ * (newconn.c), which makes a new connection or picks a saved one */
 void ui_network_connect(void)
 {
    if (g_nc_running || g_net_wait)
       return;
-   if (jobs_online() == 1)
+   nc_open();
+}
+
+/* the panel chose saved connection `slot` (0 = any): connect, and if that
+ * fails, the firmware's network dialog */
+void ui_network_try(int slot)
+{
+   if (g_nc_running || g_net_wait)
       return;
+   if (jobs_online() == 1)
+   {
+      char s[64], m[100];
+      jobs_net_info(s, sizeof(s));
+      snprintf(m, sizeof(m), "Connected to \"%s\"", s);
+      ui_toast_ext(m, 0);
+      return;
+   }
+   if (slot > 0)
+      jobs_net_prefer(slot);
    jobs_net_retry();
    if (jobs_online() == 1)
    {
@@ -320,6 +339,10 @@ static void harness_step(void)
       g_wait_until = now_s() + atoi(tok + 1) / 1000.0;
    else if (strncmp(tok, "shot:", 5) == 0)
       snprintf(g_shot, sizeof(g_shot), "%s", tok + 5);
+   else if (strncmp(tok, "osk:", 4) == 0)
+      nc_osk_inject(tok + 4);        /* the next keyboard answers this */
+   else if (strncmp(tok, "nc:", 3) == 0)
+      nc_test(tok + 3);
    else if (strncmp(tok, "demo:", 5) == 0)
    {
       char *a = strchr(tok + 5, ':');
@@ -512,7 +535,7 @@ int main(int argc, char **argv)
    g_tok_t0 = now_s();
    while (!g_quit)
    {
-      if (!g_nc_running)
+      if (!g_nc_running && !nc_osk_running())
          read_pad();
       harness_step();
       net_wait_step();
@@ -526,6 +549,8 @@ int main(int argc, char **argv)
          /* the dialog draws over our frame: finish ours first */
          gfx_frame_end_with(netconf_update);
       }
+      else if (nc_osk_running())
+         gfx_frame_end_with(nc_osk_update);
       else
          gfx_frame_end();
       jobs_frame_end();

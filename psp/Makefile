@@ -20,7 +20,7 @@ clean:
 	$(MAKE) -C netdiag clean
 else
 TARGET = xmbapp
-OBJS   = main.o gfx.o theme.o ui.o ui_kit.o jobs.o model.o names.o art.o util.o net.o xw_core_psp.o
+OBJS   = main.o gfx.o theme.o ui.o ui_kit.o jobs.o model.o names.o art.o util.o net.o xw_core_psp.o newconn.o newconn_stubs.o
 CFLAGS = -O2 -G0 -MMD -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -Wno-missing-field-initializers
 # make XMB_DEMO=1: the README's recordings (main.c, DEMO); never in a release
 # make XMB_NETTEST=1: art URLs may be pointed at a local test server
