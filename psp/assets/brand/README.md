@@ -16,9 +16,9 @@ The three pictures are cut from the plates' masters, which are painted at their 
 resolution and are too large to keep here: `python tools/plates_from_masters.py <masters dir>`
 brings them down to the PSP's size in one Lanczos step (nothing is enlarged or blurred), so
 the paper grain and the keylines arrive as texture. The pictures here were cut on 2026-12-02
-from the masters painted at 13:31 that day (md5 `ec159d4d…` window-night-3840, `c6c6862c…`
-hero-night-5120, `64a54bcf…` hero-day-5120); if the masters are painted again, run the three
-scripts again.
+from the masters painted at 13:54 that day, the ones the plates' README describes (md5
+`6270c86b…` window-night-3840, `4bbcfa38…` hero-night-5120, `21b2fe92…` hero-day-5120); if
+the masters are painted again, run the three scripts again.
 
 What the scripts write:
 
