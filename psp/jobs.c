@@ -388,12 +388,10 @@ static void net_attempt(void)
       LOG("net: %s", g_net_err);
       return;
    }
-   if (!net_wlan_switch())
-   {
-      snprintf(g_net_err, sizeof(g_net_err), "the Wi-Fi switch is off");
-      LOG("net: the Wi-Fi switch is off");
-      return;
-   }
+   /* advisory: the Go can read "off" just after net_init; net_connect waits
+    * again and apctl reports a switch that is really off (0x80410A06) */
+   if (!net_wlan_switch_wait(5000, NULL))
+      LOG("net: the Wi-Fi switch still reads off after 5 s; trying anyway");
    n = net_profiles(slots, 10);
    LOG("net: %d saved connection%s", n, n == 1 ? "" : "s");
    if (n == 0)

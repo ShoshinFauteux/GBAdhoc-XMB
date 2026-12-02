@@ -48,6 +48,8 @@ enum { NET_OFF = 0, NET_CONNECTING = 1, NET_ONLINE = 2 };
 int net_init(void);
 /* Wi-Fi switch position: 1 on, 0 off (always 1 on a PSP Go / in PPSSPP). */
 int net_wlan_switch(void);
+/* poll the switch for up to max_ms (it can read 0 just after net_init on a Go) */
+int net_wlan_switch_wait(unsigned max_ms, volatile int *cancel);
 /* Connect to stored connection `config` (>= 1) and wait for an IP.
  * Blocking (up to ~30 s, GBAdhoc's own Wi-Fi budget; a phone hotspot can
  * take 5-15 s to answer a scan); when apctl gives up early (scan missed a
@@ -143,5 +145,74 @@ int net_urlencode_path(const char *in, char *out, size_t cap);
 /* Optional step trace (DNS, connect, handshake, status...) for a log file;
  * NULL = silent.  Called on the thread doing the request. */
 extern void (*net_trace)(const char *msg);
+
+#ifdef XMB_NETTEST
+/* test builds only: trust one more root (a local test server's CA, PEM) */
+int net_test_ca(const unsigned char *pem, size_t len);
+#endif
+
+#ifdef XMB_NETDIAG
+/* ---- the "XMB Net Test" diagnostic (psp/netdiag, make XMB_NETDIAG=1) ----
+ * The same DNS, socket and TLS code as net_get, opened up so each phase
+ * can be timed on its own and varied: socket buffers set before connect,
+ * racing connects (another socket while the first SYN is unanswered),
+ * keep-alive (several requests on one connection), HEAD.  The app itself
+ * never uses any of this. */
+typedef struct
+{
+   int rcvbuf, sndbuf;     /* bytes, set on every socket before connect; 0 = firmware default */
+   unsigned race_ms;       /* 0 = one socket; else one more socket each race_ms while
+                              none has connected, at most 3 (all kept, first to connect wins) */
+   unsigned conn_ms;       /* give up connecting after this long */
+   unsigned idle_ms;       /* no byte for this long = timeout */
+   volatile int *cancel;
+} nd_opts;
+
+typedef struct
+{
+   /* ms of each phase, -1 = did not happen */
+   int dns_ms, conn_ms, tls_ms, first_ms, body_ms, total_ms;
+   int lport;              /* local port of the socket that connected, -1 unknown */
+   int rcvbuf, sndbuf;     /* the connected socket's buffers read back, -1 unknown */
+   int socks, win;         /* sockets opened to connect; which one connected (0-based, -1 none) */
+   int tls_resumed;        /* 1 resumed (no certificate sent), 0 full handshake, -1 no TLS */
+   int status;             /* HTTP status, 0 none */
+   long bytes;             /* body bytes received (HEAD: 0) */
+   long clen;              /* Content-Length, -1 none */
+   int kept;               /* the server left the connection open for another request */
+   char step[12];          /* where it failed: dns connect tls send http read size memory; "" = ok */
+   int code;               /* that step's code (errno, -mbedTLS, HTTP status, 60 = timeout) */
+} nd_times;
+
+typedef struct nd_conn nd_conn;
+
+void nd_times_init(nd_times *t);
+/* a connection to `url`'s host (nothing sent yet); NULL = bad URL / memory */
+nd_conn *nd_new(const char *url, const nd_opts *o);
+int nd_resolve(nd_conn *c, nd_times *t);                 /* NET_OK / NET_E_* */
+int nd_connect_start(nd_conn *c, nd_times *t);           /* the first socket's SYN */
+/* waits up to wait_ms: 1 connected, 0 still connecting, <0 failed (NET_E_*) */
+int nd_connect_poll(nd_conn *c, nd_times *t, unsigned wait_ms);
+int nd_tls(nd_conn *c, nd_times *t);                     /* https only; NET_OK for http */
+/* resolve + connect + TLS, blocking */
+int nd_open(nd_conn *c, nd_times *t);
+/* GET (head 0) or HEAD (1) of `path` (NULL = the URL's) on the open
+ * connection; keep = ask for keep-alive.  body != NULL: the body is kept
+ * (malloc'd, *blen bytes); else it is read and dropped.  first_ms counts
+ * from the request sent to its status line, body_ms from there to the last
+ * byte, total_ms the whole request. */
+int nd_request(nd_conn *c, const char *path, int head, int keep, size_t max, unsigned char **body, size_t *blen,
+               nd_times *t);
+int nd_reusable(const nd_conn *c);       /* the last answer left the connection open */
+void nd_free(nd_conn *c);
+
+/* a fresh TCP socket (never connected): the firmware's SO_RCVBUF/SO_SNDBUF,
+ * then `set` bytes asked for each and read back (set 0 = defaults only) */
+typedef struct { int rcv_def, snd_def, rcv_rc, snd_rc, rcv, snd, rcv_errno, snd_errno; } nd_bufprobe;
+int nd_buf_probe(int set, nd_bufprobe *p);
+/* a lookup with the cached address dropped first: how long, which way
+ * ("fw" = the firmware resolver, "udp" = our own query), the firmware's rc */
+int nd_dns_fresh(const char *host, unsigned *ms, const char **via, int *fwrc, char *ip, int ipcap);
+#endif
 
 #endif

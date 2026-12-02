@@ -8,6 +8,17 @@
 # LIBS names only what neither psp-gcc's spec (-lpsputility -lpsprtc
 # -lpspnet_inet -lpspnet_resolver) nor build.mak's tail (-lpspnet
 # -lpspnet_apctl) already links (memory: psp-stub-order-trap).
+ifeq ($(XMB_NETDIAG),1)
+# make XMB_NETDIAG=1: not the app but "GBAdhoc XMB Net Test", the art-speed
+# diagnostic (netdiag/netdiag.h), built in netdiag/ with its own objects;
+# its EBOOT goes to PSP/GAME/GBAdhocXMBNetTest/.  XMB_NETTEST=1 as well: the
+# test build for tools/ndserver.py.  Never in a release of the app.
+.PHONY: all clean
+all:
+	$(MAKE) -C netdiag XMB_NETTEST=$(XMB_NETTEST)
+clean:
+	$(MAKE) -C netdiag clean
+else
 TARGET = xmbapp
 OBJS   = main.o gfx.o theme.o ui.o ui_kit.o jobs.o model.o names.o art.o util.o net.o xw_core_psp.o
 CFLAGS = -O2 -G0 -MMD -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -Wno-missing-field-initializers
@@ -35,3 +46,4 @@ check: EBOOT.PBP
 	@! grep -q "fixup-imports" build.log 2>/dev/null
 
 -include $(OBJS:.o=.d)
+endif

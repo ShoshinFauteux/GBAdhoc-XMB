@@ -88,6 +88,25 @@ int net_wlan_switch(void)
    return sceWlanGetSwitchState() != 0;
 }
 
+/* The switch read is advisory. On the owner's PSP Go (2026-11-08) it read 0
+ * about 0.4 s after the network modules loaded, with the switch on, and a
+ * one-shot check refused to try. Wait for it after net_init, then let apctl
+ * decide: a switch that is really off fails the connect with 0x80410A06. */
+int net_wlan_switch_wait(unsigned max_ms, volatile int *cancel)
+{
+   unsigned t0 = (unsigned)sceKernelGetSystemTimeLow();
+   for (;;)
+   {
+      if (sceWlanGetSwitchState() != 0)
+         return 1;
+      if (cancel && *cancel)
+         return 0;
+      if ((unsigned)sceKernelGetSystemTimeLow() - t0 >= max_ms * 1000u)
+         return 0;
+      sceKernelDelayThread(100 * 1000);
+   }
+}
+
 /* ---- the apctl handler ----
  * It runs on apctl's own thread, so it only stores numbers (GBAdhoc's rule
  * for library-thread callbacks).  Polling the state alone never sees the
@@ -297,10 +316,23 @@ int net_connect(int config, volatile int *cancel)
 {
    unsigned t0, el;
    int rc, seen = 0, last = 0, issued = 0;
-   if (!net_wlan_switch())
-      return fail(NET_E_OFFLINE, "Wi-Fi switch off", 0);
+   unsigned sw0;
    if ((rc = net_init()) != NET_OK)
       return rc;
+   sw0 = (unsigned)sceKernelGetSystemTimeLow();
+   if (!net_wlan_switch_wait(5000, cancel))
+   {
+      if (cancel && *cancel)
+         return fail(NET_E_OFFLINE, "cancelled", 0);
+      if (net_trace)
+         net_trace("switch still reads off after 5000 ms; trying apctl anyway");
+   }
+   else if (net_trace)
+   {
+      char b[64];
+      snprintf(b, sizeof(b), "switch on after %u ms", ((unsigned)sceKernelGetSystemTimeLow() - sw0) / 1000u);
+      net_trace(b);
+   }
    if (net_state() == NET_ONLINE)
       return NET_OK;
    if (!ensure_idle())
@@ -1138,9 +1170,25 @@ static int ca_ready(void)
    return g_ca_state == 1;
 }
 
+#ifdef XMB_NETTEST
+int net_test_ca(const unsigned char *pem, size_t len)
+{
+   int rc;
+   if (!ca_ready())
+      return -1;
+   sceKernelWaitSema(g_ca_sema, 1, NULL);
+   rc = mbedtls_x509_crt_parse(&g_ca, pem, len);   /* PEM: len counts the NUL */
+   sceKernelSignalSema(g_ca_sema, 1);
+   return rc;
+}
+#endif
+
 typedef struct
 {
    int clock_unset;
+#ifdef XMB_NETDIAG
+   int calls;           /* certificates judged: none after a handshake = it was resumed */
+#endif
 } vrfy_ctx;
 
 static int x509_cmp_now(const mbedtls_x509_time *t, const ScePspDateTime *n)
@@ -1161,6 +1209,9 @@ static int verify_cb(void *p, mbedtls_x509_crt *crt, int depth, uint32_t *flags)
    vrfy_ctx *v = (vrfy_ctx *)p;
    ScePspDateTime now;
    (void)depth;
+#ifdef XMB_NETDIAG
+   v->calls++;
+#endif
    *flags &= ~(uint32_t)(MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE);
    memset(&now, 0, sizeof(now));
    if (sceRtcGetCurrentClock(&now, 0) < 0 || now.year < 2025)
@@ -2089,3 +2140,657 @@ void net_resp_free(net_resp *r)
    r->data = NULL;
    r->len = 0;
 }
+
+#ifdef XMB_NETDIAG
+/* ---- XMB Net Test (net.h): every phase on its own ------------------------
+ * The same resolve(), sockets, stream and tls_open() as net_get above, cut
+ * into steps the diagnostic times and varies.  Not used by the app. */
+
+#define PSO_SNDBUF      0x1001
+#define ND_SOCKS        3
+
+#ifdef XMB_NETTEST
+int g_nettest_race_blackhole;   /* test builds: the port a racing connect's first SYN is lost to */
+#endif
+
+struct nd_conn
+{
+   url_t u;
+   stream_t *s;              /* s->c.fd: the socket that connected */
+   nd_opts o;
+   struct sockaddr_in sa;
+   int fd[ND_SOCKS];         /* sockets still connecting (-1 = closed or won) */
+   int nfd;                  /* sockets opened so far */
+   int last_err;
+   unsigned t0, next;        /* connect start; the next racing socket, ms after t0 */
+   int connected, reusable;
+};
+
+static void nd_fail(nd_times *t, const char *step, int code)
+{
+   snprintf(t->step, sizeof(t->step), "%s", step);
+   t->code = code;
+}
+
+void nd_times_init(nd_times *t)
+{
+   memset(t, 0, sizeof(*t));
+   t->dns_ms = t->conn_ms = t->tls_ms = t->first_ms = t->body_ms = t->total_ms = -1;
+   t->lport = t->rcvbuf = t->sndbuf = -1;
+   t->win = -1;
+   t->tls_resumed = -1;
+   t->clen = -1;
+}
+
+nd_conn *nd_new(const char *url, const nd_opts *o)
+{
+   nd_conn *c = (nd_conn *)calloc(1, sizeof(*c));
+   int i;
+   if (!c)
+      return NULL;
+   if (url_parse(url, &c->u) != 0 || !(c->s = (stream_t *)calloc(1, sizeof(stream_t))))
+   {
+      free(c);
+      return NULL;
+   }
+   c->o = *o;
+   if (!c->o.conn_ms)
+      c->o.conn_ms = TCP_CONNECT_MS;
+   if (!c->o.idle_ms)
+      c->o.idle_ms = IO_IDLE_MS;
+   c->s->c.fd = -1;
+   c->s->c.cancel = o->cancel;
+   c->s->c.idle_ms = c->o.idle_ms;
+   c->s->c.conn_ms = c->o.conn_ms;
+   c->s->c.dns_s = DNS_TIMEOUT_S;
+   c->s->c.dns_retry = DNS_RETRY;
+   c->s->tls = c->u.tls;
+   for (i = 0; i < ND_SOCKS; i++)
+      c->fd[i] = -1;
+   return c;
+}
+
+int nd_resolve(nd_conn *c, nd_times *t)
+{
+   net_resp r;
+   struct in_addr a;
+   unsigned t0 = now_ms();
+   int rc;
+   memset(&r, 0, sizeof(r));
+   rc = resolve(&c->s->c, c->u.host, &a, &r);
+   t->dns_ms = (int)(now_ms() - t0);
+   if (rc != NET_OK)
+   {
+      nd_fail(t, r.step[0] ? r.step : "dns", r.code);
+      return rc;
+   }
+   memset(&c->sa, 0, sizeof(c->sa));
+   c->sa.sin_len = sizeof(c->sa);
+   c->sa.sin_family = AF_INET;
+   c->sa.sin_port = htons((unsigned short)c->u.port);
+   c->sa.sin_addr = a;
+   return NET_OK;
+}
+
+/* one more socket, its buffers set, its SYN sent; -1 = failed at once */
+static int nd_sock(nd_conn *c)
+{
+   int fd, one = 1, rc, e;
+   if (c->nfd >= ND_SOCKS)
+      return -1;
+   fd = sceNetInetSocket(AF_INET, SOCK_STREAM, 0);
+   if (fd < 0)
+   {
+      c->last_err = sceNetInetGetErrno();
+      return -1;
+   }
+   sceNetInetSetsockopt(fd, PSO_SOL_SOCKET, PSO_NBIO, &one, sizeof(one));
+   if (c->o.rcvbuf > 0)
+      sceNetInetSetsockopt(fd, PSO_SOL_SOCKET, PSO_RCVBUF, &c->o.rcvbuf, sizeof(int));
+   if (c->o.sndbuf > 0)
+      sceNetInetSetsockopt(fd, PSO_SOL_SOCKET, PSO_SNDBUF, &c->o.sndbuf, sizeof(int));
+#ifdef XMB_NETTEST
+   if (g_nettest_race_blackhole && c->o.race_ms && c->nfd == 0)
+   {
+      /* test builds: a racing connect's FIRST SYN goes to a port that never
+       * answers (ndserver.py's full queue), as if it had been lost */
+      struct sockaddr_in bh = c->sa;
+      bh.sin_port = htons((unsigned short)g_nettest_race_blackhole);
+      rc = sceNetInetConnect(fd, (struct sockaddr *)&bh, sizeof(bh));
+   }
+   else
+#endif
+   rc = sceNetInetConnect(fd, (struct sockaddr *)&c->sa, sizeof(c->sa));
+   if (rc < 0 && (e = sceNetInetGetErrno()) != PERR_EINPROGRESS && e != PERR_EAGAIN && e != 0)
+   {
+      c->last_err = e;
+      sceNetInetClose(fd);
+      c->nfd++;
+      return -1;
+   }
+   c->fd[c->nfd++] = fd;
+   return fd;
+}
+
+static void nd_close_pending(nd_conn *c)
+{
+   int i;
+   for (i = 0; i < ND_SOCKS; i++)
+      if (c->fd[i] >= 0)
+      {
+         sceNetInetClose(c->fd[i]);
+         c->fd[i] = -1;
+      }
+}
+
+int nd_connect_start(nd_conn *c, nd_times *t)
+{
+   c->t0 = now_ms();
+   c->next = c->o.race_ms;
+   c->connected = 0;
+   if (nd_sock(c) < 0)
+   {
+      t->socks = c->nfd;
+      t->conn_ms = (int)(now_ms() - c->t0);
+      nd_fail(t, "connect", c->last_err);
+      return NET_E_CONNECT;
+   }
+   t->socks = c->nfd;
+   return NET_OK;
+}
+
+static void nd_won(nd_conn *c, int i, nd_times *t)
+{
+   struct sockaddr_in la;
+   socklen_t ll = sizeof(la), l;
+   int v, fd = c->fd[i];
+   c->fd[i] = -1;
+   nd_close_pending(c);                  /* the losers */
+   c->s->c.fd = fd;
+   c->connected = 1;
+   t->conn_ms = (int)(now_ms() - c->t0);
+   t->win = i;
+   t->socks = c->nfd;
+   memset(&la, 0, sizeof(la));
+   if (sceNetInetGetsockname(fd, (struct sockaddr *)&la, &ll) >= 0)
+      t->lport = ntohs(la.sin_port);
+   v = 0;
+   l = sizeof(v);
+   if (sceNetInetGetsockopt(fd, PSO_SOL_SOCKET, PSO_RCVBUF, &v, &l) >= 0)
+      t->rcvbuf = v;
+   v = 0;
+   l = sizeof(v);
+   if (sceNetInetGetsockopt(fd, PSO_SOL_SOCKET, PSO_SNDBUF, &v, &l) >= 0)
+      t->sndbuf = v;
+}
+
+int nd_connect_poll(nd_conn *c, nd_times *t, unsigned wait_ms)
+{
+   unsigned until = now_ms() + wait_ms;
+   for (;;)
+   {
+      uint32_t fs[8];             /* the firmware's 256-bit set (see wait_fd) */
+      struct SceNetInetTimeval tv;
+      int i, r, maxfd = -1, live = 0;
+      unsigned el;
+      if (c->o.cancel && *c->o.cancel)
+      {
+         nd_close_pending(c);
+         nd_fail(t, "cancel", 0);
+         return NET_E_CANCEL;
+      }
+      memset(fs, 0, sizeof(fs));
+      for (i = 0; i < c->nfd; i++)
+         if (c->fd[i] >= 0)
+         {
+            fs[(unsigned)c->fd[i] >> 5] |= 1u << ((unsigned)c->fd[i] & 31);
+            if (c->fd[i] > maxfd)
+               maxfd = c->fd[i];
+            live++;
+         }
+      if (!live)
+      {
+         t->conn_ms = (int)(now_ms() - c->t0);
+         nd_fail(t, "connect", c->last_err);
+         return NET_E_CONNECT;
+      }
+      /* a poll, then a 2 ms sleep below: never a select that blocks.  Two
+       * connections polled in turn (the idle pair) each keep ~2 ms
+       * resolution, and in PPSSPP -- whose clock stands still while a host
+       * socket call blocks -- the 1.5 s racing timer runs in real time. */
+      tv.tv_sec = 0;
+      tv.tv_usec = 0;
+      r = sceNetInetSelect(maxfd + 1, NULL, (fd_set *)fs, NULL, &tv);
+      if (r < 0)
+      {
+         c->last_err = sceNetInetGetErrno();
+         nd_close_pending(c);
+         t->conn_ms = (int)(now_ms() - c->t0);
+         nd_fail(t, "connect", c->last_err);
+         return NET_E_CONNECT;
+      }
+      if (r > 0)
+         for (i = 0; i < c->nfd; i++)
+         {
+            int fd = c->fd[i], soerr = 0;
+            socklen_t sl = sizeof(soerr);
+            if (fd < 0 || !(fs[(unsigned)fd >> 5] & (1u << ((unsigned)fd & 31))))
+               continue;
+            if (sceNetInetGetsockopt(fd, PSO_SOL_SOCKET, PSO_ERROR, &soerr, &sl) >= 0 && soerr)
+            {
+               c->last_err = soerr;
+               sceNetInetClose(fd);
+               c->fd[i] = -1;
+               continue;
+            }
+            nd_won(c, i, t);
+            return 1;
+         }
+      el = now_ms() - c->t0;
+      if (el >= c->o.conn_ms)
+      {
+         nd_close_pending(c);
+         t->conn_ms = (int)el;
+         t->socks = c->nfd;
+         nd_fail(t, "connect", 60);
+         return NET_E_TIMEOUT;
+      }
+      /* racing: one more SYN on a new socket, the old ones kept */
+      if (c->o.race_ms && c->nfd < ND_SOCKS && el >= c->next)
+      {
+         nd_sock(c);
+         c->next += c->o.race_ms;
+         t->socks = c->nfd;
+      }
+      if ((int)(now_ms() - until) >= 0)
+         return 0;
+      sceKernelDelayThread(2000);
+   }
+}
+
+int nd_tls(nd_conn *c, nd_times *t)
+{
+   net_resp r;
+   int rc;
+   unsigned t0 = now_ms();
+   if (!c->u.tls)
+      return NET_OK;
+   memset(&r, 0, sizeof(r));
+   c->s->c.deadline = now_ms() + 60000u;
+   rc = tls_open(&c->s->t, &c->s->c, c->u.host, 1, &r);
+   if (rc == NET_E_TLS - 100)
+   {
+      /* no RSA suite taken: a new connection offering ECDSA as well (as http_once) */
+      nd_times t2;
+      int i;
+      st_close(c->s);
+      c->s->c.why = 0;
+      c->connected = 0;
+      c->nfd = 0;
+      for (i = 0; i < ND_SOCKS; i++)
+         c->fd[i] = -1;
+      nd_times_init(&t2);
+      rc = nd_connect_start(c, &t2);
+      if (rc == NET_OK)
+         while ((rc = nd_connect_poll(c, &t2, 250)) == 0)
+            ;
+      if (rc == 1)
+         rc = tls_open(&c->s->t, &c->s->c, c->u.host, 0, &r);
+      else
+         set_step(&r, "connect", t2.code);
+   }
+   c->s->c.deadline = 0;
+   t->tls_ms = (int)(now_ms() - t0);
+   if (rc != NET_OK)
+   {
+      nd_fail(t, r.step[0] ? r.step : "tls", r.code);
+      return rc < 0 ? rc : NET_E_TLS;
+   }
+   t->tls_resumed = c->s->t.v.calls == 0;
+   return NET_OK;
+}
+
+int nd_open(nd_conn *c, nd_times *t)
+{
+   int rc;
+   if ((rc = nd_resolve(c, t)) != NET_OK)
+      return rc;
+   if ((rc = nd_connect_start(c, t)) != NET_OK)
+      return rc;
+   while ((rc = nd_connect_poll(c, t, 250)) == 0)
+      ;
+   if (rc < 0)
+      return rc;
+   return nd_tls(c, t);
+}
+
+static int nd_grow(unsigned char **buf, size_t *cap, size_t need)
+{
+   unsigned char *n;
+   size_t nc;
+   if (need + 1 <= *cap)
+      return 0;
+   nc = *cap ? *cap * 2 : 65536;
+   while (nc < need + 1)
+      nc *= 2;
+   n = (unsigned char *)realloc(*buf, nc);
+   if (!n)
+      return -1;
+   *buf = n;
+   *cap = nc;
+   return 0;
+}
+
+int nd_request(nd_conn *c, const char *path, int head, int keep, size_t max, unsigned char **body, size_t *blen,
+               nd_times *t)
+{
+   stream_t *s = c->s;
+   char line[1024], req[1460];
+   unsigned char scratch[2048], *buf = NULL;
+   unsigned t0 = now_ms(), t1 = 0, t2 = 0;
+   int rc = NET_OK, n, chunked = 0, have_len = 0, conn_close = 0, conn_ka = 0, http10 = 0, nobody = 0;
+   size_t clen = 0, got = 0, cap = 0;
+   if (body)
+      *body = NULL;
+   if (blen)
+      *blen = 0;
+   t->status = 0;
+   t->bytes = 0;
+   t->kept = 0;
+   t->clen = -1;
+   c->reusable = 0;
+   if (!c->connected)
+   {
+      nd_fail(t, "connect", 0);
+      return NET_E_CONNECT;
+   }
+   s->c.why = 0;
+   s->c.past_deadline = 0;
+   s->c.deadline = now_ms() + 60000u;
+   n = snprintf(req, sizeof(req),
+                "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: GBAdhoc-XMB/0.2.0-beta.1 (net test)\r\n"
+                "Accept: */*\r\nAccept-Encoding: identity\r\nConnection: %s\r\n\r\n",
+                head ? "HEAD" : "GET", path ? path : c->u.path, c->u.host, keep ? "keep-alive" : "close");
+   if (n <= 0 || (size_t)n >= sizeof(req))
+   {
+      nd_fail(t, "http", 0);
+      rc = NET_E_PROTO;
+      goto out;
+   }
+   if (st_write(s, req, (size_t)n) != 0)
+   {
+      rc = s->c.why == NET_E_CANCEL ? NET_E_CANCEL : s->c.why == NET_E_TIMEOUT ? NET_E_TIMEOUT : NET_E_CONNECT;
+      nd_fail(t, "send", s->c.err_no);
+      goto out;
+   }
+   t1 = now_ms();
+   if ((rc = st_line(s, line, sizeof(line))) != 0 || strncmp(line, "HTTP/1.", 7) != 0)
+   {
+      nd_fail(t, "http", rc == NET_E_TIMEOUT ? 60 : s->c.err_no);
+      rc = rc ? rc : NET_E_PROTO;
+      goto out;
+   }
+   t2 = now_ms();
+   t->first_ms = (int)(t2 - t1);
+   http10 = line[7] == '0';
+   t->status = atoi(line + 9);
+   for (;;)
+   {
+      if ((rc = st_line(s, line, sizeof(line))) != 0)
+         goto readfail;
+      if (!line[0])
+         break;
+      if (hdr_is(line, "Content-Length"))
+      {
+         clen = (size_t)strtoul(hdr_val(line), NULL, 10);
+         have_len = 1;
+      }
+      else if (hdr_is(line, "Transfer-Encoding") && strstr(hdr_val(line), "chunked"))
+         chunked = 1;
+      else if (hdr_is(line, "Connection"))
+      {
+         if (strncasecmp(hdr_val(line), "close", 5) == 0)
+            conn_close = 1;
+         else if (strncasecmp(hdr_val(line), "keep-alive", 10) == 0)
+            conn_ka = 1;
+      }
+   }
+   if (have_len)
+      t->clen = (long)clen;
+   if (chunked)
+      have_len = 0;
+   nobody = head || t->status == 204 || t->status == 304 || (t->status >= 100 && t->status < 200);
+   if (nobody)
+      goto done;
+   if (have_len && clen > max)
+   {
+      nd_fail(t, "size", (int)(clen / 1024));
+      rc = NET_E_TOOBIG;
+      goto out;
+   }
+   if (body && have_len)
+   {
+      if (!(buf = (unsigned char *)malloc(clen + 1)))
+      {
+         nd_fail(t, "memory", (int)(clen / 1024));
+         rc = NET_E_NOMEM;
+         goto out;
+      }
+      cap = clen + 1;
+   }
+   if (chunked)
+   {
+      for (;;)
+      {
+         size_t ch;
+         if ((rc = st_line(s, line, sizeof(line))) != 0)
+            goto readfail;
+         ch = (size_t)strtoul(line, NULL, 16);
+         if (!ch)
+         {
+            /* trailers, then the blank line */
+            do
+            {
+               if ((rc = st_line(s, line, sizeof(line))) != 0)
+                  goto readfail;
+            } while (line[0]);
+            break;
+         }
+         if (got + ch > max)
+         {
+            nd_fail(t, "size", (int)((got + ch) / 1024));
+            rc = NET_E_TOOBIG;
+            goto out;
+         }
+         if (body && nd_grow(&buf, &cap, got + ch) != 0)
+         {
+            nd_fail(t, "memory", (int)((got + ch) / 1024));
+            rc = NET_E_NOMEM;
+            goto out;
+         }
+         while (ch)
+         {
+            size_t want = body ? ch : (ch < sizeof(scratch) ? ch : sizeof(scratch));
+            n = st_read(s, body ? buf + got : scratch, want);
+            if (n <= 0)
+            {
+               rc = n < 0 ? n : NET_E_PROTO;
+               goto readfail;
+            }
+            got += (size_t)n;
+            ch -= (size_t)n;
+         }
+         if ((rc = st_line(s, line, sizeof(line))) != 0)   /* CRLF after the chunk */
+            goto readfail;
+      }
+   }
+   else if (have_len)
+   {
+      while (got < clen)
+      {
+         size_t want = clen - got;
+         if (!body && want > sizeof(scratch))
+            want = sizeof(scratch);
+         n = st_read(s, body ? buf + got : scratch, want);
+         if (n <= 0)
+         {
+            rc = n < 0 ? n : NET_E_PROTO;
+            goto readfail;
+         }
+         got += (size_t)n;
+      }
+   }
+   else
+   {
+      conn_close = 1;                    /* the body ends where the server closes */
+      for (;;)
+      {
+         if (body && nd_grow(&buf, &cap, got + 16384) != 0)
+         {
+            nd_fail(t, "memory", (int)(got / 1024));
+            rc = NET_E_NOMEM;
+            goto out;
+         }
+         n = st_read(s, body ? buf + got : scratch, body ? cap - got - 1 : sizeof(scratch));
+         if (n < 0)
+         {
+            rc = n;
+            goto readfail;
+         }
+         if (n == 0)
+            break;
+         got += (size_t)n;
+         if (got > max)
+         {
+            nd_fail(t, "size", (int)(got / 1024));
+            rc = NET_E_TOOBIG;
+            goto out;
+         }
+      }
+   }
+done:
+   t->kept = !conn_close && (!http10 || conn_ka) && (nobody || have_len || chunked);
+   c->reusable = keep && t->kept;
+   rc = NET_OK;
+   if (body && buf)
+   {
+      buf[got] = 0;
+      *body = buf;
+      buf = NULL;
+      if (blen)
+         *blen = got;
+   }
+   goto out;
+readfail:
+   nd_fail(t, "read", rc == NET_E_TIMEOUT ? 60 : s->c.err_no);
+out:
+   t->bytes = (long)got;
+   if (t2)
+      t->body_ms = (int)(now_ms() - t2);
+   t->total_ms = (int)(now_ms() - t0);
+   free(buf);
+   s->c.deadline = 0;
+   if (rc != NET_OK)
+      c->reusable = 0;
+   return rc;
+}
+
+int nd_reusable(const nd_conn *c)
+{
+   return c->reusable;
+}
+
+void nd_free(nd_conn *c)
+{
+   if (!c)
+      return;
+   nd_close_pending(c);
+   if (c->s)
+   {
+      st_close(c->s);
+      free(c->s);
+   }
+   free(c);
+}
+
+int nd_buf_probe(int set, nd_bufprobe *p)
+{
+   int fd, v;
+   socklen_t l;
+   memset(p, 0, sizeof(*p));
+   p->rcv_def = p->snd_def = p->rcv = p->snd = -1;
+   fd = sceNetInetSocket(AF_INET, SOCK_STREAM, 0);
+   if (fd < 0)
+   {
+      p->rcv_errno = sceNetInetGetErrno();
+      return -1;
+   }
+   v = 0;
+   l = sizeof(v);
+   if (sceNetInetGetsockopt(fd, PSO_SOL_SOCKET, PSO_RCVBUF, &v, &l) >= 0)
+      p->rcv_def = v;
+   v = 0;
+   l = sizeof(v);
+   if (sceNetInetGetsockopt(fd, PSO_SOL_SOCKET, PSO_SNDBUF, &v, &l) >= 0)
+      p->snd_def = v;
+   if (set > 0)
+   {
+      if ((p->rcv_rc = sceNetInetSetsockopt(fd, PSO_SOL_SOCKET, PSO_RCVBUF, &set, sizeof(set))) < 0)
+         p->rcv_errno = sceNetInetGetErrno();
+      if ((p->snd_rc = sceNetInetSetsockopt(fd, PSO_SOL_SOCKET, PSO_SNDBUF, &set, sizeof(set))) < 0)
+         p->snd_errno = sceNetInetGetErrno();
+   }
+   v = 0;
+   l = sizeof(v);
+   if (sceNetInetGetsockopt(fd, PSO_SOL_SOCKET, PSO_RCVBUF, &v, &l) >= 0)
+      p->rcv = v;
+   v = 0;
+   l = sizeof(v);
+   if (sceNetInetGetsockopt(fd, PSO_SOL_SOCKET, PSO_SNDBUF, &v, &l) >= 0)
+      p->snd = v;
+   sceNetInetClose(fd);
+   return 0;
+}
+
+int nd_dns_fresh(const char *host, unsigned *ms, const char **via, int *fwrc, char *ip, int ipcap)
+{
+   conn_t cc;
+   struct in_addr a;
+   unsigned t0 = now_ms();
+   int rc;
+   memset(&cc, 0, sizeof(cc));
+   cc.fd = -1;
+   *via = "-";
+   *fwrc = 0;
+   if (ipcap)
+      ip[0] = '\0';
+   if (sceNetInetInetAton(host, &a) != 0)
+   {
+      *via = "literal";
+      rc = NET_OK;
+   }
+   else
+   {
+      dns_cache_drop(host);
+      rc = fw_resolve(&cc, host, &a, 5000u, fwrc);
+      if (rc == NET_OK)
+         *via = "fw";
+      else if (udp_resolve(&cc, host, &a, 2000u) > 0)
+      {
+         *via = "udp";
+         rc = NET_OK;
+      }
+      else
+         rc = NET_E_DNS;
+      if (rc == NET_OK)
+         dns_cache_put(host, a);
+   }
+   *ms = now_ms() - t0;
+   if (rc == NET_OK && ipcap)
+   {
+      const unsigned char *b = (const unsigned char *)&a;
+      snprintf(ip, (size_t)ipcap, "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
+   }
+   return rc;
+}
+#endif
