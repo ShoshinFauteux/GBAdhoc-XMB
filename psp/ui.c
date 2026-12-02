@@ -99,7 +99,6 @@ typedef struct
 {
    int kind;
    double t0;
-   int back;               /* entered by popping back to it */
    int game, which, sel, inited;
    /* title */
    char text[72];
@@ -115,8 +114,6 @@ typedef struct
    int mode;
    int arrived;
    /* lists */
-   tween track;
-   int prev_sel;
    double sel_t;
    char path[PATHCAP];
    /* motion: the scroll offset, the highlight (position and size), the tab pill; the first
@@ -179,7 +176,6 @@ static view *push(int kind)
    v->kind = kind;
    v->t0 = now_s();
    v->game = -1;
-   v->prev_sel = -1;
    LOG("push view %d", kind);
    return v;
 }
@@ -191,7 +187,6 @@ static void pop(void)
       int from = cur()->kind;
       g_nv--;
       cur()->t0 = now_s();
-      cur()->back = 1;
       trans(from == V_PICK || from == V_TITLE ? TR_ZOOM_OUT : TR_POP, from, cur()->kind);
       LOG("pop to view %d", cur()->kind);
    }
@@ -802,7 +797,6 @@ static void home_select(view *v, int to)
 {
    if (to == g_hsel)
       return;
-   v->prev_sel = g_hsel;
    g_hsel = to;
    v->sel_t = now_s();
 }
@@ -841,7 +835,6 @@ static void key_home(view *v, int k)
       /* another list: it fades in place, and the strip starts where its selection is */
       g_filter = (g_filter + (k == K_L ? -1 : 1) + F_COUNT) % F_COUNT;
       g_hsel = 0;
-      v->prev_sel = -1;
       v->sel_t = now_s();
       v->inited = 0;
       trans(TR_FADE, V_HOME, V_HOME);
