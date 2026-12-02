@@ -20,10 +20,17 @@ int g_ngames;
 entry_t g_entries[MAX_ENTRIES];
 int g_nentries;
 storage_t g_st;
-prefs_t g_prefs = { .prefer_own = 1, .heroes = 1, .keep_art = 1, .theme = TH_MONO };   /* new installs: Mono; a saved theme is kept */
+/* new installs: Woodblock.  A saved theme is kept if this release still has it (Mono,
+ * Graphite); one it has retired (Slate, Teal, Classic) is not found, so the default stays */
+prefs_t g_prefs = { .prefer_own = 1, .heroes = 1, .keep_art = 1, .theme = TH_WOODBLOCK, .icon_serif = 1, .wood_pic1 = 1 };
 int g_scan_ver;
 
 /* ---- status ---- */
+
+int game_has_pic(const game *g)
+{
+   return g->bg.kind != ART_NONE || g_prefs.wood_pic1;
+}
 
 int game_has_icon(const game *g)
 {
@@ -68,6 +75,18 @@ const char *game_status_label(const game *g)
 
 uint32_t status_colour(int st)
 {
+   if (g_th->flat)
+   {
+      /* the brand's three: green = in the XMB, amber = waiting (no art yet), the seal red =
+       * wrong (not recognised, moved, missing); a game that is simply ready is quiet */
+      switch (st)
+      {
+      case ST_UNKNOWN: case ST_MOVED: case ST_MISSING: return g_th->bad;
+      case ST_INXMB: return g_th->ok;
+      case ST_NOART: return g_th->warn;
+      default: return g_th->fg4;
+      }
+   }
    switch (st)
    {
    case ST_UNKNOWN: return g_th->warn;
@@ -122,6 +141,8 @@ void prefs_load(void)
    if (ini_get((char *)buf, "heroes", v, sizeof(v)) == 0) g_prefs.heroes = atoi(v);
    if (ini_get((char *)buf, "keep_art", v, sizeof(v)) == 0) g_prefs.keep_art = atoi(v) != 0;
    if (ini_get((char *)buf, "theme", v, sizeof(v)) == 0 && theme_find(v) >= 0) g_prefs.theme = theme_find(v);
+   if (ini_get((char *)buf, "icon_font", v, sizeof(v)) == 0) g_prefs.icon_serif = strcmp(v, "inter") != 0;
+   if (ini_get((char *)buf, "woodblock_bg", v, sizeof(v)) == 0) g_prefs.wood_pic1 = atoi(v) != 0;
    {
       char *line = (char *)buf;
       while (line && *line && g_st.nfolders < MAX_FOLDERS)
@@ -141,8 +162,10 @@ void prefs_save(void)
    char p[PATHCAP], b[4096];
    int n, i;
    path_join(p, sizeof(p), g_st.app_dir, "xmbapp.ini");
-   n = snprintf(b, sizeof(b), "# GBAdhoc XMB settings\nprefer_own = %d\nregion = %d\nheroes = %d\nkeep_art = %d\ntheme = %s\n",
-                g_prefs.prefer_own, g_prefs.region, g_prefs.heroes, g_prefs.keep_art, g_themes[g_prefs.theme].id);
+   n = snprintf(b, sizeof(b), "# GBAdhoc XMB settings\nprefer_own = %d\nregion = %d\nheroes = %d\nkeep_art = %d\ntheme = %s\n"
+                "icon_font = %s\nwoodblock_bg = %d\n",
+                g_prefs.prefer_own, g_prefs.region, g_prefs.heroes, g_prefs.keep_art, g_themes[g_prefs.theme].id,
+                g_prefs.icon_serif ? "serif" : "inter", g_prefs.wood_pic1);
    for (i = 0; i < g_st.nfolders && n < (int)sizeof(b) - PATHCAP - 16; i++)
       n += snprintf(b + n, sizeof(b) - (size_t)n, "folder = %s\n", g_st.folders[i]);
    write_all(p, b, (size_t)n);
@@ -166,6 +189,18 @@ static int sfo_title(const char *eboot, char *title, size_t cap, int *has_icon, 
          off[i] = hdr[8 + 4 * i] | hdr[9 + 4 * i] << 8 | hdr[10 + 4 * i] << 16 | (unsigned)hdr[11 + 4 * i] << 24;
       if (has_icon) *has_icon = off[2] > off[1];
       if (has_pic) *has_pic = off[5] > off[4];
+      if (has_pic && *has_pic)
+      {
+         /* the woodblock plate stands in for hero art the game does not have: it is not a
+          * background the owner chose, so the entry counts as having none (and takes the
+          * hero when one is found).  Told by its length and its last 64 bytes. */
+         const unsigned char *plate;
+         unsigned char tail[64];
+         size_t pn = art_plate_png(&plate);
+         if (off[5] - off[4] == pn && sceIoLseek(fd, off[5] - 64, PSP_SEEK_SET) >= 0 &&
+             sceIoRead(fd, tail, 64) == 64 && memcmp(tail, plate + pn - 64, 64) == 0)
+            *has_pic = 0;
+      }
       if (off[1] > off[0] && off[1] - off[0] < 65536)
       {
          sfo = (unsigned char *)malloc(off[1] - off[0]);

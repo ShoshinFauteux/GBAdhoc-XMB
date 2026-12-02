@@ -74,6 +74,9 @@ const img_slot *jobs_icon(int game);           /* ICON0 144x80 */
 const img_slot *jobs_pic(int game);            /* PIC1 480x272 (NULL if none chosen) */
 /* a thumbnail: NULL while queued, state IMG_FAIL (px NULL) when unreadable */
 const img_slot *jobs_thumb(const char *path, int sect, int w, int h, int cover);
+/* 0..1: how far a picture that just arrived has faded in (.18 s) */
+float jobs_fade(const img_slot *s);
+
 void jobs_frame_end(void);        /* free retired buffers (UI thread) */
 
 /* network status for the top bar */

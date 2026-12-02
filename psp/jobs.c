@@ -149,11 +149,18 @@ const img_slot *jobs_icon(int gi)
    return g->icon_img.state == IMG_READY ? &g->icon_img : NULL;   /* the stale one meanwhile */
 }
 
+float jobs_fade(const img_slot *s)
+{
+   /* .18 s from when the picture arrived */
+   float k = (float)((now_s() - s->born) / 0.18);
+   return k < 0 ? 0 : k > 1 ? 1 : k;
+}
+
 const img_slot *jobs_pic(int gi)
 {
    game *g = &g_games[gi];
    int i;
-   if (g->bg.kind == ART_NONE)
+   if (!game_has_pic(g))
       return NULL;
    for (i = 0; i < NPIC; i++)
       if (g_pics[i].game == gi && g_pics[i].ver == g->ver && g_pics[i].s.state != IMG_NONE)
@@ -201,9 +208,13 @@ const img_slot *jobs_thumb(const char *path, int sect, int w, int h, int cover)
 
 static unsigned fnv(const char *s);
 
-static void publish(img_slot *s, image *im, int ver)
+/* fresh: the slot showed nothing, or another picture's place was taken: the screen fades
+ * the new one in.  An icon re-made while its old self was showing just changes. */
+static void publish(img_slot *s, image *im, int ver, int fresh)
 {
    void *old = s->px;
+   if (fresh || !old)
+      s->born = now_s();
    if (im && im->px)
    {
       sceKernelDcacheWritebackRange(im->px, (unsigned)(im->w * im->h * 4));
@@ -239,9 +250,10 @@ static void run_request(const req_t *r)
           * sizes, fit, title, system) */
          char key[3 * PATHCAP + 200], cp[PATHCAP];
          int hit = 0;
-         snprintf(key, sizeof(key), "%d|%s|%ld|%d|%s|%ld|%d|%s|%d|%s", g->icon.kind, g->icon.path, file_size(g->icon.path),
-                  g->bg.kind, g->bg.path, file_size(g->bg.path), g->fit, g->title, g->sys,
-                  g->icon.kind == ART_NONE ? g_th->id : "");
+         /* "w1": the paper cards (a cache an older release left is not this icon); the face
+          * of the title */
+         snprintf(key, sizeof(key), "%d|%s|%ld|%d|%s|%ld|%d|%s|%d|w1%d", g->icon.kind, g->icon.path, file_size(g->icon.path),
+                  g->bg.kind, g->bg.path, file_size(g->bg.path), g->fit, g->title, g->sys, g_prefs.icon_serif);
          snprintf(cp, sizeof(cp), "%s/cache/i%08x%08x.raw", g_st.app_dir, fnv(key), fnv(key + 1));
          {
             unsigned char *d;
@@ -276,7 +288,7 @@ static void run_request(const req_t *r)
                write_all(cp, im.px, 144 * 80 * 4);
             }
          }
-         publish(&g->icon_img, &im, ver);
+         publish(&g->icon_img, &im, ver, 0);
          LOG("icon %d %s %ums%s", r->game, g->stem, now_ms() - t0, hit ? " (cached)" : "");
       }
    }
@@ -298,7 +310,7 @@ static void run_request(const req_t *r)
       g_pics[best].s.state = IMG_LOADING;
       if (art_pic1(g, &im) != 0)
          im.px = NULL;
-      publish(&g_pics[best].s, &im, ver);
+      publish(&g_pics[best].s, &im, ver, 1);
       LOG("pic %d %ums", r->game, now_ms() - t0);
    }
    else
@@ -322,7 +334,7 @@ static void run_request(const req_t *r)
          t->s.state = IMG_LOADING;
          if (art_thumb(r->path, r->sect, r->w, r->h, r->cover, &im) != 0)
             im.px = NULL;
-         publish(&t->s, &im, 0);
+         publish(&t->s, &im, 0, 1);
       }
    }
 }
@@ -1361,7 +1373,21 @@ static int do_make(int gi, int quiet, char *why, size_t whycap)
          step(STEP_OK, "ICON0.PNG (144\xC3\x97" "80, %s)", g->icon.kind == ART_ENTRY ? "as it is" : fit_name(g->fit));
    }
    /* PIC1 */
-   if (g->bg.kind != ART_NONE)
+   if (g->bg.kind == ART_NONE && g_prefs.wood_pic1)
+   {
+      /* no hero art: the woodblock night plate, the PNG the app carries, as it is */
+      const unsigned char *d;
+      pic_len = art_plate_png(&d);
+      pic_png = (unsigned char *)malloc(pic_len);
+      if (pic_png)
+         memcpy(pic_png, d, pic_len);
+      if (!quiet)
+      {
+         if (pic_png) step(STEP_OK, "PIC1.PNG (480\xC3\x97" "272, the woodblock: no hero art for this game)");
+         else step(STEP_WARN, "No background: the XMB wave shows through");
+      }
+   }
+   else if (g->bg.kind != ART_NONE)
    {
       t0 = now_ms();
       /* the owner's 480x272 PNG goes in as it is: no decode, no re-encode

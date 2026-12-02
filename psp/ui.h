@@ -31,6 +31,11 @@
 #define C_LOW_TXT (g_th->warn_text)
 #define C_BAD_TXT (g_th->bad_text)
 #define C_PEND_TXT (g_th->accent_text)
+#define C_PANEL (g_th->panel_a)
+#define C_SOFT (g_th->soft)
+#define C_HI (g_th->fg_hi)
+/* a name's face: Shippori Mincho in the Woodblock themes, Inter in the others */
+#define NAME_FACE(mincho, inter) (g_th->serif ? (mincho) : (inter))
 
 enum { K_UP = 1, K_DOWN, K_LEFT, K_RIGHT, K_CROSS, K_CIRCLE, K_TRI, K_SQ, K_L, K_R, K_START, K_SELECT };
 
@@ -45,6 +50,9 @@ void kit_hints(const hint *h, int n);
 void kit_toast(const char *msg, uint32_t dot, float t);   /* t = seconds shown */
 float kit_glyph(int g, float x, float cy, uint32_t col);  /* returns width */
 float kit_chip(float x, float y, const char *text, uint32_t dot);   /* returns width */
+/* a status chip: in the Woodblock themes its fill, outline and text are the status's */
+enum { TONE_NONE, TONE_OK, TONE_WARN, TONE_BAD };
+float kit_chip_tone(float x, float y, const char *text, uint32_t dot, int tone);
 float kit_chip_w(const char *text, int dot);
 void kit_row_bg(float x, float y, float w, float h, int on);
 void kit_toggle(float x, float y, int on);
@@ -61,6 +69,17 @@ void kit_scrim(float a);
 /* the GBAdhoc logo (baked) */
 void kit_logo(int which, float x, float y, float w, float h, float alpha);
 enum { LOGO_TOP, LOGO_BOOT, LOGO_ITEM };
+/* the Woodblock themes' pieces: the wordmark from its SVG (boot: 204 px wide, else 60), the
+ * moon disc, the strip of mountains (480x87, its foot at `bottom`), the outline "XMB" badge
+ * (returns its width; centre: x is its middle) */
+void kit_wordmark(int boot, float x, float y, float alpha);
+float kit_wordmark_h(int boot);
+void kit_moon(float cx, float cy, float diameter);
+void kit_strip(float bottom);
+float kit_badge(float x, float y, int big, int centre);
+/* a drop shadow's colour, and a label plate's over art, for the theme (given the dark themes') */
+uint32_t kit_shadow(uint32_t classic);
+uint32_t kit_plate(uint32_t classic);
 
 /* the ICON0 of a game (or the title card while it is made) at any size */
 void kit_icon(int game, float x, float y, float w, float h, float radius, float alpha);
@@ -75,7 +94,9 @@ void kit_corners(float x, float y, float w, float h, float r);
 void kit_lin(float deg, float w, float h, uint32_t a, uint32_t b, uint32_t *c);
 void kit_set_ground(uint32_t c);   /* rounded images corner colour; 0 = the page */
 uint32_t kit_panel_colour(void);
-/* switch theme: rebuilds the grounds and the title cards */
+/* switch theme: rebuilds the grounds */
 void kit_theme(int i);
+/* every game's icon is composed again (the title face changed) */
+void kit_remake_icons(void);
 
 #endif

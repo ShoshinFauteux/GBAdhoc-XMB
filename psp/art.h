@@ -48,6 +48,10 @@ int art_pic1_is_hero(const game *g);
 int art_check(const char *path, char *why, size_t cap);
 /* the title card alone */
 int art_title_card(const char *title, int sys, image *out);
+/* the woodblock night plate, a 480x272 PNG the app carries: the PIC1 of an entry whose
+ * game has no hero art (prefs wood_pic1).  Returns its length. */
+size_t art_plate_png(const unsigned char **d);
+
 /* a small preview of any picture (picker candidates, PICTURE folder):
  * contain or cover into w x h */
 int art_thumb(const char *path, int pbp_sect, int w, int h, int cover, image *out);

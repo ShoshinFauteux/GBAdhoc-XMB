@@ -3,7 +3,10 @@
  * a few games, with the very code the PSP runs.  In any gcc image:
  *   cc -O2 -I.. -o preview_art preview_art.c ../art.c ../theme.c ../../shared/xw_core.c -lz -lm
  *   ./preview_art <boxart dir> <hero dir> <out dir> "Title|ROM stem" ...
- * Writes <out>/<n>_icon_<layout>.png, <n>_hero_src.png, <n>_pic1.png. */
+ * Writes <out>/<n>_icon_<layout>.png, <n>_hero_src.png, <n>_pic1.png, and
+ * <n>_card_<gba|gb|gbc>.png, the title card a game with no art gets.
+ * ICON_FONT=inter in the environment sets the titles in Inter (Settings >
+ * Icon titles); a stem that has no picture gives the cards and the plate. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,7 +35,7 @@ unsigned xf_utf8(const char **ps)
    return cp;
 }
 
-const xf_glyph *xf_find(const xf_face *f, unsigned cp)
+static const xf_glyph *find_in(const xf_face *f, unsigned cp)
 {
    int lo = 0, hi = f->ng - 1;
    while (lo <= hi)
@@ -41,8 +44,27 @@ const xf_glyph *xf_find(const xf_face *f, unsigned cp)
       if (f->g[m].cp == cp) return &f->g[m];
       if (f->g[m].cp < cp) lo = m + 1; else hi = m - 1;
    }
-   return cp == '?' ? NULL : xf_find(f, '?');
+   return NULL;
 }
+
+const xf_glyph *xf_glyph_of(const xf_face *f, unsigned cp, const xf_face **owner)
+{
+   const xf_glyph *g = find_in(f, cp);
+   *owner = f;
+   if (!g && f->fallback >= 0 && (g = find_in(&xf_faces[f->fallback], cp)) != NULL)
+      *owner = &xf_faces[f->fallback];
+   if (!g && cp != '?')
+      g = find_in(f, '?');
+   return g;
+}
+
+const xf_glyph *xf_find(const xf_face *f, unsigned cp)
+{
+   const xf_face *owner;
+   return xf_glyph_of(f, cp, &owner);
+}
+
+prefs_t g_prefs = { .icon_serif = 1, .wood_pic1 = 1 };
 
 int xf_kerning(const xf_face *f, unsigned a, unsigned b)
 {
@@ -117,6 +139,8 @@ int main(int argc, char **argv)
 {
    int i, k;
    if (argc < 5) { fprintf(stderr, "usage: preview_art boxdir herodir outdir \"Title|stem\"...\n"); return 2; }
+   if (getenv("ICON_FONT") && strcmp(getenv("ICON_FONT"), "inter") == 0)
+      g_prefs.icon_serif = 0;
    for (i = 4; i < argc; i++)
    {
       static game g;
@@ -142,12 +166,25 @@ int main(int argc, char **argv)
             img_free(&im);
          }
       }
+      for (k = 0; k < 3; k++)
+      {
+         static const char *sn[3] = { "gba", "gb", "gbc" };
+         if (art_title_card(g.title, k, &im) == 0)
+         {
+            snprintf(p, sizeof(p), "%s/%d_card_%s.png", argv[3], i - 4, sn[k]);
+            save(&im, p);
+            img_free(&im);
+         }
+      }
       if (img_load(g.bg.path, &im, 0) == 0)
       {
          snprintf(p, sizeof(p), "%s/%d_hero_src.png", argv[3], i - 4);
          save(&im, p);
          img_free(&im);
       }
+      else
+         g.bg.kind = ART_NONE;          /* no hero: the PIC1 is the woodblock plate */
+
       if (art_pic1(&g, &im) == 0)
       {
          snprintf(p, sizeof(p), "%s/%d_pic1.png", argv[3], i - 4);

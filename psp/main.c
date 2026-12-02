@@ -8,10 +8,11 @@
  * HARNESS.  <app dir>/xmbapp-harness.ini drives the app without hands, for
  * PPSSPP runs (tools/run_ppsspp.sh):
  *   script = home shot:home right w400 shot:right demo:game:Kirby shot:g quit
- * tokens: up down left right x o t s l r st (a press), wN (wait N ms),
- * home (wait for the library), idle (wait for the worker), shot:NAME
- * (log/NAME.bmp of the next frame), demo:WHAT[:GAME] (open a state, like
- * the design's ?demo=), quit.  Absent file = a normal run.
+ * tokens: up down left right x o t s l r st (a press), hold:KEY:MS (a
+ * direction or shoulder button held for MS ms: the pad's own repeat runs),
+ * wN (wait N ms), home (wait for the library), idle (wait for the worker),
+ * shot:NAME (log/NAME.bmp of the next frame), demo:WHAT[:GAME] (open a
+ * state, like the design's ?demo=), quit.  Absent file = a normal run.
  *
  * DEMO (make XMB_DEMO=1 only; a release build has none of it).  For the
  * README's recordings: <app dir>/xmbapp-demo.txt is the same script, one
@@ -28,6 +29,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <malloc.h>
 
 #include "gfx.h"
 #include "jobs.h"
@@ -238,6 +240,10 @@ static unsigned g_rec_frames;
 #endif
 static char *g_tok;
 static double g_wait_until;
+/* hold:KEY:MS -- the harness holds a direction or a shoulder button: read_pad sees it down,
+ * so the repeat that a player's held button gets is the one that runs */
+static unsigned g_hold_bits;
+static double g_hold_until;
 static char g_shot[64];
 static double g_tok_t0;
 
@@ -320,6 +326,24 @@ static void harness_step(void)
       g_wait_until = now_s() + atoi(tok + 1) / 1000.0;
    else if (strncmp(tok, "shot:", 5) == 0)
       snprintf(g_shot, sizeof(g_shot), "%s", tok + 5);
+   else if (strncmp(tok, "hold:", 5) == 0)
+   {
+      static const struct { const char *n; unsigned b; } H[] = {
+         { "up", PSP_CTRL_UP }, { "down", PSP_CTRL_DOWN }, { "left", PSP_CTRL_LEFT }, { "right", PSP_CTRL_RIGHT },
+         { "l", PSP_CTRL_LTRIGGER }, { "r", PSP_CTRL_RTRIGGER },
+      };
+      char *ms = strchr(tok + 5, ':');
+      unsigned i;
+      if (ms) *ms++ = 0;
+      for (i = 0; i < sizeof(H) / sizeof(H[0]); i++)
+         if (strcmp(tok + 5, H[i].n) == 0)
+         {
+            g_hold_bits = H[i].b;
+            g_hold_until = now_s() + (ms ? atoi(ms) : 1000) / 1000.0;
+            g_wait_until = g_hold_until + 0.1;
+            LOG("hold %s %s ms", tok + 5, ms ? ms : "1000");
+         }
+   }
    else if (strncmp(tok, "demo:", 5) == 0)
    {
       char *a = strchr(tok + 5, ':');
@@ -381,6 +405,7 @@ static void read_pad(void)
    static unsigned prev;
    static double held_t[32];
    static double next_t[32];
+   static double gap[32];         /* the wait before the next repeat: it shortens while held */
    SceCtrlData pad;
    unsigned cur, i;
    static const struct { unsigned bit; int key; int rep; } MAP[] = {
@@ -397,6 +422,7 @@ static void read_pad(void)
    if (pad.Lx > 215) cur |= PSP_CTRL_RIGHT;
    if (pad.Ly < 40) cur |= PSP_CTRL_UP;
    if (pad.Ly > 215) cur |= PSP_CTRL_DOWN;
+   if (now_s() < g_hold_until) cur |= g_hold_bits;     /* the harness's hold: token */
    for (i = 0; i < sizeof(MAP) / sizeof(MAP[0]); i++)
    {
       unsigned b = MAP[i].bit;
@@ -404,12 +430,17 @@ static void read_pad(void)
       {
          ui_key(MAP[i].key);
          held_t[i] = now_s();
-         next_t[i] = held_t[i] + 0.35;
+         next_t[i] = held_t[i] + 0.30;
+         gap[i] = 0.13;
       }
       else if ((cur & b) && MAP[i].rep && now_s() >= next_t[i])
       {
+         /* a held button repeats faster the longer it is held: 130 ms between steps at
+          * first, 15 % less each step, down to 45 ms (22 a second) after about a second */
          ui_key(MAP[i].key);
-         next_t[i] = now_s() + 0.08;
+         next_t[i] = now_s() + gap[i];
+         gap[i] *= 0.85;
+         if (gap[i] < 0.045) gap[i] = 0.045;
       }
    }
    prev = cur;
@@ -423,6 +454,9 @@ int main(int argc, char **argv)
    int t;
    double fps_t = 0;
    int frames = 0;
+   /* a frame's own work: from the top of the loop to the GE having drawn it (the rest of
+    * the 16.7 ms is the wait for the vertical blank) */
+   uint64_t work_sum = 0, work_max = 0;
    t = sceKernelCreateThread("xmbcb", cb_thread, 0x11, 0x1000, 0, NULL);
    if (t >= 0)
       sceKernelStartThread(t, 0, NULL);
@@ -512,6 +546,7 @@ int main(int argc, char **argv)
    g_tok_t0 = now_s();
    while (!g_quit)
    {
+      uint64_t work_t0 = sceKernelGetSystemTimeWide(), work;
       if (!g_nc_running)
          read_pad();
       harness_step();
@@ -528,6 +563,12 @@ int main(int argc, char **argv)
       }
       else
          gfx_frame_end();
+      work = gfx_work_end_us() - work_t0;
+      work_sum += work;
+      if (work > work_max) work_max = work;
+      if (work > 16600 && g_tok)
+         LOG("frame took %.1f ms (over the 16.7 ms of one refresh)", work / 1000.0);    /* harness runs only */
+
       jobs_frame_end();
 #ifdef XMB_DEMO
       demo_clock_tick();
@@ -565,16 +606,20 @@ int main(int argc, char **argv)
                sceIoClose(fd);
             }
          }
-         LOG("shot %s", g_shot);
+         LOG("shot %s (heap in use %u KB, largest free block %u KB)", g_shot, (unsigned)(mallinfo().uordblks / 1024),
+             (unsigned)(sceKernelMaxFreeMemSize() / 1024));
          g_shot[0] = 0;
       }
       frames++;
       if (now_s() - fps_t >= 5)
       {
          if (fps_t > 0)
-            LOG("fps %.1f tiles %d", frames / (now_s() - fps_t), gfx_tiles_used());
+            LOG("fps %.1f, frame work avg %.2f ms max %.2f ms, tiles %d", frames / (now_s() - fps_t),
+                frames ? work_sum / 1000.0 / frames : 0.0, work_max / 1000.0, gfx_tiles_used());
          fps_t = now_s();
          frames = 0;
+         work_sum = work_max = 0;
+
       }
    }
    LOG("exit");
