@@ -71,6 +71,8 @@ int xw_565_to_rgba(const unsigned char *d, size_t n, unsigned char *rgba);
  * 512; 0 = fitted inside 128x128 (no margins: the file is as big as the
  * picture), stride 128.  A .565 of that shape already comes back as it is. */
 int xw_image_565(const char *path, int hero, xw_buf *out);
+/* a .565 file as a PNG of its picture (to show it where only PNGs show) */
+int xw_565_png(const unsigned char *d, size_t n, xw_buf *png);
 /* An image file's first bytes are a PNG's, a JPEG's, a BMP's or a .565's */
 int xw_is_image(const unsigned char *d, size_t n);
 /* GBAdhoc's art slot for a ROM stem is taken: any of <install>/<dir>/<stem>.

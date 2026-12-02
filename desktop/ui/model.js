@@ -154,7 +154,7 @@ ${text}
     scenario.pspDisconnected = !d;
     if (!d) return;
     Object.assign(storage, {
-      id: d.id, device: d.kind + ':', letter: d.letter || '', root: d.root, label: d.kind === 'ef0' ? 'Internal storage' : 'Memory Stick',
+      id: d.id, uid: d.uid || '', device: d.kind + ':', letter: d.letter || '', root: d.root, label: d.kind === 'ef0' ? 'Internal storage' : 'Memory Stick',
       totalMB: d.totalMB, freeMB: d.freeMB, isGo: !!d.go, kind: d.kind, gbadhoc: d.install || 'PSP/GAME/GBAdhoc',
       installTitle: d.installTitle || '', fake: !!d.fake, model: d.go ? 'PSP Go' : 'PSP'
     });
@@ -289,7 +289,36 @@ ${text}
       res.status = 'offline';
       res.steps.push({ src: 'network', ok: false, msg: e.message });
     }
+    res.published = await publishFetched(g, res);
+    if (res.published.box || res.published.hero)
+      step({ src: 'gbadhoc', ok: true, msg: "Put in GBAdhoc's " + (res.published.box && res.published.hero ? 'boxart and hero folders' : res.published.box ? 'boxart folder' : 'hero folder') + ': it shows there now' });
     return res;
+  }
+  // A picture into GBAdhoc's hero/ or boxart/ folder as <ROM stem>.565, the file GBAdhoc 5.0.0
+  // shows (the host resizes and dithers it).  Never over a picture that is there unless
+  // `replace`.  -> { written, taken } ; on an error { written: false, error }
+  async function publishArt(g, which, src, replace) {
+    if (scenario.noInstall || !g.path || g.orphan || !src) return { written: false };
+    try {
+      const r = await H.call('publish', { dev: storage.id, rom: g.path, kind: which === 'icon' ? 'box' : 'hero', src, replace: !!replace });
+      if (r.written) {
+        if (which === 'icon') { g.ownBoxart = r.url; g.ownBoxartPath = r.path; } else { g.ownHero = r.url; g.ownHeroPath = r.path; }
+      }
+      return r;
+    } catch (e) {
+      if (e.code === 'disconnected') scenario.pspDisconnected = true;
+      return { written: false, error: e.message, code: e.code };
+    }
+  }
+  // what a lookup found goes into GBAdhoc's folders at once (not only when an entry is made),
+  // so GBAdhoc shows it with or without entries; empty slots only
+  async function publishFetched(g, res) {
+    const out = { box: false, hero: false };
+    if (!prefs.keepArt || scenario.pspDisconnected || !res) return out;
+    const best = (res.box || []).filter(c => !c.below).sort((a, b) => b.conf - a.conf)[0];
+    if (best && best.path) out.box = !!(await publishArt(g, 'icon', best.path, false)).written;
+    if (res.hero && res.hero.path) out.hero = !!(await publishArt(g, 'bg', res.hero.path, false)).written;
+    return out;
   }
   function applyFetch(g, res) {
     const s = state[g.id]; s.fetched = res;
@@ -498,16 +527,11 @@ ${text}
     else step({ msg: 'ICON0.PNG made (144×80 title card: no art for this game yet)', warn: true });
     if (pic) step({ msg: 'PIC1.PNG made (480×272)' });
     else step({ msg: 'No background chosen: the XMB wave shows through', warn: true });
-    const keep = [];
-    if (prefs.keepArt && g.stem) {
-      if (s.icon.kind === 'scraped' && s.icon.path) keep.push({ src: s.icon.path, dst: 'boxart/' + g.stem + '.png' });
-      if (s.bg.kind === 'scraped' && s.bg.path) keep.push({ src: s.bg.path, dst: 'hero/' + g.stem + '.png' });
-    }
     try {
       // replace only for an update (opts.replace is the go-ahead checked above): a new entry is
       // never written over a folder that is there, the host takes the next free name
       const r = await H.call('make', { dev, gbDev: storage.id, folder, title: s.title.trim(), rom: g.launchRom, rom8: g.launchRom8 || '', gbadhoc: storage.gbadhoc,
-        icon, pic, replace: !!g.entry, keep }, (p) => step({ msg: p.msg, ok: p.ok, warn: p.warn }));
+        uid: storage.uid || '', icon, pic, replace: !!g.entry }, (p) => step({ msg: p.msg, ok: p.ok, warn: p.warn }));
       g.entry = { title: s.title.trim(), folder: r.folder, dir: r.dir, dev: r.dev || dev, made: 'today', icon: 'entry', iconUrl: null, picUrl: null,
         rom: g.launchRom, launcher: true, gbWas: r.gbadhoc || storage.gbadhoc };
       if (g.orphan) g.orphan = false;
@@ -515,7 +539,13 @@ ${text}
         storage.freeMB = Math.max(0, storage.freeMB - (r.kb + 32) / 1024);
         scenario.stickFull = storage.freeMB * 1024 < ENTRY_KB;
       }
-      for (const k of keep) { if (k.dst.startsWith('boxart/')) g.ownBoxart = g.ownBoxart || s.icon.src; else g.ownHero = g.ownHero || s.bg.src; }
+      // art from the internet goes into GBAdhoc's folders when it is fetched (publishFetched);
+      // here for art fetched while the PSP was not connected
+      if (prefs.keepArt) {
+        const kb = s.icon.kind === 'scraped' && s.icon.path ? (await publishArt(g, 'icon', s.icon.path, false)).written : false;
+        const kh = s.bg.kind === 'scraped' && s.bg.path ? (await publishArt(g, 'bg', s.bg.path, false)).written : false;
+        if (kb || kh) step({ msg: "Put the art in GBAdhoc's " + (kb && kh ? 'boxart and hero folders' : kb ? 'boxart folder' : 'hero folder') });
+      }
       step({ ok: true, msg: `Done: "${s.title.trim()}" is in the XMB's Game column.` });
       return { ok: true, steps };
     } catch (e) {

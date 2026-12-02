@@ -223,9 +223,25 @@
     const where = v.kind === 'own' ? `GBAdhoc's ${which === 'icon' ? 'boxart' : 'hero'} folder on the PSP` : v.kind === 'scraped' ? (which === 'icon' ? 'libretro-thumbnails' + (v.conf ? ` · ${v.conf}% match` : '') : 'GBAdhoc-heroart') : v.kind === 'picture' ? 'Your own picture' : v.kind === 'entry' ? 'What the entry on the PSP has now' : which === 'icon' ? (s.fetched ? 'Nothing chosen' : g.recognised ? 'Nothing yet: Get art, or choose a picture' : 'Not recognised: choose a picture') : 'The XMB wave shows behind the column';
     return `<div class="choice" data-which="${which}">${im}<div class="t"><b>${esc(X.sourceLabel(v))}</b><small>${esc(where)}</small></div></div>`;
   }
+  // A picture of the owner's (a file on this PC, the PSP's PICTURE folder, the custom folder)
+  // chosen for a game is also made GBAdhoc's own art for it: hero/ or boxart/, <ROM stem>.565.
+  // One that is there already is replaced only when the owner says so.
+  async function ownPicture(g, which, path) {
+    if (!prefs.keepArt || !connected() || X.scenario.noInstall || g.orphan || !path) return;
+    const what = which === 'icon' ? 'box art' : 'hero art';
+    const say = (r) => {
+      if (r.written) toast(`It is GBAdhoc's ${what} for this game too`, 'ok');
+      else if (r.error) toast(`Used for the entry; it could not be put in GBAdhoc's ${which === 'icon' ? 'boxart' : 'hero'} folder (${r.error})`, 'warn');
+      render();
+    };
+    const r = await X.publishArt(g, which, path, false);
+    if (!r.taken || r.written) { say(r); return; }
+    dialog({ title: `Replace GBAdhoc's ${what}?`, body: `GBAdhoc already has ${what} for "${esc(X.state[g.id].title)}". Your picture is used for the XMB entry either way. Replace GBAdhoc's too? The picture that is there now is deleted.`,
+      buttons: [{ label: "Keep GBAdhoc's", cls: 'primary' }, { label: 'Replace', action: async () => say(await X.publishArt(g, which, path, true)) }] });
+  }
   function pickerSheet(g, which) {
     const s = X.state[g.id]; const list = cands(g, which).filter(c => c.kind !== 'fetch');
-    const d = dialog({ title: `${which === 'icon' ? 'Box art' : 'Hero art'} for ${s.title}`, sub: which === 'icon' ? "Goes into the 144x80 icon. Downloaded art is kept in GBAdhoc's boxart folder." : 'PIC1, 480x272, fills the screen behind the Game column.', body: '', buttons: [{ label: 'Get art from the internet', action: () => fetchFlow(g).then(() => pickerSheet(g, which)) }, { label: 'Close', cls: 'primary' }] });
+    const d = dialog({ title: `${which === 'icon' ? 'Box art' : 'Hero art'} for ${s.title}`, sub: which === 'icon' ? "Goes into the 144x80 icon. Art you download or pick also goes into GBAdhoc's boxart folder." : "PIC1, 480x272, fills the screen behind the Game column. Art you download or pick also goes into GBAdhoc's hero folder.", body: '', buttons: [{ label: 'Get art from the internet', action: () => fetchFlow(g).then(() => pickerSheet(g, which)) }, { label: 'Close', cls: 'primary' }] });
     d.el.querySelector('.dlg').classList.add('picker');
     if (X.scenario.offline || !g.recognised) d.el.querySelector('.btns .b').disabled = true;
     const loading = !s.fetched && g.recognised && !X.scenario.offline && !g.orphan;
@@ -240,17 +256,18 @@
         if (!f) return;
         const v = { kind: 'picture', name: f.name, src: f.url, path: f.path };
         if (which === 'icon') s.icon = v; else s.bg = v;
-        d.close(); render(); return;
+        d.close(); render(); ownPicture(g, which, f.path); return;
       }
       if (c.kind === 'custom') {
         // checked before use: it must decode (the PC resizes it to 144×80 / 480×272)
         const ok = await new Promise(r => { const im = new Image(); im.onload = () => r(im.naturalWidth >= 16 && im.naturalHeight >= 16); im.onerror = () => r(false); im.src = c.src; });
         if (!ok) { toast(c.name + ' is not a picture this PC can read', 'warn'); return; }
         const v = { kind: 'custom', name: c.name, src: c.src, path: c.path };
-        if (which === 'icon') s.icon = v; else s.bg = v; d.close(); render(); return;
+        if (which === 'icon') s.icon = v; else s.bg = v; d.close(); render(); ownPicture(g, which, c.path); return;
       }
       const v = c.kind === 'own' ? { kind: 'own', src: c.src, path: c.path } : c.kind === 'none' ? { kind: 'none' } : c.kind === 'entry' ? { kind: 'entry', src: c.src } : c.kind === 'picture' ? { kind: 'picture', name: c.name, src: c.src, path: c.path } : which === 'icon' ? { kind: 'scraped', region: c.region, conf: c.conf, src: c.src, path: c.path } : { kind: 'scraped', src: c.src, path: c.path };
       if (which === 'icon') s.icon = v; else s.bg = v; d.close(); render();
+      if (c.kind === 'picture') ownPicture(g, which, c.path);
     }));
   }
   function cands(g, which) {
@@ -439,7 +456,7 @@
         <div class="srow"><div class="t"><b>Prefer GBAdhoc's own art</b><small class="p">Use the boxart and hero folders before asking the internet</small></div><span class="tog ${prefs.preferOwn ? 'on' : ''}" data-p="preferOwn"></span></div>
         <div class="srow"><div class="t"><b>Box art region</b><small class="p">Which No-Intro region wins when several match</small></div><select class="sel" id="region">${['USA, Europe first', 'Europe first', 'Japan first'].map(r => `<option ${prefs.region === r ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
         <div class="srow"><div class="t"><b>Fetch hero art</b><small>github.com/ShoshinFauteux/GBAdhoc-heroart</small></div><span class="tog ${prefs.heroes ? 'on' : ''}" data-p="heroes"></span></div>
-        <div class="srow"><div class="t"><b>Keep downloaded art in GBAdhoc's folders</b><small class="p">So GBAdhoc's own game list shows it too; existing files are never replaced</small></div><span class="tog ${prefs.keepArt ? 'on' : ''}" data-p="keepArt"></span></div>
+        <div class="srow"><div class="t"><b>Put art in GBAdhoc's folders</b><small class="p">Art you download or pick shows in GBAdhoc's own game list too; a picture that is there is never replaced without asking</small></div><span class="tog ${prefs.keepArt ? 'on' : ''}" data-p="keepArt"></span></div>
         <div class="srow"><div class="t"><b>Downloaded art cache</b><small>${cacheInfo ? esc(cacheInfo.dir.replace(/^.*\/(GBAdhoc XMB)/, '%LOCALAPPDATA%/$1')) + ' · ' + cacheInfo.files + ' files · ' + cacheInfo.mb + ' MB' : '%LOCALAPPDATA%/GBAdhoc XMB/cache'}</small></div><button class="b sm" id="clear">Clear</button></div></div>
       <div class="sec"><h3>PSP</h3>
         <div class="srow"><div class="t"><b>GBAdhoc</b><small>${connected() ? esc(X.where()) + '/' + esc(X.storage.gbadhoc) + (X.storage.installTitle ? ' · ' + esc(X.storage.installTitle) : '') : 'No PSP connected'}</small></div><span class="pill ${connected() && !X.scenario.noInstall ? 'ok' : 'bad'}">${connected() ? (X.scenario.noInstall ? 'Not found' : 'Found') : 'No PSP'}</span></div>

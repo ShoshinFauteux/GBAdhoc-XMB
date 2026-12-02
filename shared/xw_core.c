@@ -599,6 +599,25 @@ int xw_565_to_rgba(const unsigned char *d, size_t n, unsigned char *rgba)
    return 0;
 }
 
+int xw_565_png(const unsigned char *d, size_t n, xw_buf *png)
+{
+   int w, h, rc = -1;
+   unsigned char *px;
+   png->data = NULL;
+   png->len = 0;
+   if (xw_565_info(d, n, &w, &h, NULL) != 0)
+      return -1;
+   px = (unsigned char *)malloc((size_t)w * h * 4);
+   if (!px)
+      return -1;
+   if (xw_565_to_rgba(d, n, px) == 0 && stbi_write_png_to_func(png_sink, png, w, h, 4, px, w * 4) && png->data)
+      rc = 0;
+   else
+      xw_buf_free(png);
+   free(px);
+   return rc;
+}
+
 int xw_is_image(const unsigned char *d, size_t n)
 {
    if (n >= 24 && memcmp(d, "\x89PNG\r\n\x1a\n", 8) == 0)

@@ -1386,28 +1386,6 @@ static void gbadhoc_for_psp(const psp_dev *d, const char *gb, char *out, size_t 
    }
 }
 
-static int copy_if_missing(const char *src, const char *dst)
-{
-   xw_buf b;
-   char dir[1300], *sl;
-   if (!src[0] || !dst[0] || u_is_file(dst) || !psp_path_allowed(src))
-      return 0;
-   if (xw_read_file(src, &b) != 0)
-      return -1;
-   snprintf(dir, sizeof(dir), "%s", dst);
-   sl = strrchr(dir, '/');
-   if (sl)
-   {
-      *sl = '\0';
-      u_mkdirs(dir);
-   }
-   {
-      DWORD e = u_write_durable(dst, b.data, b.len);
-      xw_buf_free(&b);
-      return e ? -1 : 1;
-   }
-}
-
 /* xw_folder_unique's test: anything at <root>/PSP/GAME/<folder> (a folder, or
  * a file of that name) */
 static int folder_taken(const char *folder, void *ctx)
@@ -1670,27 +1648,7 @@ int psp_make(const jv *args, psp_prog cb, void *ctx, sb *out, char *code,
       if (u_is_file(oi))
          u_rmtree(of);
    }
-   /* the art it used, kept in GBAdhoc's own folders (if they have none) */
-   {
-      const jv *keep = jv_get(args, "keep");
-      int i, kept = 0;
-      for (i = 0; i < jv_len(keep); i++)
-      {
-         const jv *k = jv_at(keep, i);
-         char dst[1300];
-         const char *rel = jv_str(k, "dst", "");
-         if (!rel[0] || strstr(rel, ".."))
-            continue;
-         u_join(dst, sizeof(dst), inst, rel);
-         if (copy_if_missing(jv_str(k, "src", ""), dst) > 0)
-            kept++;
-      }
-      if (kept)
-      {
-         snprintf(msg, sizeof(msg), "Kept the downloaded art in GBAdhoc's %s", kept > 1 ? "boxart and hero folders" : "art folders");
-         step(cb, ctx, msg, -1, 0);
-      }
-   }
+   /* (art goes into GBAdhoc's own folders through psp_publish, when it is fetched) */
    sb_add(out, "{");
    sb_kv_str(out, "dev", d.id);
    sb_kv_str(out, "folder", folder);
@@ -1777,6 +1735,100 @@ int psp_remove(const jv *args, sb *out, char *code, char *err, size_t cap)
    sb_kv_str(out, "folder", folder);
    sb_add(out, "}");
    u_log("removed %s", fin);
+   return 0;
+}
+
+/* ---- art into GBAdhoc's own folders ------------------------------------- */
+
+int psp_publish(const jv *args, sb *out, char *code, char *err, size_t cap)
+{
+   static const char *const ext[] = { "565", "png", "jpg", "jpeg", "bmp" };
+   psp_dev d;
+   const char *rom = jv_str(args, "rom", ""), *kind = jv_str(args, "kind", ""), *src = jv_str(args, "src", "");
+   int hero = !strcmp(kind, "hero"), replace = jv_bool(args, "replace", 0), taken;
+   char inst[1300], stem[512], dir[1400], dst[2000], tmp[2000], url[4200];
+   xw_buf b;
+   DWORD we;
+   size_t i;
+   code[0] = err[0] = '\0';
+   if (psp_find(jv_str(args, "dev", ""), &d) != 0)
+   {
+      strcpy(code, "disconnected");
+      snprintf(err, cap, "The PSP was disconnected.");
+      return -1;
+   }
+   if (!d.install[0] || !rom[0] || (!hero && strcmp(kind, "box")) || !src[0] || !psp_path_allowed(src))
+   {
+      strcpy(code, "bad");
+      snprintf(err, cap, "GBAdhoc's folder, a ROM and a picture are needed.");
+      return -1;
+   }
+   u_join(inst, sizeof(inst), d.root, d.install);
+   u_stem(rom, stem, sizeof(stem));
+   u_join(dir, sizeof(dir), inst, hero ? "hero" : "boxart");
+   snprintf(dst, sizeof(dst), "%s/%s.565", dir, stem);
+   snprintf(tmp, sizeof(tmp), "%s/%s.xmbtmp", dir, stem);
+   taken = xw_art_taken(inst, hero ? "hero" : "boxart", stem);
+   sb_add(out, "{");
+   if (taken && !replace)
+   {
+      sb_kv_bool(out, "taken", 1);
+      sb_kv_bool(out, "written", 0);
+      sb_add(out, "}");
+      return 0;
+   }
+   if (xw_image_565(src, hero, &b) != 0)
+   {
+      out->n = 0;
+      if (out->s) out->s[0] = '\0';
+      strcpy(code, "bad");
+      snprintf(err, cap, "That file is not a picture this app can read (PNG, JPEG or BMP).");
+      return -1;
+   }
+   u_mkdirs(dir);
+   we = u_write_durable(tmp, b.data, b.len);
+   xw_buf_free(&b);
+   if (we == 0)
+   {
+      wchar_t *wt, *wd;
+      if (replace)
+         for (i = 0; i < sizeof(ext) / sizeof(ext[0]); i++)
+         {
+            char old[2000];
+            wchar_t *wo;
+            snprintf(old, sizeof(old), "%s/%s.%s", dir, stem, ext[i]);
+            wo = u_wide(old);
+            if (wo)
+               DeleteFileW(wo);
+            free(wo);
+         }
+      wt = u_wide(tmp);
+      wd = u_wide(dst);
+      /* no replacing: a picture that appeared meanwhile stays */
+      if (!wt || !wd || !MoveFileExW(wt, wd, MOVEFILE_WRITE_THROUGH))
+         we = GetLastError() ? GetLastError() : 1;
+      free(wt);
+      free(wd);
+   }
+   if (we != 0)
+   {
+      wchar_t *wt = u_wide(tmp);
+      if (wt)
+         DeleteFileW(wt);
+      free(wt);
+      out->n = 0;
+      if (out->s) out->s[0] = '\0';
+      strcpy(code, we == ERROR_DISK_FULL ? "nospace" : we == ERROR_PATH_NOT_FOUND || we == ERROR_NOT_READY ? "disconnected" : "io");
+      snprintf(err, cap, "Could not write %s/%s.565 (Windows error %lu).", hero ? "hero" : "boxart", stem, (unsigned long)we);
+      return -1;
+   }
+   psp_allow_path(dst);
+   file_url(dst, url, sizeof(url));
+   sb_kv_bool(out, "taken", taken);
+   sb_kv_bool(out, "written", 1);
+   sb_kv_str(out, "path", dst);
+   sb_kv_str(out, "url", url);
+   sb_add(out, "}");
    return 0;
 }
 

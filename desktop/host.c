@@ -234,6 +234,8 @@ static DWORD WINAPI job_thread(LPVOID p)
       ok = psp_remove(j->args, &out, code, err, sizeof(err)) == 0;
       InterlockedDecrement(&g_writing);
    }
+   else if (!strcmp(j->cmd, "publish"))
+      ok = psp_publish(j->args, &out, code, err, sizeof(err)) == 0;
    else if (!strcmp(j->cmd, "pictures"))
       psp_pictures(j->args, &out);
    else if (!strcmp(j->cmd, "custom"))
@@ -590,7 +592,15 @@ static void serve(const char *url, ICoreWebView2WebResourceRequestedEventArgs *a
       }
       else if (xw_read_file(p, &b) == 0)
       {
-         respond(args, 200, mime_of(p), b.data, b.len);
+         /* GBAdhoc's own .565 art (xw_core.h): shown as the PNG of its picture */
+         xw_buf png;
+         if (xw_565_png(b.data, b.len, &png) == 0)
+         {
+            respond(args, 200, "image/png", png.data, png.len);
+            xw_buf_free(&png);
+         }
+         else
+            respond(args, 200, mime_of(p), b.data, b.len);
          xw_buf_free(&b);
          return;
       }

@@ -55,6 +55,12 @@ int psp_make(const jv *args, psp_prog cb, void *ctx, sb *out, char *code,
              char *err, size_t cap);
 int psp_remove(const jv *args, sb *out, char *code, char *err, size_t cap);
 
+/* A picture into GBAdhoc's own art folders as <ROM stem>.565 (xw_core.h), the file
+ * GBAdhoc 5.0.0 shows: args dev, rom (the ROM's path), kind "hero" | "box", src (a
+ * picture, or a .565), replace.  `out`: {written, taken, path, url}.  Never over a
+ * picture that is there unless `replace`. */
+int psp_publish(const jv *args, sb *out, char *code, char *err, size_t cap);
+
 /* Pictures on the stick (PSP/PICTURE, PICTURE). */
 void psp_pictures(const jv *args, sb *out);
 /* The PSP app's custom folder (PSP/GAME/GBAdhocXMB/custom, or the app in a
