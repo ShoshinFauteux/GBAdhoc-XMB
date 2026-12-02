@@ -27,9 +27,9 @@
 </p>
 
 <p align="center">
-  <picture><source srcset="docs/img/hero.webp" type="image/webp"><img src="docs/img/hero.png" alt="GBAdhoc XMB over the GBAdhoc woodblock print, a pale moon above clouds and mountain ridges: the wordmark with its XMB badge, the line Every game its own place in the XMB, the Windows app's library with a game's panel open, and the PSP app's library in front of it" width="880"></picture>
+  <picture><source srcset="docs/img/hero.avif" type="image/avif"><img src="docs/img/hero.webp" alt="Animation: GBAdhoc XMB over the GBAdhoc woodblock print, a pale moon above clouds and mountain ridges: the wordmark with its XMB badge, the line Every game its own place in the XMB, the Windows app's library of box art with Golden Sun's entry open, and a PSP in front of it showing the PSP app's library. The Windows app recedes and the PSP turns to the camera; its screen plays the PSP app at work: the library, getting art from the internet, icon layouts, making four entries, an entry starting GBAdhoc with Golden Sun, and the four themes, Woodblock, Woodblock Night, Mono and Graphite" width="880"></picture>
   <br>
-  <sub><b>The Windows app and the PSP app</b>, in the Woodblock theme.</sub>
+  <sub><b>The Windows app and the PSP app</b>, in the Woodblock theme. The PSP is a 3D render of the <a href="https://sketchfab.com/3d-models/sony-psp-dca89d10ec304d0cab76837750df7761">Sony PSP model</a> by <a href="https://sketchfab.com/strov">Ilya Ostrovsky</a>, <a href="http://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</sub>
 </p>
 
 **GBAdhoc XMB is a companion to [GBAdhoc](https://github.com/ShoshinFauteux/GBAdhoc),** the
