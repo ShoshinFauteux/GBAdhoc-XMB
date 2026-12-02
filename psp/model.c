@@ -19,7 +19,7 @@ int g_ngames;
 entry_t g_entries[MAX_ENTRIES];
 int g_nentries;
 storage_t g_st;
-prefs_t g_prefs = { 1, 0, 1, TH_MONO };   /* new installs: Mono; a saved theme is kept */
+prefs_t g_prefs = { .prefer_own = 1, .heroes = 1, .keep_art = 1, .theme = TH_MONO };   /* new installs: Mono; a saved theme is kept */
 int g_scan_ver;
 
 /* ---- status ---- */
@@ -119,6 +119,7 @@ void prefs_load(void)
    if (ini_get((char *)buf, "prefer_own", v, sizeof(v)) == 0) g_prefs.prefer_own = atoi(v);
    if (ini_get((char *)buf, "region", v, sizeof(v)) == 0) g_prefs.region = atoi(v) % 3;
    if (ini_get((char *)buf, "heroes", v, sizeof(v)) == 0) g_prefs.heroes = atoi(v);
+   if (ini_get((char *)buf, "keep_art", v, sizeof(v)) == 0) g_prefs.keep_art = atoi(v) != 0;
    if (ini_get((char *)buf, "theme", v, sizeof(v)) == 0 && theme_find(v) >= 0) g_prefs.theme = theme_find(v);
    {
       char *line = (char *)buf;
@@ -139,8 +140,8 @@ void prefs_save(void)
    char p[PATHCAP], b[4096];
    int n, i;
    path_join(p, sizeof(p), g_st.app_dir, "xmbapp.ini");
-   n = snprintf(b, sizeof(b), "# GBAdhoc XMB settings\nprefer_own = %d\nregion = %d\nheroes = %d\ntheme = %s\n",
-                g_prefs.prefer_own, g_prefs.region, g_prefs.heroes, g_themes[g_prefs.theme].id);
+   n = snprintf(b, sizeof(b), "# GBAdhoc XMB settings\nprefer_own = %d\nregion = %d\nheroes = %d\nkeep_art = %d\ntheme = %s\n",
+                g_prefs.prefer_own, g_prefs.region, g_prefs.heroes, g_prefs.keep_art, g_themes[g_prefs.theme].id);
    for (i = 0; i < g_st.nfolders && n < (int)sizeof(b) - PATHCAP - 16; i++)
       n += snprintf(b + n, sizeof(b) - (size_t)n, "folder = %s\n", g_st.folders[i]);
    write_all(p, b, (size_t)n);

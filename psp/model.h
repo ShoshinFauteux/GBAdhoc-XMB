@@ -92,6 +92,7 @@ typedef struct
    char folder[ENTRY_FOLDER_CAP];   /* under PSP/GAME: "XMB_x", or "CAT_GBA/XMB_x" in a category */
    char title[128];
    char rom[PATHCAP];        /* launch.ini rom = */
+   char rom8[PATHCAP];       /* launch.ini rom8 = (the same path in 8.3 names), "" if none */
    char gbadhoc[128];
    long made;                /* unix seconds (file time) */
    int game;                 /* -1: its ROM is not on the card */
@@ -122,6 +123,7 @@ typedef struct
 typedef struct
 {
    int prefer_own, region, heroes;
+   int keep_art;             /* downloaded art goes into GBAdhoc's hero/ and boxart/ folders */
    int theme;                /* TH_* (theme.h); ini: theme = mono|graphite|slate|teal|classic */
 } prefs_t;
 

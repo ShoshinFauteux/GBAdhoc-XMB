@@ -38,6 +38,13 @@ int img_load_mem(const unsigned char *d, size_t n, image *out)
    int w, h, c;
    unsigned char *p;
    out->px = NULL;
+   /* GBAdhoc's own .565 (a hero or box art that it, or this app, put in its folders) */
+   if (xw_565_info(d, n, &w, &h, &c) == 0)
+   {
+      if (img_alloc(out, w, h) != 0)
+         return -2;
+      return xw_565_to_rgba(d, n, (unsigned char *)out->px);
+   }
    if (!stbi_info_from_memory(d, (int)n, &w, &h, &c) || (long)w * h > MAX_SRC_PX)
       return -2;
    p = stbi_load_from_memory(d, (int)n, &w, &h, &c, 4);

@@ -535,6 +535,53 @@ static unsigned fnv(const char *s)
    return h;
 }
 
+/* GBAdhoc-heroart's psp/ folder: art already in GBAdhoc's own .565 form (a
+ * hero 480x272, box art inside 128x128, dithered on a PC), so the PSP
+ * downloads a fraction of the bytes and decodes nothing.  A title that is not
+ * there is looked up as before: the picture, resized here. */
+#define PACK_BASE "https://raw.githubusercontent.com/ShoshinFauteux/GBAdhoc-heroart/main/psp"
+
+/* a file whose first bytes are a picture's (PNG, JPEG, BMP) or a whole .565 */
+static int file_is_image(const char *p)
+{
+   unsigned char h[32];
+   SceUID f = sceIoOpen(p, PSP_O_RDONLY, 0);
+   int n;
+   long sz;
+   if (f < 0)
+      return 0;
+   n = sceIoRead(f, h, sizeof(h));
+   sz = (long)sceIoLseek(f, 0, PSP_SEEK_END);
+   sceIoClose(f);
+   if (n < 16)
+      return 0;
+   if (memcmp(h, "565R", 4) == 0)
+      return sz == XW_565_HDR + (long)(h[8] | h[9] << 8) * (h[6] | h[7] << 8) * 2;
+   return xw_is_image(h, (size_t)n);
+}
+
+/* An art file in the cache: <kind><hash>.565 (from the pack) or .png (a
+ * picture as it was downloaded, or a hero this PSP resized).  A file that
+ * is no picture -- a network's sign-in page kept by an earlier build -- is
+ * removed, so it is looked up again.  1 = `path` is it. */
+static int cache_have(char *path, char kind, const char *name)
+{
+   static const char *const ext[2] = { "565", "png" };
+   int i;
+   for (i = 0; i < 2; i++)
+   {
+      snprintf(path, PATHCAP, "%s/cache/%c%08x.%s", g_st.app_dir, kind, fnv(name), ext[i]);
+      if (!file_exists(path))
+         continue;
+      if (file_is_image(path))
+         return 1;
+      LOG("cache: %s is not a picture, removed", path);
+      sceIoRemove(path);
+   }
+   path[0] = 0;
+   return 0;
+}
+
 /* Why one download failed, for the screen and log/xmbapp.log: the step
  * (DNS, connect, TLS, HTTP status, read, decode, memory) and its code. */
 typedef struct
@@ -563,6 +610,8 @@ static void dl_code(const dl_err *e, char *out, size_t cap)
       snprintf(out, cap, "memory, %d KB", e->code);
    else if (!strcmp(s, "decode"))
       snprintf(out, cap, "decode %d", e->code);
+   else if (!strcmp(s, "body"))
+      snprintf(out, cap, "not a picture");
    else if (s[0])
       snprintf(out, cap, "%s %d", s, e->code);
    else
@@ -601,7 +650,23 @@ static const char *test_url(const char *url, char *buf, size_t cap)
 }
 #endif
 
-static int http_to_file(const char *url, const char *file, dl_err *e, int tries)
+/* `want`: 0 any picture, 1 a hero .565 (480x272), 2 a box-art .565 (inside
+ * 128x128).  Anything else an HTTP 200 carries -- a sign-in page, an error
+ * page -- is not written: it is a failure of the network, not the art. */
+enum { WANT_IMAGE = 0, WANT_HERO565, WANT_BOX565 };
+
+static int body_ok(const unsigned char *d, size_t n, int want)
+{
+   int w, h, st;
+   if (want == WANT_IMAGE)
+      return xw_is_image(d, n);
+   if (xw_565_info(d, n, &w, &h, &st) != 0)
+      return 0;
+   return want == WANT_HERO565 ? w == XW_565_HERO_W && h == XW_565_HERO_H && st == XW_565_HERO_STRIDE
+                               : w <= XW_565_BOX && h <= XW_565_BOX && st == XW_565_BOX;
+}
+
+static int http_to_file(const char *url, const char *file, dl_err *e, int tries, int want)
 {
    net_resp r;
    int rc;
@@ -619,7 +684,14 @@ static int http_to_file(const char *url, const char *file, dl_err *e, int tries)
    LOG("GET %s -> rc %d status %d %u B %u ms (tls %u, dns %u) tries %d%s%s step %s code %d%s%s", url, rc, r.status,
        (unsigned)r.len, r.ms_total, r.ms_tls, r.ms_dns, r.tries, r.resumed ? " resumed" : "", "",
        r.step[0] ? r.step : "-", r.code, r.err[0] ? " : " : "", r.err);
-   if (rc == NET_OK && r.status == 200 && r.len)
+   if (rc == NET_OK && r.status == 200 && r.len && !body_ok(r.data, r.len, want))
+   {
+      rc = -101;
+      snprintf(e->step, sizeof(e->step), "body");
+      snprintf(e->err, sizeof(e->err), "The answer was not a picture (a sign-in page on this network?).");
+      LOG("GET %s: %u B that are not a picture; not kept", url, (unsigned)r.len);
+   }
+   else if (rc == NET_OK && r.status == 200 && r.len)
    {
       if (write_all(file, r.data, r.len) != 0)
       {
@@ -642,11 +714,16 @@ static int dl_transient(const dl_err *e)
       return 0;
    if (e->rc < 0 && e->rc > -100)          /* NET_E_* */
       return 1;
-   return e->rc == -100 || e->status >= 500 || e->status == 429;
+   return e->rc == -100 || e->rc == -101 || e->status >= 500 || e->status == 429;
 }
 
 /* get one box-art candidate into the cache; 1 = have it */
 static int g_box1_down;      /* thumbnails.libretro.com failed in this lookup */
+
+/* the pack's box art: tried until three lookups in a row found nothing with
+ * none found yet this session (the pack is not published, or not for boxes) */
+static int g_pack_box_hit, g_pack_box_miss;
+static int g_gh_down;        /* raw.githubusercontent.com failed in this lookup */
 
 static int fetch_box(box_cand *c, int *rate, int *offline, dl_err *fail)
 {
@@ -655,21 +732,44 @@ static int fetch_box(box_cand *c, int *rate, int *offline, dl_err *fail)
    dl_err e;
    if (c->cache[0] && file_exists(c->cache))
       return 1;
-   snprintf(c->cache, sizeof(c->cache), "%s/cache/b%08x.png", g_st.app_dir, fnv(c->name));
-   if (file_exists(c->cache))
+   if (cache_have(c->cache, 'b', c->name))
       return 1;
    {
       char e1[160], e2[400];
       char sysc = c->sys ? c->sys : 'A';
       net_urlencode_path(sys_dir(sysc), e1, sizeof(e1));
       net_urlencode_path(c->name, e2, sizeof(e2));
+      if (g_pack_box_hit || g_pack_box_miss < 3)
+      {
+         snprintf(c->cache, sizeof(c->cache), "%s/cache/b%08x.565", g_st.app_dir, fnv(c->name));
+         snprintf(url, sizeof(url), PACK_BASE "/boxart/%s/%s.565", e1, e2);
+         rc = http_to_file(url, c->cache, &e, 2, WANT_BOX565);
+         if (rc == NET_OK)
+         {
+            g_pack_box_hit = 1;
+            g_pack_box_miss = 0;
+            return 1;
+         }
+         if (e.status == 404)
+            g_pack_box_miss++;
+         else if (e.status == 429 || e.status == 403 || rc == NET_E_OFFLINE || rc == NET_E_CANCEL)
+         {
+            c->cache[0] = 0;
+            if (e.status == 429 || e.status == 403) *rate = 1;
+            if (rc == NET_E_OFFLINE) *offline = 1;
+            return 0;
+         }
+         else if (dl_transient(&e))
+            g_gh_down = 1;     /* the picture hosts below; not GitHub's mirror again */
+      }
+      snprintf(c->cache, sizeof(c->cache), "%s/cache/b%08x.png", g_st.app_dir, fnv(c->name));
       snprintf(url, sizeof(url), "http://thumbnails.libretro.com/%s/Named_Boxarts/%s.png", e1, e2);
       /* the plain-HTTP host first, with a short budget when a mirror
        * exists; once it has failed for a transient reason the rest of this
        * lookup goes straight to the mirror */
       int skipped = g_box1_down;
       if (!skipped)
-         rc = http_to_file(url, c->cache, &e, 2);
+         rc = http_to_file(url, c->cache, &e, 2, WANT_IMAGE);
       else
       {
          memset(&e, 0, sizeof(e));
@@ -680,7 +780,7 @@ static int fetch_box(box_cand *c, int *rate, int *offline, dl_err *fail)
          g_box1_down = 1;
          LOG("thumbnails.libretro.com failed (%s %d): the HTTPS mirror for the rest of this lookup", e.step, e.code);
       }
-      if (dl_transient(&e) || (rc < 0 && rc != -404 && e.status >= 400 && e.status != 404))
+      if (!g_gh_down && (dl_transient(&e) || (rc < 0 && rc != -404 && e.status >= 400 && e.status != 404)))
       {
          /* the HTTPS mirror */
          char sd[96], *p;
@@ -689,7 +789,7 @@ static int fetch_box(box_cand *c, int *rate, int *offline, dl_err *fail)
          for (p = sd; *p; p++)
             if (*p == ' ') *p = '_';
          snprintf(url, sizeof(url), "https://raw.githubusercontent.com/libretro-thumbnails/%s/master/Named_Boxarts/%s.png", sd, e2);
-         rc = http_to_file(url, c->cache, &e, DL_TRIES);
+         rc = http_to_file(url, c->cache, &e, DL_TRIES, WANT_IMAGE);
          /* both failed: report the mirror's reason unless it was a plain 404 */
          if (rc != NET_OK && e.status == 404 && !skipped && dl_transient(&first))
             e = first;
@@ -723,8 +823,9 @@ static void fill_cands(game *g)
    g->ncand = i;
 }
 
-/* the hero master -> 480x272 PNG in the cache.  1 found, 0 none, -1 rate,
- * -2 network failed, -3 decode/resize failed (fail says why) */
+/* The hero into the cache: the pack's 480x272 .565, or for a title that is
+ * not in the pack the master, resized here to a 480x272 PNG.  1 found, 0
+ * none, -1 rate, -2 network failed, -3 decode/resize failed (fail says why) */
 static int fetch_hero(game *g, dl_err *fail)
 {
    const char *name = g->m.hero ? g->m.hero : g->m.nointro;
@@ -734,8 +835,7 @@ static int fetch_hero(game *g, dl_err *fail)
    memset(fail, 0, sizeof(*fail));
    if (!name)
       return 0;
-   snprintf(g->hero_cache, sizeof(g->hero_cache), "%s/cache/h%08x.png", g_st.app_dir, fnv(name));
-   if (file_exists(g->hero_cache))
+   if (cache_have(g->hero_cache, 'h', name))
       return 1;
    /* names in the repo use '&' where Named_Boxarts has '_' */
    {
@@ -746,9 +846,20 @@ static int fetch_hero(game *g, dl_err *fail)
             if (*p == '_') *p = '&';
       net_urlencode_path(nm, enc, sizeof(enc));
    }
+   snprintf(g->hero_cache, sizeof(g->hero_cache), "%s/cache/h%08x.565", g_st.app_dir, fnv(name));
+   snprintf(url, sizeof(url), PACK_BASE "/hero/%s.565", enc);
+   rc = http_to_file(url, g->hero_cache, fail, DL_TRIES, WANT_HERO565);
+   if (rc == NET_OK)
+      return 1;
+   if (fail->status != 404)
+   {
+      g->hero_cache[0] = 0;
+      return fail->status == 429 || fail->status == 403 ? -1 : -2;
+   }
+   snprintf(g->hero_cache, sizeof(g->hero_cache), "%s/cache/h%08x.png", g_st.app_dir, fnv(name));
    snprintf(url, sizeof(url), "https://raw.githubusercontent.com/ShoshinFauteux/GBAdhoc-heroart/main/masters/%s.png", enc);
    snprintf(raw, sizeof(raw), "%s/cache/hero.tmp", g_st.app_dir);
-   rc = http_to_file(url, raw, fail, DL_TRIES);
+   rc = http_to_file(url, raw, fail, DL_TRIES, WANT_IMAGE);
    if (rc != NET_OK)
    {
       g->hero_cache[0] = 0;
@@ -792,6 +903,194 @@ static int fetch_hero(game *g, dl_err *fail)
    return 1;
 }
 
+/* ---- art into GBAdhoc's own folders ----
+ * GBAdhoc 5.0.0 shows <install>/hero/<stem>.565 and boxart/<stem>.565 (then
+ * png, jpg, jpeg, bmp), <stem> being the ROM's file name without its
+ * extension.  Art is put there when it is fetched, not only when an entry
+ * is made, so GBAdhoc shows it with or without entries.  Only into an empty
+ * slot: a picture that is there (the owner's, or GBAdhoc's own .565 of it)
+ * is never replaced -- a rename onto a file fails on the PSP anyway
+ * (0x80010011).  The file is written under another name and renamed. */
+
+static void art_stem(const game *g, char *out, size_t cap)
+{
+   xw_title_from_rom(g->rel, out, cap);
+}
+
+/* files a cut-off write left behind, once a session */
+static void sweep_tmp(const char *root)
+{
+   static const char *const dir[2] = { "hero", "boxart" };
+   static int done;
+   int i;
+   if (done)
+      return;
+   done = 1;
+   for (i = 0; i < 2; i++)
+   {
+      char d[PATHCAP], p[PATHCAP];
+      SceIoDirent e;
+      SceUID dh;
+      snprintf(d, sizeof(d), "%s/%s", root, dir[i]);
+      dh = sceIoDopen(d);
+      if (dh < 0)
+         continue;
+      memset(&e, 0, sizeof(e));
+      while (sceIoDread(dh, &e) > 0)
+      {
+         if (ends_with_i(e.d_name, ".xmbtmp") && snprintf(p, sizeof(p), "%s/%s", d, e.d_name) < (int)sizeof(p))
+            sceIoRemove(p);
+         memset(&e, 0, sizeof(e));
+      }
+      sceIoDclose(dh);
+   }
+}
+
+/* any picture (or a .565) -> the .565 GBAdhoc wants: a hero covers 480x272,
+ * box art is fitted inside 128x128 */
+static int art_to_565(const char *src, int hero, xw_buf *out)
+{
+   unsigned char *file;
+   size_t n;
+   int w, h, st, rc = -1;
+   image im = { 0 }, fit = { 0 };
+   out->data = NULL;
+   out->len = 0;
+   if (read_all(src, &file, &n) != 0)
+      return -1;
+   if (xw_565_info(file, n, &w, &h, &st) == 0 &&
+       (hero ? w == XW_565_HERO_W && h == XW_565_HERO_H && st == XW_565_HERO_STRIDE
+             : w <= XW_565_BOX && h <= XW_565_BOX && st == XW_565_BOX))
+   {
+      out->data = file;          /* already it: its own bytes */
+      out->len = n;
+      return 0;
+   }
+   rc = img_load_mem(file, n, &im);
+   free(file);
+   if (rc != 0)
+      return -1;
+   if (hero)
+   {
+      w = XW_565_HERO_W;
+      h = XW_565_HERO_H;
+   }
+   else
+   {
+      float k = (float)XW_565_BOX / (im.w > im.h ? im.w : im.h);
+      w = (int)(im.w * k + 0.5f);
+      h = (int)(im.h * k + 0.5f);
+      if (w < 1) w = 1;
+      if (h < 1) h = 1;
+      if (w > XW_565_BOX) w = XW_565_BOX;
+      if (h > XW_565_BOX) h = XW_565_BOX;
+   }
+   rc = img_fit(&im, w, h, 1, &fit);
+   img_free(&im);
+   if (rc == 0)
+      rc = xw_565_from_rgba((const unsigned char *)fit.px, w, h, hero ? XW_565_HERO_STRIDE : XW_565_BOX, out);
+   img_free(&fit);
+   return rc;
+}
+
+/* remove what fills a slot (the owner asked to replace it) */
+static void slot_clear(const char *root, const char *dir, const char *stem)
+{
+   static const char *const ext[] = { "565", "png", "jpg", "jpeg", "bmp" };
+   char p[PATHCAP];
+   unsigned i;
+   for (i = 0; i < sizeof(ext) / sizeof(ext[0]); i++)
+      if (snprintf(p, sizeof(p), "%s/%s/%s.%s", root, dir, stem, ext[i]) < (int)sizeof(p))
+         sceIoRemove(p);
+}
+
+/* One picture into <GBAdhoc>/<dir>/<stem>.565.  1 = written (`own` is its
+ * path), 0 = the slot has a picture already, -1 = could not. */
+static int publish_one(const game *g, int hero, const char *src, int replace, char *own)
+{
+   const char *root = XMB_KEEP_ROOT(g_st.install), *dir = hero ? "hero" : "boxart";
+   char stem[200], d[PATHCAP], tmp[PATHCAP], dst[PATHCAP];
+   xw_buf b;
+   SceUID fd;
+   int rc = -1;
+   unsigned t0 = now_ms();
+   art_stem(g, stem, sizeof(stem));
+   if (!stem[0] || !src || !src[0])
+      return -1;
+   if (snprintf(dst, sizeof(dst), "%s/%s/%s.565", root, dir, stem) >= (int)sizeof(dst) ||
+       snprintf(tmp, sizeof(tmp), "%s/%s/%s.xmbtmp", root, dir, stem) >= (int)sizeof(tmp))
+      return -1;
+   if (!replace && xw_art_taken(root, dir, stem))
+      return 0;
+   if (art_to_565(src, hero, &b) != 0)
+   {
+      LOG("publish %s: %s could not be made into a .565", dir, src);
+      return -1;
+   }
+   snprintf(d, sizeof(d), "%s/%s", root, dir);
+   mkdirs(d);
+   sweep_tmp(root);
+   fd = sceIoOpen(tmp, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+   if (fd >= 0)
+   {
+      int w = sceIoWrite(fd, b.data, (SceSize)b.len);
+      sceIoClose(fd);
+      if (w == (int)b.len)
+      {
+         if (replace)
+            slot_clear(root, dir, stem);
+         if (xw_art_taken(root, dir, stem))
+            rc = 0;                               /* one appeared meanwhile: it stays */
+         else if (sceIoRename(tmp, dst) >= 0)
+            rc = 1;
+      }
+      if (rc != 1)
+         sceIoRemove(tmp);
+   }
+   xw_buf_free(&b);
+   LOG("publish %s/%s.565 rc %d in %ums (from %s)", dir, stem, rc, now_ms() - t0, base_name(src));
+   if (rc == 1 && own)
+      snprintf(own, PATHCAP, "%s", dst);
+   return rc;
+}
+
+/* what a lookup found, into GBAdhoc's folders; says so in the steps unless quiet */
+static void publish_fetched(game *g, int quiet)
+{
+   int i, rb = 0, rh = 0;
+   if (!g_st.found || !g_prefs.keep_art)
+      return;
+   for (i = 0; i < g->ncand; i++)
+      if (!g->cand[i].below && g->cand[i].cache[0])
+      {
+         rb = publish_one(g, 0, g->cand[i].cache, 0, g->own_box);
+         break;
+      }
+   if (g->hero_found && g->hero_cache[0])
+      rh = publish_one(g, 1, g->hero_cache, 0, g->own_hero);
+   if (quiet)
+      return;
+   if (rb == 1 || rh == 1)
+      step(STEP_OK, "Put in GBAdhoc's %s: it shows there now", rb == 1 && rh == 1 ? "boxart and hero folders" : rb == 1 ? "boxart folder" : "hero folder");
+   if (rb < 0 || rh < 0)
+      step(STEP_WARN, "Could not put the art in GBAdhoc's folders (is the %s full?)", g_st.label);
+}
+
+int jobs_publish(int gi, int hero, const char *src, int replace)
+{
+   game *g = &g_games[gi];
+   if (!g_st.found)
+      return -1;
+   return publish_one(g, hero, src, replace, hero ? g->own_hero : g->own_box);
+}
+
+int jobs_slot_taken(int gi, int hero)
+{
+   char stem[200];
+   art_stem(&g_games[gi], stem, sizeof(stem));
+   return g_st.found && stem[0] && xw_art_taken(XMB_KEEP_ROOT(g_st.install), hero ? "hero" : "boxart", stem);
+}
+
 /* apply what was found where the game has nothing (data.js applyFetch) */
 static void apply_fetch(game *g)
 {
@@ -817,6 +1116,8 @@ static void apply_fetch(game *g)
 
 /* one game's lookup.  quiet = a batch (best candidate only, no steps) */
 static char g_fetch_why[48];      /* the last failed lookup's step + code, for a batch row */
+static int g_fetch_net;           /* ... and it was the network (not memory, not a decode) */
+static int g_fetch_had;           /* a batch lookup skipped: bit 0 box art, bit 1 hero, GBAdhoc has them */
 
 static int do_fetch(int gi, int quiet, int *nbox, int *hero)
 {
@@ -828,6 +1129,9 @@ static int do_fetch(int gi, int quiet, int *nbox, int *hero)
    memset(&hero_fail, 0, sizeof(hero_fail));
    *nbox = 0;
    *hero = 0;
+   g_fetch_net = 0;
+   /* a batch does not download again what GBAdhoc already has */
+   g_fetch_had = quiet ? (g->own_box[0] ? 1 : 0) | (g->own_hero[0] ? 2 : 0) : 0;
    g->fetching = 1;
    snprintf(cachedir, sizeof(cachedir), "%s/cache", g_st.app_dir);
    mkdirs(cachedir);
@@ -852,10 +1156,11 @@ static int do_fetch(int gi, int quiet, int *nbox, int *hero)
       return RES_NOTFOUND;
    }
    g_box1_down = 0;
+   g_gh_down = 0;
    fill_cands(g);
-   if (!quiet) step(STEP_PEND, "Asking libretro-thumbnails\xE2\x80\xA6");
+   if (!quiet) step(STEP_PEND, "Looking for box art\xE2\x80\xA6");
    want = quiet ? 1 : 3;
-   for (i = 0; i < g->ncand && !g_task.cancel; i++)
+   for (i = 0; i < g->ncand && !g_task.cancel && !(g_fetch_had & 1); i++)
    {
       box_cand *c = &g->cand[i];
       if (c->below && good)
@@ -907,7 +1212,7 @@ static int do_fetch(int gi, int quiet, int *nbox, int *hero)
       LOG("fetch %s: %s", g->stem, m);
    }
    *nbox = good;
-   if (g_prefs.heroes && !g_task.cancel)
+   if (g_prefs.heroes && !g_task.cancel && !(g_fetch_had & 2))
    {
       if (!quiet) step(STEP_PEND, "Asking GBAdhoc-heroart\xE2\x80\xA6");
       hr = fetch_hero(g, &hero_fail);
@@ -928,6 +1233,7 @@ static int do_fetch(int gi, int quiet, int *nbox, int *hero)
       *hero = hr == 1;
    }
    apply_fetch(g);
+   publish_fetched(g, quiet);
    g->fetching = 0;
    if (hr == -1)
    {
@@ -939,28 +1245,17 @@ static int do_fetch(int gi, int quiet, int *nbox, int *hero)
       /* nothing came because the network (or memory) failed: not "not
        * found", so a later Make or batch looks it up again */
       dl_code(box_fail.rc ? &box_fail : &hero_fail, g_fetch_why, sizeof(g_fetch_why));
+      g_fetch_net = box_fail.rc ? 1 : hr == -2;
       g->fetch = FETCH_NONE;
       return g_net_state != NET_ONLINE || net_state() != NET_ONLINE ? RES_OFFLINE : RES_FAIL;
    }
-   g->fetch = (good || *hero) ? FETCH_OK : FETCH_NOTFOUND;
+   g->fetch = (good || *hero || g_fetch_had) ? FETCH_OK : FETCH_NOTFOUND;
    return g->fetch == FETCH_OK ? RES_OK : RES_NOTFOUND;
 }
 
 /* ---- entries ---- */
 
 #define ENTRY_NEED (420 * 1024)    /* launcher + art, with room to spare */
-
-static int copy_file(const char *from, const char *to)
-{
-   unsigned char *d;
-   size_t n;
-   int rc;
-   if (read_all(from, &d, &n) != 0)
-      return -1;
-   rc = write_all(to, d, n);
-   free(d);
-   return rc;
-}
 
 /* xw_folder_unique's test: anything at <dev>/PSP/GAME/<folder> (a folder, or a file of
  * that name), or a path too long to look at */
@@ -1135,27 +1430,15 @@ static int do_make(int gi, int quiet, char *why, size_t whycap)
       if (!quiet) step(STEP_OK, "Writing EBOOT.PBP (%ld KB: launcher, PARAM.SFO and art)", sz > 0 ? (sz + 512) / 1024 : 0);
    }
    if (!quiet) step(STEP_OK, "Writing launch.ini \xE2\x86\x92 rom = %s", g->rel);
-   /* art from the internet is kept in GBAdhoc's own folders, once */
-   if (g_st.found)
+   /* art from the internet goes into GBAdhoc's own folders when it is
+    * fetched (publish_fetched); here for art fetched by an earlier build,
+    * which kept it in the cache until an entry was made */
+   if (g_st.found && g_prefs.keep_art)
    {
-      char p[PATHCAP], d[PATHCAP];
-      int kept = 0;
-      if (g->icon.kind == ART_NET && !g->own_box[0])
-      {
-         snprintf(d, sizeof(d), "%s/boxart", XMB_KEEP_ROOT(g_st.install));
-         mkdirs(d);
-         snprintf(p, sizeof(p), "%s/%s.png", d, g->stem);
-         if (copy_file(g->icon.path, p) == 0) { snprintf(g->own_box, PATHCAP, "%s", p); kept++; }
-      }
-      if (g->bg.kind == ART_NET && !g->own_hero[0])
-      {
-         snprintf(d, sizeof(d), "%s/hero", XMB_KEEP_ROOT(g_st.install));
-         mkdirs(d);
-         snprintf(p, sizeof(p), "%s/%s.png", d, g->stem);
-         if (copy_file(g->bg.path, p) == 0) { snprintf(g->own_hero, PATHCAP, "%s", p); kept++; }
-      }
-      if (kept && !quiet)
-         step(STEP_OK, "Kept the art in GBAdhoc's %s", kept == 2 ? "boxart and hero folders" : g->icon.kind == ART_NET ? "boxart folder" : "hero folder");
+      int kb = g->icon.kind == ART_NET ? publish_one(g, 0, g->icon.path, 0, g->own_box) : 0;
+      int kh = g->bg.kind == ART_NET ? publish_one(g, 1, g->bg.path, 0, g->own_hero) : 0;
+      if ((kb == 1 || kh == 1) && !quiet)
+         step(STEP_OK, "Put the art in GBAdhoc's %s", kb == 1 && kh == 1 ? "boxart and hero folders" : kb == 1 ? "boxart folder" : "hero folder");
    }
    model_scan_entries();
    model_refresh_free();

@@ -62,6 +62,12 @@ void jobs_make(int game, int replace);
 void jobs_remove(int game);
 void jobs_batch(const int *games, int n, int make);
 void jobs_ack(void);              /* the dialog closed: g_task back to idle */
+/* The owner's own picture into GBAdhoc's hero/ or boxart/ folder as <ROM
+ * stem>.565 (resized, cropped and dithered here).  `replace`: what fills the
+ * slot is removed first.  1 written, 0 the slot has a picture, -1 failed.
+ * Runs on the calling thread (about a second for a large picture). */
+int jobs_publish(int game, int hero, const char *src, int replace);
+int jobs_slot_taken(int game, int hero);
 
 /* screen-side caches; NULL while not ready (the request is queued) */
 const img_slot *jobs_icon(int game);           /* ICON0 144x80 */

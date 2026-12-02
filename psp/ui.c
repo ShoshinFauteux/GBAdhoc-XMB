@@ -1367,12 +1367,13 @@ static void draw_pick(view *v)
       pick_c *s = &c[v->sel];
       if (s->below) foot = "Below the match line: probably not this game.";
       else if (s->kind == ART_CUSTOM) foot = v->which ? "Your picture: 480\xC3\x97" "272 goes in as it is; other sizes are scaled to fill." : "Your picture: 144\xC3\x97" "80 goes in as it is; anything else is laid out like box art.";
-      else if (s->kind == ART_PIC) foot = v->which ? "Your own picture, scaled to fill 480\xC3\x97" "272." : "Your own picture, fitted into the icon.";
+      else if (s->kind == ART_PIC) foot = v->which ? "Your own picture, scaled to fill 480\xC3\x97" "272; GBAdhoc shows it as this game's hero art too."
+                                                    : "Your own picture, fitted into the icon; GBAdhoc shows it as this game's box art too.";
       else if (s->kind == ART_OWN) foot = "Already on the Memory Stick; nothing to download.";
       else if (s->kind == ART_ENTRY) foot = "What the entry shows now.";
       else if (s->kind == ART_NET)
       {
-         snprintf(fb, sizeof(fb), "Downloaded once and kept in GBAdhoc's %s folder.", v->which ? "hero" : "boxart");
+         snprintf(fb, sizeof(fb), "Downloaded once; it is in GBAdhoc's %s folder too.", v->which ? "hero" : "boxart");
          foot = fb;
       }
       else if (!v->which) foot = g->bg.kind != ART_NONE ? "No box art: the 144\xC3\x97" "80 icon shows the hero alone." : "No art at all: the icon becomes a title card with the game's name.";
@@ -1766,13 +1767,15 @@ static void draw_batch(view *v)
       fmt_mb(g_st.free_bytes < 0 ? 0 : g_st.free_bytes, fb, sizeof(fb));
       if (done)
       {
-         if (v->mode) snprintf(foot, sizeof(foot), "Entries appear in the XMB's Game column after you quit. %s free on %s.", fb, g_st.dev);
-         else snprintf(foot, sizeof(foot), "Art is kept until you make the entries; then it goes into GBAdhoc's boxart and hero folders.");
+         if (g_task.result == RES_FAIL && g_task.msg[0]) snprintf(foot, sizeof(foot), "%s", g_task.msg);
+         else if (v->mode) snprintf(foot, sizeof(foot), "Entries appear in the XMB's Game column after you quit. %s free on %s.", fb, g_st.dev);
+         else if (g_task.result == RES_FAIL && g_task.msg[0]) snprintf(foot, sizeof(foot), "%s", g_task.msg);
+         else snprintf(foot, sizeof(foot), "The art is in GBAdhoc's boxart and hero folders: GBAdhoc shows it, with or without entries.");
       }
       else if (v->mode)
          snprintf(foot, sizeof(foot), "Art is fetched for games without it, then each entry is written. Nothing is half-written if you stop.");
       else
-         snprintf(foot, sizeof(foot), "Each game asks libretro-thumbnails, then GBAdhoc-heroart.");
+         snprintf(foot, sizeof(foot), "Box art, then hero art, for each game; games GBAdhoc already has art for are not downloaded again.");
       {
          int st2[2], ln2[2], nl = text_wrap(XF_400_105, foot, 456, 2, st2, ln2), j;
          for (j = 0; j < nl; j++)
@@ -1834,8 +1837,12 @@ static void act_about(int a)
 
 typedef struct { char v[64], small[160]; int tog, st, arrow, pick; uint32_t stc; char stt[16]; } srow;
 
-#define NSET 9
-#define SET_THEME 5
+#define NSET 10
+#define SET_KEEP 5
+#define SET_THEME 6
+#define SET_NET 7
+#define SET_GB 8
+#define SET_ABOUT 9
 
 static int settings_rows(srow *r)
 {
@@ -1855,13 +1862,16 @@ static int settings_rows(srow *r)
    snprintf(r[4].v, 64, "Fetch hero art");
    snprintf(r[4].small, 160, "github.com/ShoshinFauteux/GBAdhoc-heroart");
    r[4].tog = 1 + g_prefs.heroes;
+   snprintf(r[SET_KEEP].v, 64, "Put art in GBAdhoc's folders");
+   snprintf(r[SET_KEEP].small, 160, "art you get or pick shows in GBAdhoc too");
+   r[SET_KEEP].tog = 1 + g_prefs.keep_art;
    snprintf(r[SET_THEME].v, 64, "Theme");
    snprintf(r[SET_THEME].small, 160, "the app's colours \xC2\xB7 left or right to change");
    r[SET_THEME].pick = 1;
    snprintf(r[SET_THEME].stt, 16, "%s", g_th->name);
-   snprintf(r[6].v, 64, "Network");
+   snprintf(r[SET_NET].v, 64, "Network");
    jobs_net_info(ssid, sizeof(ssid));
-   if (on == 1) snprintf(r[6].small, 160, "Wi-Fi \"%s\" \xC2\xB7 connected", ssid);
+   if (on == 1) snprintf(r[SET_NET].small, 160, "Wi-Fi \"%s\" \xC2\xB7 connected", ssid);
    else
    {
       char ne[200];
@@ -1870,18 +1880,18 @@ static int settings_rows(srow *r)
       {
          char tn[40];
          jobs_net_trying(tn, sizeof(tn));
-         snprintf(r[6].small, 160, "connecting%s%s%s\xE2\x80\xA6", tn[0] ? " to \"" : "", tn, tn[0] ? "\"" : "");
+         snprintf(r[SET_NET].small, 160, "connecting%s%s%s\xE2\x80\xA6", tn[0] ? " to \"" : "", tn, tn[0] ? "\"" : "");
       }
-      else snprintf(r[6].small, 160, "not connected%s%s", ne[0] ? " \xC2\xB7 " : "", ne);
+      else snprintf(r[SET_NET].small, 160, "not connected%s%s", ne[0] ? " \xC2\xB7 " : "", ne);
    }
-   r[6].st = 1;
-   snprintf(r[6].stt, 16, "%s", on == 1 ? "Online" : on < 0 ? "Connecting" : "Offline");
-   r[6].stc = on == 1 ? C_GOOD_TXT : on < 0 ? C_LOW_TXT : C_BAD_TXT;
-   snprintf(r[7].v, 64, "GBAdhoc");
-   if (g_st.found) snprintf(r[7].small, 160, "%s%s%s", g_st.version, g_st.version[0] ? " \xC2\xB7 " : "", g_st.install);
-   else snprintf(r[7].small, 160, "not found on the %s", g_st.label);
-   snprintf(r[8].v, 64, "About GBAdhoc XMB");
-   snprintf(r[8].small, 160, "version 0.2.0-beta.1");
+   r[SET_NET].st = 1;
+   snprintf(r[SET_NET].stt, 16, "%s", on == 1 ? "Online" : on < 0 ? "Connecting" : "Offline");
+   r[SET_NET].stc = on == 1 ? C_GOOD_TXT : on < 0 ? C_LOW_TXT : C_BAD_TXT;
+   snprintf(r[SET_GB].v, 64, "GBAdhoc");
+   if (g_st.found) snprintf(r[SET_GB].small, 160, "%s%s%s", g_st.version, g_st.version[0] ? " \xC2\xB7 " : "", g_st.install);
+   else snprintf(r[SET_GB].small, 160, "not found on the %s", g_st.label);
+   snprintf(r[SET_ABOUT].v, 64, "About GBAdhoc XMB");
+   snprintf(r[SET_ABOUT].small, 160, "version 0.2.0-beta.1");
    return NSET;
 }
 
@@ -1943,12 +1953,13 @@ static void key_settings(view *v, int k)
       case 2: g_prefs.prefer_own = !g_prefs.prefer_own; prefs_save(); break;
       case 3: g_prefs.region = (g_prefs.region + 1) % 3; prefs_save(); break;
       case 4: g_prefs.heroes = !g_prefs.heroes; prefs_save(); break;
+      case SET_KEEP: g_prefs.keep_art = !g_prefs.keep_art; prefs_save(); break;
       case SET_THEME:
          g_prefs.theme = (g_prefs.theme + 1) % TH_COUNT;
          kit_theme(g_prefs.theme);
          prefs_save();
          break;
-      case 6:
+      case SET_NET:
          if (jobs_online() == 1)
          {
             char s[64], m[100];
@@ -1959,9 +1970,9 @@ static void key_settings(view *v, int k)
          else
             ui_network_connect();
          break;
-      case 7: toast(g_st.found ? (g_st.install_cat[0] ? "Entries launch this GBAdhoc and are made beside it, in its category" : "Entries launch this GBAdhoc; updating it updates every entry")
+      case SET_GB: toast(g_st.found ? (g_st.install_cat[0] ? "Entries launch this GBAdhoc and are made beside it, in its category" : "Entries launch this GBAdhoc; updating it updates every entry")
                                : "Install GBAdhoc in PSP/GAME or a category folder first", g_st.found ? TOAST_OK : TOAST_WARN); break;
-      case 8: act_about(0); break;
+      case SET_ABOUT: act_about(0); break;
       }
    }
 }
