@@ -29,7 +29,8 @@ Everything comes from assets/brand/ (README.md there says where each file is fro
   preview, which then needs no decoded copy of it in the heap.
 
 Wordmarks and strips are GU_PSM_T8 with a 256-colour CLUT each (a quarter of the bytes of
-8888).  The strip is quantised with an ordered dither so its tones do not band, and its
+8888).  The strip is quantised with a light ordered dither (the print's own paper grain does
+most of the work: grain and keylines are kept as texture, nothing is blurred), and its
 ground colour is one exact palette entry, so its top edge cannot show against the screen.
 Only the rows used are stored (the GE is told the next power-of-two height and never
 samples past the picture; one more row pads the bilinear neighbour).
@@ -210,8 +211,9 @@ def palette_dithered(rgb, ground):
                                                                                     dither=Image.Dither.NONE)
     p = np.array(q.getpalette()[:255 * 3], np.float64).reshape(-1, 3)
     pal = np.concatenate([np.array([ground]), p], axis=0)
-    # dither amplitude: about the spacing of the palette in a smooth region
-    amp = 5.0
+    # a light dither: the prints have their own grain, which hides the palette's steps; more
+    # than this lays a weave over the paper that the print does not have
+    amp = 2.0
     d = rgb + BAYER[np.arange(h)[:, None] % 8, np.arange(w)[None, :] % 8][..., None] * amp
     flat = d.reshape(-1, 3)
     idx = np.empty(len(flat), np.uint8)

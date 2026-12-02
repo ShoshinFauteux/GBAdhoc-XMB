@@ -38,6 +38,12 @@ typedef struct
 
 void gfx_init(void);
 void gfx_frame_begin(uint32_t clear);
+/* The GE's ordered dither (on by default: it hides the steps of a gradient ground).  It adds
+ * its 4x4 pattern, a few levels either way, to everything drawn: on a flat paper ground and
+ * on the print's own grain that is a weave the art does not have, so the Woodblock themes
+ * draw without it. */
+void gfx_dither(int on);
+
 void gfx_frame_end(void);         /* waits for vblank, swaps */
 /* the system clock (us) when the last frame's own work was done: its list built and drawn
  * by the GE, before the wait for the vertical blank */

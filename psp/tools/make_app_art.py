@@ -12,10 +12,8 @@ foot of the 5.0.0 print squeezed into the lowest 26 px (multiplied onto the pape
 in from the top), the ink wordmark 108 px wide at (18,14), and the outline "XMB" badge
 centred under it at y 54.
 
-PIC1: the night plate with the light wordmark, 120 px wide.  The design put the wordmark
-20 px from the bottom right corner; the plate that was painted for it has its moon
-there (the XMB draws its own white text everywhere else), so the wordmark stands at the
-lower left of the moon instead, over the dark ridges, where both read.  WORDMARK_XY below.
+PIC1: the night plate with the light wordmark at nine tenths, 120 px wide, 20 px from the
+right edge and 18 from the foot, as the design has it (WORDMARK_XY below).
 """
 import os, sys
 import numpy as np
@@ -29,7 +27,7 @@ from bake_wood import BRAND, CROP_H, CROP_W, SS, chrome_shots, premul_down, snap
 FONT = os.path.join(ROOT, 'gen', '.inst', 'Inter-800.ttf')
 FONT_VAR = os.path.join(ROOT, 'fonts', 'InterVariable.ttf')
 PAPER, MOON, INK = (0xEB, 0xE2, 0xCB), (0xF5, 0xEE, 0xD9), (0x25, 0x21, 0x3B)
-WORDMARK_XY = (206, 180)        # PIC1: the wordmark's top left
+WORDMARK_XY = (340, 219)        # PIC1: the wordmark's top left (right 20, bottom 18)
 K = 4                           # the icon is composed at 4x and box-filtered down
 
 

@@ -75,6 +75,8 @@ static int ground_is_flat(void)
 
 static void make_ground(void)
 {
+   gfx_dither(!ground_is_flat());      /* a flat ground needs none: see gfx.h */
+
    /* radial-gradient(90% 70% at 100% 0,#262266 0%,#141740 42%,#0c0e26 100%)
     * + ::before: a 300 px circle at (420,30), rgba(141,123,243,.28) fading
     * to transparent at 62% of its farthest-corner radius */

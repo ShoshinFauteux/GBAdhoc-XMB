@@ -193,14 +193,23 @@ uint64_t gfx_work_end_us(void)
    return g_work_end;
 }
 
+static int g_dither = 1;
+
+void gfx_dither(int on)
+{
+   g_dither = on;
+}
+
 void gfx_frame_begin(uint32_t clear)
 {
    g_tcur ^= 1;
    g_ntrec[g_tcur] = 0;
    g_cur_list ^= 1;
    sceGuStart(GU_DIRECT, g_list[g_cur_list]);
+   if (g_dither) sceGuEnable(GU_DITHER); else sceGuDisable(GU_DITHER);
    reset_state(clear);
 }
+
 
 void gfx_frame_end_with(void (*between)(void))
 {
