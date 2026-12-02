@@ -358,6 +358,15 @@ void log_open(const char *dir)
    g_logfd = sceIoOpen(g_log, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
 }
 
+#ifdef XMB_LABTEST
+void log_close(void)
+{
+   if (g_logfd >= 0)
+      sceIoClose(g_logfd);
+   g_logfd = -1;
+}
+#endif
+
 void logf_(const char *fmt, ...)
 {
    char b[512];

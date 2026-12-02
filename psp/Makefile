@@ -36,9 +36,15 @@ endif
 ifeq ($(XMB_GO_SIM),1)
 CFLAGS += -DXMB_GO_SIM -include ../shared/tests/psp_go_sim.h
 endif
+# make XMB_LABTEST=1: the GBAdhoc Lab's hardware fixtures (labtest.c); never in a release
+ifeq ($(XMB_LABTEST),1)
+CFLAGS += -DXMB_LABTEST
+OBJS   += labtest.o
+LIBS_LAB = -lpspsystemctrl_user
+endif
 ASFLAGS = $(CFLAGS)
 LDFLAGS = -Wl,-Map,xmbapp.map
-LIBS   = -lpspgu -lmbedtls -lmbedx509 -lmbedcrypto -lz -lm -lpspwlan -lpsppower
+LIBS   = -lpspgu -lmbedtls -lmbedx509 -lmbedcrypto -lz -lm -lpspwlan -lpsppower $(LIBS_LAB)
 EXTRA_TARGETS   = EBOOT.PBP
 PSP_EBOOT_TITLE = GBAdhoc XMB
 PSP_EBOOT_ICON  = assets/ICON0.PNG
