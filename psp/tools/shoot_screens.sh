@@ -15,6 +15,8 @@
 #   arrive library-inxmb                       an entry made for $SEL, and the list after it
 # SEL / ODD / ENTRIES name games by a piece of the file name, '_' for a space; ENTRIES are
 # made before the stills (they show as "In the XMB").  XMB_APP_EBOOT=another build.
+# OFFLINE=1: PPSSPP's WLAN stays off for every run, so no art is fetched (the README's stills:
+# only the card's own drawn art is in them).
 # Only the processes run_ppsspp.sh starts are stopped.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -30,16 +32,17 @@ mkdir -p "$W/card/PSP/GAME/GBAdhocXMB"
 cp -r "$W/card"/. "$W/empty/"
 find "$W/empty" \( -iname '*.gba' -o -iname '*.gbc' -o -iname '*.gb' \) -delete
 export XMB_SANDBOX="$W/sb"
-run() { bash "$HERE/run_ppsspp.sh" "$1" "$W/out-$2" "$3" "${4:-}" "${5:-}" > "$W/$2.log" 2>&1; cp "$W/out-$2"/*.png "$W/out-$2"/*.txt "$OUT/" 2>/dev/null; }
+NET=online; OFF=""; [ -n "${OFFLINE:-}" ] && { NET=""; OFF=offline; }
+run() { bash "$HERE/run_ppsspp.sh" "$1" "$W/out-$2" "$3" "${4:-}" "${5:-$OFF}" > "$W/$2.log" 2>&1; cp "$W/out-$2"/*.png "$W/out-$2"/*.txt "$OUT/" 2>/dev/null; }
 
 made=""
 for e in $ENTRIES; do made="$made demo:make:$e idle w1600 o w500 o w500"; done
-run "$W/card" a "w750 shot:boot home online idle w600 demo:make:$SEL idle w2200 shot:arrive o w500 o w500$made quit"
-run "$W/card" b "home online idle demo:select:$SEL idle w900 shot:library-inxmb demo:game:$SEL idle w900 shot:game t w800 shot:full o w500 demo:pick:$SEL idle w1800 shot:pick o w400 o w400 o w400 demo:title:$SEL w800 shot:title o w400 o w400 demo:settings down down down down down down w600 shot:settings o w400 demo:folders w700 shot:folders o w400 o w400 demo:filter:3 demo:select:$ODD idle w900 shot:attention demo:filter:0 w400 demo:actions w800 shot:actions o w400 demo:remove:$SEL w800 shot:dialog o w400 o w400 quit" keep
+run "$W/card" a "w750 shot:boot home $NET idle w600 demo:make:$SEL idle w2200 shot:arrive o w500 o w500$made quit"
+run "$W/card" b "home $NET idle demo:select:$SEL idle w900 shot:library-inxmb demo:game:$SEL idle w900 shot:game t w800 shot:full o w500 demo:pick:$SEL idle w1800 shot:pick o w400 o w400 o w400 demo:title:$SEL w800 shot:title o w400 o w400 demo:settings down down down down down down w600 shot:settings o w400 demo:folders w700 shot:folders o w400 o w400 demo:filter:3 demo:select:$ODD idle w900 shot:attention demo:filter:0 w400 demo:actions w800 shot:actions o w400 demo:remove:$SEL w800 shot:dialog o w400 o w400 quit" keep
 # the list as a new card shows it (nothing in the XMB yet), and the batch confirmation
 rm -rf "$XMB_SANDBOX"
-run "$W/card" c "home online idle demo:select:$SEL idle w900 shot:library demo:confirm idle w900 shot:make o w400 quit"
+run "$W/card" c "home $NET idle demo:select:$SEL idle w900 shot:library demo:confirm idle w900 shot:make o w400 quit"
 run "$W/card" d "home idle demo:game:$ODD idle w700 down down down down x w500 shot:toast quit" "" offline
-run "$W/empty" e "home online w900 shot:empty quit"
+run "$W/empty" e "home $NET w900 shot:empty quit"
 rm -f "$OUT"/emu.txt
 ls "$OUT"/*.png 2>/dev/null | wc -l | sed 's/$/ stills in '"$(printf '%s' "$OUT" | sed 's/[&/]/\\&/g')"'/'

@@ -10,6 +10,7 @@
 #   packpng    the pack as published today (480x272 hero PNGs): no master, no resize
 #   ok         no pack: the picture and the master as before; the PSP makes the .565
 #              itself (a hero 480x272, box art inside 128x128)
+#   okmono     the same with the Mono theme chosen: the master still fits in the heap
 #   own        GBAdhoc already has art for the game (the owner's): never replaced
 #   keepoff    the setting off: nothing is written to GBAdhoc's folders
 #   login      a network that answers every HTTP request with its sign-in page: the page
@@ -101,6 +102,13 @@ file565 "hero/$GS.565" hero "$GB/hero/$GS.565"
 is "box art fitted inside 128x128 (the 256x256 picture)" "$(dims "$GB/boxart/$GS.565")" "128x128/128"
 is "the hero is 480x272 at stride 512" "$(dims "$GB/hero/$GS.565")" "480x272/512"
 notmp ok
+
+echo "== okmono: the same in Mono, the theme with the least heap to spare (its ground is a 522 KB picture)"
+mono_pre() { mkdir -p "$CARD/PSP/GAME/GBAdhocXMB"; printf 'theme = mono\n' > "$CARD/PSP/GAME/GBAdhocXMB/xmbapp.ini"; }
+PRE=mono_pre run okmono ok "$FETCH"
+srv "the master was asked" 'GET hero .*masters/Golden%20Sun'
+has "the 1376x768 master was decoded and resized" "step* 1 Hero art found"
+file565 "hero/$GS.565" hero "$GB/hero/$GS.565"
 
 echo "== own: GBAdhoc's own art for the game is never replaced"
 own_pre() { cp "$GB/hero/Pokemon - Emerald Version (USA, Europe).png" "$W/emerald-hero.png"; }

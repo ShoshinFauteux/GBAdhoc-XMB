@@ -64,6 +64,17 @@ static float tr_k(void)
    return ease_out(clampf((float)((now_s() - g_tr.t0) / TR_DUR), 0, 1));
 }
 
+/* how far the old frame has faded: even over the whole .2 s (the slide's curve is nearly
+ * done in a third of it, and a fade on that curve reads as a cut) */
+static float tr_fade(void)
+{
+   float k;
+   if (g_tr.kind == TR_NONE)
+      return 1;
+   k = clampf((float)((now_s() - g_tr.t0) / TR_DUR), 0, 1);
+   return k * k * (3 - 2 * k);
+}
+
 /* ------------------------------------------------------------ state ---- */
 
 enum { V_BOOT, V_HOME, V_GAME, V_PICK, V_TITLE, V_FULL, V_ARRIVE, V_BATCH, V_SETTINGS, V_FOLDERS, V_BROWSE };
@@ -3091,9 +3102,10 @@ void ui_init(void)
 static void tr_overlay(float e)
 {
    const gtex *t = gfx_target_tex();
-   float a = 1 - e;
+   float a = 1 - tr_fade();
    if (a < 0.004f)
       return;
+
    if (g_tr.kind == TR_PUSH || g_tr.kind == TR_POP)
    {
       float dx = (g_tr.kind == TR_PUSH ? -18.0f : 18.0f) * e;
