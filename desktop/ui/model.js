@@ -28,9 +28,108 @@
   function iconSrc(g) { const c = state[g.id].icon; return c && c.kind !== 'none' ? c.src : null; }
   function bgSrc(g) { const c = state[g.id].bg; return c && c.kind !== 'none' ? c.src : null; }
 
-  // A title card: the icon a game gets when no art exists at all. (design A, unchanged)
+  // ---------- Woodblock's icon painter (psp/art.c paints the same cards) ----------
+  // The card colours of the theme and of the window's dark or light form; null for the themes
+  // that keep the HSL painter (brand.css: --card-bg is "none" there).
+  let palAt = '', palNow = null;
+  function cardPal() {
+    const win = document.getElementById('win'), at = document.documentElement.dataset.theme + '|' + (win ? win.dataset.theme : '');
+    if (at === palAt) return palNow;
+    palAt = at; palNow = null;
+    if (!win) return null;
+    const cs = getComputedStyle(win), v = n => cs.getPropertyValue(n).trim();
+    const bg = v('--cbg');
+    if (bg && bg !== 'none') palNow = { key: at, bg, ink: v('--cink'), moon: v('--cmoon'), rule: { GBA: v('--rule-gba'), GB: v('--rule-gb'), GBC: v('--rule-gbc') } };
+    return palNow;
+  }
+  const SERIF = '"Shippori Mincho", Georgia, serif';
+  const SYS_NAME = { GBA: 'GAME BOY ADVANCE', GBC: 'GAME BOY COLOR', GB: 'GAME BOY' };
+  // greedy wrap by the canvas's own measure; a word wider than the box breaks anywhere
+  function wrapAny(ctx, t, maxw) {
+    const lines = []; let cur = '';
+    for (let w of t.split(/\s+/).filter(Boolean)) {
+      while (ctx.measureText(w).width > maxw && w.length > 1) {
+        if (cur) { lines.push(cur); cur = ''; }
+        let n = w.length - 1; while (n > 1 && ctx.measureText(w.slice(0, n)).width > maxw) n--;
+        lines.push(w.slice(0, n)); w = w.slice(n);
+      }
+      const n = cur ? cur + ' ' + w : w;
+      if (ctx.measureText(n).width <= maxw) cur = n; else { if (cur) lines.push(cur); cur = w; }
+    }
+    if (cur) lines.push(cur);
+    return lines;
+  }
+  function clampLines(ctx, lines, max, maxw) {
+    if (lines.length <= max) return lines;
+    const out = lines.slice(0, max); let last = out[max - 1];
+    while (last.length > 1 && ctx.measureText(last + '…').width > maxw) last = last.slice(0, -1);
+    out[max - 1] = last.replace(/[\s:,-]+$/, '') + '…';
+    return out;
+  }
+  // lines of the serif in a CSS-like line box: `lh` is the line height in em; top..bottom is the
+  // box, the block centred in it or (bottom = true) ending at its foot
+  function serifLines(ctx, lines, fs, lh, x, top, bottom, atFoot) {
+    const m = ctx.measureText('Mg'), A = m.fontBoundingBoxAscent, D = m.fontBoundingBoxDescent, L = fs * lh;
+    const y0 = atFoot ? bottom - L * lines.length : top + (bottom - top - L * lines.length) / 2;
+    lines.forEach((l, i) => ctx.fillText(l, x, y0 + i * L + (L - (A + D)) / 2 + A));
+  }
+  function rrect(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+  // The title card, 144x80: the paper, a quarter of the moon at the top right, the system's name,
+  // the title in the serif at the foot, the system's 3 px rule.
+  function paintCard(ctx, g, pal) {
+    const s = state[g.id], sys = g.system;
+    const title = (s.title || g.shortTitle || g.file.replace(/\.[^.]+$/, '')).trim();
+    ctx.fillStyle = pal.bg; ctx.fillRect(0, 0, 144, 80);
+    ctx.fillStyle = pal.moon; ctx.beginPath(); ctx.arc(129, 17, 37, 0, Math.PI * 2); ctx.fill();
+    ctx.save(); ctx.globalAlpha = 0.72; ctx.fillStyle = pal.ink; ctx.font = '800 7.5px Inter, "Segoe UI", Arial, sans-serif'; ctx.letterSpacing = '1.5px';
+    ctx.fillText(SYS_NAME[sys] || 'GAME BOY', 9, 9 + 7.5 * 0.864); ctx.restore();
+    const small = title.length > 24 || /\S{11,}/.test(title);
+    let fs = small ? 12 : title.length > 9 ? 15 : 19;
+    // a word is never broken while a smaller size would hold it whole
+    const fitsWhole = (f, w) => { ctx.font = `800 ${f}px ${SERIF}`; return title.split(/\s+/).every(x => ctx.measureText(x).width <= w); };
+    while (fs > 12 && !fitsWhole(fs, 123)) fs = fs === 19 ? 15 : 12;
+    const lh = fs === 12 ? 1.1 : 1.05, maxw = fs === 12 ? 113 : 123;
+    ctx.font = `800 ${fs}px ${SERIF}`; ctx.fillStyle = pal.ink;
+    const lines = clampLines(ctx, wrapAny(ctx, title, maxw), Math.max(1, Math.floor((69 - 21) / (fs * lh))), maxw);
+    serifLines(ctx, lines, fs, lh, 9, 21, 69, true);
+    ctx.fillStyle = pal.rule[sys] || pal.rule.GBA; ctx.fillRect(0, 77, 144, 3);
+  }
+  // Box + title, 144x80: the box art 62x62 at (7, 8) with a hairline and a soft shadow, the title
+  // in the serif in the box 75..142 x 6..71, the system's 3 px rule. k: the canvas's scale.
+  function paintSide(ctx, g, pal, im, r, k) {
+    const s = state[g.id], title = (s.title || '').trim();
+    ctx.fillStyle = pal.bg; ctx.fillRect(0, 0, 144, 80);
+    const rw = r.x1 - r.x0, rh = r.y1 - r.y0, sc = Math.max(62 / rw, 62 / rh), sw = 62 / sc, sh = 62 / sc;
+    ctx.save(); ctx.shadowColor = 'rgba(20,16,40,.5)'; ctx.shadowBlur = 5 * k; ctx.shadowOffsetY = 2 * k; ctx.fillStyle = pal.bg; rrect(ctx, 7, 8, 62, 62, 2); ctx.fill(); ctx.restore();
+    ctx.save(); rrect(ctx, 7, 8, 62, 62, 2); ctx.clip(); ctx.drawImage(im, r.x0 + (rw - sw) / 2, r.y0 + (rh - sh) / 2, sw, sh, 7, 8, 62, 62); ctx.restore();
+    ctx.strokeStyle = 'rgba(20,16,40,.35)'; ctx.lineWidth = 1; rrect(ctx, 6.5, 7.5, 63, 63, 2.5); ctx.stroke();
+    let fs = /\S{11,}/.test(title) ? 11 : title.length < 11 ? 15 : 12;
+    // a word is never broken while a smaller size would hold it whole ("Barnyard" at 15 px did not fit)
+    const fitsWhole = (f) => { ctx.font = `800 ${f}px ${SERIF}`; return title.split(/\s+/).every(x => ctx.measureText(x).width <= 67); };
+    while (fs > 11 && !fitsWhole(fs)) fs = fs === 15 ? 12 : 11;
+    const xs = fs === 11, lh = xs || title.length > 22 ? 1.1 : 1.12;
+    ctx.save(); ctx.font = `800 ${fs}px ${SERIF}`; ctx.fillStyle = pal.ink; if (xs) ctx.letterSpacing = '-0.385px';
+    const lines = clampLines(ctx, wrapAny(ctx, title, 67), Math.max(1, Math.floor(68 / (fs * lh))), 67);
+    serifLines(ctx, lines, fs, lh, 75, 6, 71, false); ctx.restore();
+    ctx.fillStyle = pal.rule[g.system] || pal.rule.GBA; ctx.fillRect(0, 77, 144, 3);
+  }
+  const cardCache = new Map();
+
+  // A title card: the icon a game gets when no art exists at all. Woodblock: the paper card
+  // above. The other themes: design A's card in the theme's hue family, unchanged.
   function titleCard(g) {
     const s = state[g.id]; const sys = g.system;
+    const wb = cardPal();
+    if (wb) {
+      const key = [wb.key, sys, s.title, g.file].join('|');
+      if (!cardCache.has(key)) {
+        const cv = document.createElement('canvas'); cv.width = 288; cv.height = 160;
+        const c = cv.getContext('2d'); c.scale(2, 2); paintCard(c, g, wb);
+        if (cardCache.size > 600) cardCache.clear();
+        cardCache.set(key, cv.toDataURL('image/png'));
+      }
+      return cardCache.get(key);
+    }
     const name = s.title || g.shortTitle || g.file; let hsh = 0; for (let i = 0; i < name.length; i++) hsh = (hsh * 31 + name.charCodeAt(i)) >>> 0;
     const cs = getComputedStyle(document.documentElement), tok = (n, d) => { const v = parseFloat(cs.getPropertyValue(n)); return isNaN(v) ? d : v; };
     const fam = { GBA: [tok('--card-gba-hue', 270), tok('--card-gba-sat', 62), tok('--card-gba-light', 44)], GBC: [180, 55, 36], GB: [110, 24, 38] }[sys] || [tok('--card-other-hue', 232), 22, 38];
@@ -92,26 +191,45 @@ ${text}
   //   fit     fitted on a transparent icon
   const FITS = [['side', 'Box + title'], ['tile', 'Blur frame'], ['smart', 'Smart fill'], ['stretch', 'Stretch'], ['fit', 'Fitted']];
   const FIT_DEFAULT = 'side';
-  const composed = new Map(), composing = new Set();
-  let composedTimer = 0;
-  function iconKey(g) { const s = state[g.id]; return [s.icon.kind, iconSrc(g) || '', bgSrc(g) || '', s.iconFit, s.title].join('|'); }
+  // Composed icons, for showing, and their queue: two at a time, in the order asked (iconSoon()
+  // moves one to the front), and never while the list is scrolling (composeHold()). Each
+  // finished icon is told to the UI by itself (XMB.onIcon), so one card changes, not the page.
+  // An icon is drawn at the size a card shows it on this screen (XMB.iconScale, set by the UI
+  // from the window, its zoom and Windows' scaling: 144x80 times 2 to 6), never stretched.
+  const showK = () => Math.min(6, Math.max(1, Math.round(window.XMB.iconScale || 3)));
+  const composed = new Map(), composing = new Map(), queue = [];
+  let composedTimer = 0, active = 0, holdUntil = 0, pumpTimer = 0;
+  function iconKey(g) { const s = state[g.id], p = cardPal(); return [s.icon.kind, iconSrc(g) || '', bgSrc(g) || '', s.iconFit, s.title, p ? p.key + '@' + showK() : ''].join('|'); }
+  // a short string that changes when the icon a card shows would
+  function iconSig(g) { const k = iconKey(g); return k.length + ':' + k.slice(-48) + (composed.has(k) ? '+' : '-'); }
+  function composeHold(ms) { holdUntil = Math.max(holdUntil, performance.now() + ms); }
+  function iconSoon(g) { const k = iconKey(g), i = queue.findIndex(j => j.key === k); if (i > 0) queue.unshift(queue.splice(i, 1)[0]); }
+  function pump() {
+    clearTimeout(pumpTimer);
+    if (active >= 2 || !queue.length) return;
+    const wait = holdUntil - performance.now();
+    if (wait > 0) { pumpTimer = setTimeout(pump, wait + 16); return; }
+    const job = queue.shift(); active++;
+    composeIcon(job.g, showK(), true).then(url => { composed.set(job.key, url); }).catch(() => { composed.set(job.key, null); }).finally(() => {
+      composing.delete(job.key); active--;
+      if (window.XMB.onIcon) window.XMB.onIcon(job.g);
+      clearTimeout(composedTimer);
+      composedTimer = setTimeout(() => { if (window.XMB.onComposed) window.XMB.onComposed(); }, 60);
+      pumpTimer = setTimeout(pump, 0);
+    });
+    if (active < 2) pump();
+  }
   function iconHTML(g, cls) {
     const s = state[g.id]; const ic = iconSrc(g); const bg = bgSrc(g);
-    const mode = s.iconFit;
+    const mode = s.iconFit, wb = cardPal();
     if (s.icon.kind === 'entry') return `<div class="ic0 ${cls || ''}"><div class="l fill" style="background-image:url('${ic}')"></div></div>`;
-    if (!hasIcon(g)) return `<div class="ic0 ${cls || ''} card"><div class="l fill" style="background-image:url('${titleCard(g)}')"></div></div>`;
+    if (!hasIcon(g) && !wb) return `<div class="ic0 ${cls || ''} card"><div class="l fill" style="background-image:url('${titleCard(g)}')"></div></div>`;
     const key = iconKey(g), done = composed.get(key);   // null: it could not be composed
-    if (done) return `<div class="ic0 ${cls || ''} ${mode === 'fit' ? 'transparent' : ''}"><div class="l fill" style="background-image:url('${done}')"></div></div>`;
-    if (!composed.has(key) && !composing.has(key)) {
-      composing.add(key);
-      composeIcon(g).then(url => { composed.set(key, url); }).catch(() => { composed.set(key, null); }).finally(() => {
-        composing.delete(key);
-        clearTimeout(composedTimer);
-        composedTimer = setTimeout(() => { if (window.XMB.onComposed) window.XMB.onComposed(); }, 60);
-      });
-    }
-    // until it is composed: the box art fitted over its blur
-    return `<div class="ic0 ${cls || ''}"><div class="l blur" style="background-image:url('${bg || ic}')"></div><div class="l fit" style="background-image:url('${ic || bg}')"></div></div>`;
+    if (done) return `<div class="ic0 ${cls || ''} ${!hasIcon(g) ? 'card' : mode === 'fit' ? 'transparent' : ''}"><div class="l fill" style="background-image:url('${done}')"></div></div>`;
+    if (!composed.has(key) && !composing.has(key)) { composing.set(key, g); queue.push({ key, g }); pumpTimer = setTimeout(pump, 0); }
+    if (!hasIcon(g)) return `<div class="ic0 ${cls || ''} card pending"></div>`;
+    // until it is composed: the box art fitted over its blur (Woodblock: the plain card)
+    return `<div class="ic0 ${cls || ''} pending"><div class="l blur" style="background-image:url('${bg || ic}')"></div><div class="l fit" style="background-image:url('${ic || bg}')"></div></div>`;
   }
   function hasIcon(g) { const s = state[g.id]; return !!(iconSrc(g) || (s.iconFit !== 'fit' && bgSrc(g))); }
   function fitName(m) { const f = FITS.find(x => x[0] === m); return f ? f[1] : 'Box + title'; }
@@ -131,7 +249,7 @@ ${text}
     if (!g.recognised && !g.entry) return { key: 'unknown', label: 'Not recognised', tone: 'warn' };
     if (g.entry && g.entry.romMoved) return { key: 'moved', label: 'ROM moved', tone: 'bad' };
     if (g.entry && g.entry.gbMoved) return { key: 'moved', label: 'GBAdhoc moved', tone: 'bad' };
-    if (g.entry) return { key: 'inxmb', label: 'In XMB', tone: 'ok' };
+    if (g.entry) return { key: 'inxmb', label: 'In the XMB', tone: 'ok' };
     if (!g.recognised) return { key: 'unknown', label: 'Not recognised', tone: 'warn' };
     if (!hasIcon(g)) return { key: 'noart', label: 'No art yet', tone: 'muted' };
     return { key: 'ready', label: 'Ready', tone: 'info' };
@@ -401,12 +519,24 @@ ${text}
     if (cur) lines.push(cur);
     return lines;
   }
-  async function composeIcon(g) {
+  // k: 1 for the ICON0 that is written (144x80), showK() for the one a card shows. Only
+  // Woodblock's own two layouts (the title card, box + title) are drawn larger: they are text.
+  async function composeIcon(g, k, blob) {
     const s = state[g.id]; const cv = document.createElement('canvas'); cv.width = 144; cv.height = 80;
-    const ctx = cv.getContext('2d'); ctx.imageSmoothingQuality = 'high';
-    const ic = iconSrc(g), bg = bgSrc(g), mode = s.iconFit;
+    // (a canvas kept in memory, not on the GPU: reading it back never waits for the GPU, which
+    // is busy when the page has just been laid out anew: that wait was a 200 ms frame)
+    const CPU = { willReadFrequently: true };
+    let ctx = cv.getContext('2d', CPU); ctx.imageSmoothingQuality = 'high';
+    const ic = iconSrc(g), bg = bgSrc(g), mode = s.iconFit, wb = cardPal();
+    k = wb && k > 1 ? k : 1;
+    const big = () => { cv.width = 144 * k; cv.height = 80 * k; ctx = cv.getContext('2d', CPU); ctx.imageSmoothingQuality = 'high'; ctx.scale(k, k); };
+    // (a card's own picture is encoded off the main thread and shown from a blob)
+    const out = () => blob ? new Promise((ok, bad) => cv.toBlob(b => b ? ok(URL.createObjectURL(b)) : bad(new Error('no picture')), 'image/png')) : cv.toDataURL('image/png');
     if (s.icon.kind === 'entry') { drawFit(ctx, await loadImg(ic), 144, 80, true); return cv.toDataURL('image/png'); }
-    if (!hasIcon(g)) { drawFit(ctx, await loadImg(titleCard(g)), 144, 80, true); return cv.toDataURL('image/png'); }
+    if (!hasIcon(g)) {
+      if (wb) { try { await document.fonts.load(`800 19px ${SERIF}`); } catch (e) { /* the fallback face */ } big(); paintCard(ctx, g, wb); return out(); }
+      drawFit(ctx, await loadImg(titleCard(g)), 144, 80, true); return cv.toDataURL('image/png');
+    }
     if (!ic) { drawFit(ctx, await loadImg(bg), 144, 80, true); return cv.toDataURL('image/png'); }
     const im = await loadImg(ic);
     // a finished 144x80 picture of the owner's is the icon as it is
@@ -421,6 +551,10 @@ ${text}
       const sc = Math.min(144 / rw, 80 / rh), w = Math.round(rw * sc), h = Math.round(rh * sc);
       ctx.drawImage(im, r.x0, r.y0, rw, rh, Math.floor((144 - w) / 2), Math.floor((80 - h) / 2), w, h);
       return cv.toDataURL('image/png');
+    }
+    if (mode === 'side' && wb) {
+      try { await document.fonts.load(`800 15px ${SERIF}`); } catch (e) { /* the fallback face */ }
+      big(); paintSide(ctx, g, wb, im, r, k); return out();
     }
     ctx.fillStyle = '#0a0c1e'; ctx.fillRect(0, 0, 144, 80);
     const back = bg ? await loadImg(bg).catch(() => im) : im;
@@ -662,7 +796,7 @@ ${text}
 
   function savePrefs() { return H.call('store', { key: 'prefs', value: prefs }).catch(() => {}); }
 
-  window.XMB = { scenario, games, state, pictures, customs, FITS, fitName, onComposed: null, storage, prefs, get devices() { return devices; }, freeMB, fmtMB, ENTRY_KB, titleCard, iconSrc, bgSrc,
+  window.XMB = { scenario, games, state, pictures, customs, FITS, fitName, onComposed: null, onIcon: null, iconScale: 3, iconSig, iconSoon, composeHold, cardPal, storage, prefs, get devices() { return devices; }, freeMB, fmtMB, ENTRY_KB, titleCard, iconSrc, bgSrc,
     iconHTML, hasIcon, fitLabel, sourceLabel, status, fetchArt, applyFetch, publishArt, sameDevice, makeEntry, removeEntry, repairEntry, scan, refreshDevice,
     pickDevice, setDevice, netStatus, delay, xmbPreview, injectPreviewCSS, savePrefs, where, whereOf, devOf, freeMBOn, folderFor, folderPlanned, categoryOf, composeIcon, composePic, freshState };
 })();

@@ -1,15 +1,23 @@
 /* GBAdhoc XMB desktop: the design's window is now the real window.
-   desktop.css is design A's, re-tokenised for the themes (brand.css); this file adapts it to the app. */
+   desktop.css is design A's, re-tokenised for the themes (brand.css); this file adapts it to the app
+   and holds what every theme shares: the new pieces (code tiles, the link light, theme cards) and
+   the motion. woodblock.css, loaded last, is the Woodblock theme's own look. */
 /* the confidence chips sit on a dark plate in light mode too: they keep the dark-mode text tints */
 :root{--chip-ok:var(--ok-text);--chip-warn:var(--warn-text);--chip-bad:var(--bad-text)}
 @font-face{font-family:"Inter";font-style:normal;font-weight:100 900;font-display:block;src:url(fonts/Inter-latin.woff2) format("woff2")}
 @font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:500;font-display:block;src:url(fonts/JetBrainsMono-500-latin.woff2) format("woff2")}
+/* Shippori Mincho (SIL OFL 1.1), Latin subset: 700 for screen names, 800 for titles on icons */
+@font-face{font-family:"Shippori Mincho";font-style:normal;font-weight:700;font-display:block;src:url(fonts/ShipporiMincho-700-latin.woff2) format("woff2")}
+@font-face{font-family:"Shippori Mincho";font-style:normal;font-weight:800;font-display:block;src:url(fonts/ShipporiMincho-800-latin.woff2) format("woff2")}
 
 html,body{height:100%;overflow:hidden}
 body{display:block;background:var(--d-bg)}
 body.light{background:var(--dl-bg)}
-.win{width:100vw;height:100vh;border-radius:0;box-shadow:none}
+/* clip, not hidden: the window is never a scroll container, so nothing (a scrollIntoView on a
+   card, the queue sheet waiting below the window) can ever shift it */
+.win{width:100vw;height:100vh;border-radius:0;box-shadow:none;overflow:clip}
 .drawer{bottom:26px}
+.ovl{backdrop-filter:blur(2px)}
 
 /* card rows line up: the meta line sits at the foot of every card
    (review r10 point 4: one-line titles left an empty line above it) */
@@ -24,6 +32,8 @@ body.light{background:var(--dl-bg)}
 .dev .pick span{font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:5px;background:var(--hover);color:var(--text-3);cursor:pointer}
 .dev .pick span.on{background:var(--accent);color:var(--accent-ink)}
 .dev .pick span:hover{color:var(--text)}
+.rail{position:relative}
+.wsky,.hbanner,.waiting .moon{display:none}   /* the woodblock pieces: woodblock.css */
 
 /* first run / no PSP */
 .waiting{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;height:100%;color:var(--text-3);text-align:center;padding:0 40px}
@@ -32,19 +42,24 @@ body.light{background:var(--dl-bg)}
 .waiting ol{margin:6px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px;text-align:left;font-size:12.5px;color:var(--text-2)}
 .waiting ol li{display:flex;gap:10px;align-items:center}
 .waiting ol li b{width:20px;height:20px;border-radius:50%;background:var(--sel);color:var(--text);display:inline-flex;align-items:center;justify-content:center;font-size:11px;flex:0 0 auto}
-/* a render of the real PSP (sony_psp.glb, CC BY 4.0: Settings > About), 760x456 for 2x screens */
-.waiting .psp{display:block;width:380px;max-width:72%;height:auto;margin:-20px 0 -24px;user-select:none;-webkit-user-drag:none;animation:pspin .5s cubic-bezier(.2,.7,.2,1) both}
+/* a render of the real PSP (sony_psp.glb, CC BY 4.0: Settings > About), 760x456 for 2x screens;
+   which render is the theme's (--psp: Woodblock shows its own library on the PSP's screen) */
+.win{--dev-px:1}
+.waiting .psp{display:block;width:min(380px,calc(760px * var(--dev-px)));max-width:72%;aspect-ratio:760/456;margin:-20px 0 -24px;background:var(--psp) center/contain no-repeat;user-select:none;animation:pspin .5s var(--ease) both}
 @keyframes pspin{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
-@media (prefers-reduced-motion:reduce){.waiting .psp{animation:none}}
 
-/* Settings > Theme: one swatch per theme (its ground and its accent) */
-.tpick button{display:inline-flex;align-items:center;gap:6px;padding:4px 10px}
-.tpick i{width:12px;height:12px;border-radius:3px;box-shadow:0 0 0 1px var(--bd-2)}
-.tpick [data-p=mono] i{background:linear-gradient(135deg,#18181a 50%,#d6d8dc 50%)}
-.tpick [data-p=graphite] i{background:linear-gradient(135deg,#232326 50%,#f5c518 50%)}
-.tpick [data-p=slate] i{background:linear-gradient(135deg,#20262f 50%,#5b94d6 50%)}
-.tpick [data-p=teal] i{background:linear-gradient(135deg,#20262f 50%,#1fb8b0 50%)}
-.tpick [data-p=classic] i{background:linear-gradient(135deg,#232856 50%,#8d7bf3 50%)}
+/* Settings > Theme: one card per theme, a small picture of its ground, text and button */
+.themes{display:flex;gap:12px;flex-wrap:wrap}
+.th{width:154px;border:1px solid var(--bd);border-radius:12px;padding:7px 7px 8px;display:grid;gap:7px;background:var(--panel);cursor:pointer;font:inherit;color:var(--text);text-align:left;transition:transform .15s var(--ease)}
+.th:hover{transform:translateY(-1px)}
+.th.on{border-color:var(--focus);box-shadow:0 0 0 1px var(--focus)}
+.th:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.th .pv{display:block;height:62px;border-radius:7px;position:relative;overflow:hidden;border:1px solid rgba(0,0,0,.18)}
+.th .pv i{position:absolute;border-radius:2px}
+.th .n{display:flex;align-items:center;justify-content:space-between;font-weight:600;font-size:13px;padding:0 3px}
+.th .n small{font:500 10.5px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--text-3)}
+.srow.top{align-items:flex-start}
+.srow.top .t{flex:0 0 230px}
 
 /* a banner's action button keeps the banner's own colour */
 .banner .b.sm{height:24px}
@@ -52,6 +67,8 @@ body.light{background:var(--dl-bg)}
 .qr .im .ic0.card{transform:scale(.25)}
 .srow .lnk{color:var(--accent-text);font-weight:700;cursor:pointer}
 .empty .b{margin-top:12px}
+.fld .rowh .cnt{font-size:11px;font-weight:700;color:var(--text-3);font-variant-numeric:tabular-nums}
+.insp .hd .pill{flex:0 0 auto;margin-top:2px}
 
 /* Windows draws classic 17px scrollbars; the design assumed overlay ones */
 ::-webkit-scrollbar{width:10px;height:10px}
@@ -69,19 +86,47 @@ body.light{background:var(--dl-bg)}
 .chips span.on i{color:var(--text-3)}
 
 /* ---- Online tab (online.js): host GBAdhoc's relay on this PC ---- */
-.nav a i.onl{border-radius:50%;background:none;box-shadow:inset 0 0 0 3px var(--text-4)}
-.nav a.on i.onl{background:none;box-shadow:inset 0 0 0 3px var(--accent)}
 .nav a .n.live{background:var(--ok);color:var(--ink-0)}
 .statusbar .onl b{color:var(--ok-text)}
 .opage{max-width:980px}
-.onote{margin-bottom:16px;font-size:12.5px}
+.onote{margin-bottom:16px;font-size:12.5px;display:flex;gap:14px;align-items:center;transition:background-color .28s var(--ease),border-color .28s var(--ease)}
+.onote>div{min-width:0}
 .onote b{display:block;font-size:13.5px;margin-bottom:3px}
+/* the link light (the lobby's WAIT / JOIN NOW light): it changes state smoothly */
+.lamp{position:relative;width:14px;height:14px;border-radius:50%;flex:0 0 auto;margin:0 5px;background:var(--text-4);box-shadow:0 0 0 4px var(--hover),0 0 0 5px var(--bd-2);transition:background-color .28s var(--ease),box-shadow .28s var(--ease)}
+.lamp.ok{background:var(--ok);box-shadow:0 0 0 4px var(--ok-soft),0 0 0 5px var(--ok-line)}
+.lamp.warn,.lamp.info{background:var(--warn);box-shadow:0 0 0 4px var(--warn-soft),0 0 0 5px var(--warn-line)}
+.lamp.bad{background:var(--bad);box-shadow:0 0 0 4px var(--bad-soft),0 0 0 5px var(--bad-line)}
+.lamp.idle{background:transparent;box-shadow:inset 0 0 0 2px var(--text-4)}
+.lamp.info::after{content:"";position:absolute;inset:-5px;border-radius:50%;border:1.5px solid var(--warn);opacity:0;animation:lamp-wait 1.6s var(--ease) infinite}
+@keyframes lamp-wait{0%{opacity:.7;transform:scale(.6)}80%,100%{opacity:0;transform:scale(1.5)}}
+/* code tiles, as on the lobby: a letter a tile, filled while the room is open */
+.code{display:inline-flex;gap:7px;align-items:center;flex:0 0 auto}
+.code span{position:relative;isolation:isolate;overflow:hidden;width:50px;height:60px;display:grid;place-items:center;box-sizing:border-box;border-radius:11px;border:2px solid var(--text);font:500 31px/1 var(--mono);color:var(--bg);user-select:all}
+.code span::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--text);transform-origin:50% 100%}
+.code i.dash{width:7px;height:1.5px;background:var(--text-3);flex:0 0 auto}
+.code.sm{gap:4px}
+.code.sm span{width:25px;height:30px;border-radius:6px;border-width:1.5px;font-size:16px}
+.code.idle span{color:var(--text-3);border-style:dashed;border-color:var(--bd-2)}
+.code.idle span::before{display:none}
+/* inked in when a code first appears: the ink rises tile by tile and uncovers the letter */
+.code.inkin span{animation:tile-in .28s var(--ease) both;animation-delay:calc(var(--i,0)*55ms)}
+.code.inkin span::before{animation:ink-in .28s var(--ease) both;animation-delay:calc(var(--i,0)*55ms + 60ms)}
+@keyframes tile-in{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+@keyframes ink-in{from{transform:scaleY(0)}to{transform:none}}
+.ocode{display:inline-flex}
+.tell{display:grid;grid-template-columns:auto 1fr;gap:22px;padding:6px 16px 14px;align-items:center}
+.tell .rc.off .code{opacity:.7}
+.tell .rc .acts{display:flex;gap:8px;margin-top:10px;align-items:center}
+.tell .rc .acts small{font-size:11.5px;color:var(--text-3)}
+.tell .rc .sub{font-size:11.5px;color:var(--text-3);margin-top:8px;max-width:330px;line-height:1.4}
+.invrow .lbl{font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3);margin-right:8px}
+.invrow .none{color:var(--text-4);font-family:var(--mono)}
 .oroom{border-top:1px solid var(--bd);padding:10px 16px 12px}
 .orh{display:flex;align-items:center;gap:14px;margin-bottom:8px}
 .orh .t{flex:1;min-width:0}
 .orh .t b{display:block;font-weight:700}
 .orh .t small{color:var(--text-3);font-size:11.5px}
-.ocode{font:800 26px var(--mono);letter-spacing:.18em;color:var(--accent-text);padding:2px 10px;border-radius:8px;background:var(--accent-soft)}
 .otab{width:100%;border-collapse:collapse;font-size:12px}
 .otab th{text-align:left;font-size:10.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--text-4);padding:4px 8px;border-bottom:1px solid var(--bd)}
 .otab td{padding:6px 8px;border-bottom:1px solid var(--bd);color:var(--text-2);white-space:nowrap}
@@ -104,19 +149,8 @@ details#on-logbox[open] summary h3::after{content:" ▾"}
 .olog .ok{color:var(--ok-text)}.olog .warn{color:var(--warn-text)}.olog .bad{color:var(--bad-text)}
 .olog div.ok .mono,.olog div.warn .mono,.olog div.bad .mono{color:var(--text-4)}
 .win[data-theme=light] .onote.ok,.win[data-theme=light] .onote.bad,.win[data-theme=light] .onote.warn,.win[data-theme=light] .onote.info{color:var(--text)}
-/* the two codes (Tell your friend) */
-.codes .coderow{display:flex;gap:14px;flex-wrap:wrap;padding:6px 16px 10px}
-.codebox{flex:1 1 260px;border:1px solid var(--bd);border-radius:12px;padding:12px 14px;background:var(--bg-2, transparent)}
-.codebox.off{opacity:.62}
-.codebox .lbl{font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3)}
-.codebox .lbl .hint{font-weight:600;text-transform:none;letter-spacing:0;color:var(--text-4);margin-left:6px}
-.codebox .big{font:800 30px var(--mono);letter-spacing:.16em;color:var(--accent-text);margin:6px 0 4px}
-.codebox .big.inv{font-size:24px;letter-spacing:.08em}
-.codebox .sub{font-size:11.5px;color:var(--text-3)}
-.codebox .sub.lan{margin-top:8px}
-.codebox .acts{margin-top:8px;display:flex;gap:6px}
 /* the sentence to paste in a chat, with the one big Copy button */
-.oshare{display:flex;align-items:center;gap:16px;margin:6px 16px 4px;padding:12px 14px;border-radius:12px;background:var(--accent-soft);border:1px solid var(--bd)}
+.oshare{display:flex;align-items:center;gap:16px;padding:12px 14px;border-radius:12px;background:var(--accent-soft);border:1px solid var(--bd)}
 .oshare .t{flex:1;min-width:0}
 .oshare small{display:block;font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3)}
 .oshare .msg{margin-top:4px;font-size:13px;color:var(--text);line-height:1.45}
@@ -138,7 +172,60 @@ details#on-logbox[open] summary h3::after{content:" ▾"}
 .note{max-width:100%;box-sizing:border-box}
 .oacts{margin-top:10px;display:flex;gap:8px;flex-wrap:wrap}
 
-/* ---- Mono (the default): the XMB badge is an outline in the text colour, never a filled plate;
-   in the light window the silver accent turns black so buttons and bars keep their contrast ---- */
+/* ---- Mono: the XMB badge is an outline in the text colour, never a filled plate ---- */
 :root[data-theme=mono] .rail .logo .xmb,:root[data-theme=mono] .brand .xmb{background:none;color:var(--text,var(--fg));box-shadow:inset 0 0 0 1.5px currentColor}
-:root[data-theme=mono] .win[data-theme=light]{--accent:#1b1b1d;--accent-ink:#f4f4f4;--accent-hover:#333336;--accent-soft:rgba(21,21,22,.07);--accent-glow:rgba(21,21,22,.18)}
+
+/* ---- motion (every theme): one easing curve (--ease), 180 to 280 ms, transform and opacity
+   only wherever a list is involved. Nothing here holds input: a view transition's overlay takes
+   no pointer events, a closing dialog takes none, and prefers-reduced-motion turns it all off
+   (desktop.js then skips the transitions too). ---- */
+::view-transition{pointer-events:none}
+:root{view-transition-name:none}
+#main{view-transition-name:main}
+.insp{view-transition-name:insp}
+::view-transition-group(*){animation-duration:.24s;animation-timing-function:var(--ease)}
+::view-transition-old(main){animation:vt-out .18s var(--ease) both}
+::view-transition-new(main){animation:vt-in .26s var(--ease) both}
+:root[data-vt=fade]::view-transition-old(main),:root[data-vt=insp]::view-transition-old(main){animation:vt-fade-out .18s var(--ease) both}
+:root[data-vt=fade]::view-transition-new(main),:root[data-vt=insp]::view-transition-new(main){animation:vt-fade-in .22s var(--ease) both}
+::view-transition-new(insp):only-child{animation:insp-in .26s var(--ease) both}
+::view-transition-old(insp):only-child{animation:insp-out .18s var(--ease) both}
+/* dark <-> light: the whole window cross-fades */
+:root[data-vt=theme]{view-transition-name:root}
+:root[data-vt=theme] #main,:root[data-vt=theme] .insp{view-transition-name:none}
+::view-transition-old(root),::view-transition-new(root){animation-duration:.28s;animation-timing-function:var(--ease)}
+@keyframes vt-out{to{opacity:0;transform:translateY(-6px)}}
+@keyframes vt-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@keyframes vt-fade-out{to{opacity:0}}
+@keyframes vt-fade-in{from{opacity:0}to{opacity:1}}
+@keyframes insp-in{from{opacity:0;transform:translateX(28px)}to{opacity:1;transform:none}}
+@keyframes insp-out{to{opacity:0;transform:translateX(28px)}}
+/* where there is no View Transitions API: the same entrance, on the element itself */
+.vt-fallback{animation:vt-in .26s var(--ease) both}
+
+/* the library list: momentum scrolling is the browser's own (nothing listens to the wheel);
+   cards enter with a small stagger on the first load only; art fades in as it is ready;
+   one ring glides from card to card (keyboard, gamepad or click) on transform alone */
+.grid-wrap{overscroll-behavior:contain;scroll-padding:26px}
+/* only the cards on screen are styled, laid out and painted (500 games cost what 12 do); a card
+   off screen keeps the height it had, or --card-h, measured from one on screen (desktop.js) */
+.grid{position:relative;--card-h:236px}
+.grid>.card{content-visibility:auto;contain-intrinsic-size:auto 216px auto var(--card-h)}
+.card.gone{display:none}
+.grid.stagger>.card{animation:card-in .32s var(--ease) both;animation-delay:calc(var(--i,0)*26ms)}
+@keyframes card-in{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+.grid>.card.on{border-color:var(--bd);box-shadow:0 1px 2px rgba(0,0,0,.2)}
+.grid>.card.on:hover{box-shadow:var(--shadow)}
+.gring{position:absolute;left:0;top:0;z-index:2;pointer-events:none;box-sizing:border-box;border-radius:12px;box-shadow:0 0 0 1px var(--focus),inset 0 0 0 1px var(--focus);opacity:0;transition:transform .24s var(--ease),opacity .18s var(--ease);will-change:transform}
+.gring.show{opacity:1}
+.ic0 .l.fresh{animation:art-in .26s var(--ease) both}
+@keyframes art-in{from{opacity:0}to{opacity:1}}
+.toast{animation:toast-in .24s var(--ease) both}
+@keyframes toast-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;animation-iteration-count:1!important;transition-duration:.01ms!important;transition-delay:0s!important;scroll-behavior:auto!important}
+  ::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}
+}
+/* the same switch for screenshots and tests (?motion=off) */
+:root[data-motion=off] *,:root[data-motion=off] *::before,:root[data-motion=off] *::after{animation-duration:.01ms!important;animation-delay:0s!important;animation-iteration-count:1!important;transition-duration:.01ms!important;transition-delay:0s!important;scroll-behavior:auto!important}

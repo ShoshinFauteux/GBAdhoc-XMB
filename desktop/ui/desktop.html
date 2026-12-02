@@ -7,16 +7,18 @@
 <link rel="stylesheet" href="brand.css">
 <link rel="stylesheet" href="desktop.css">
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="woodblock.css">
 </head>
 <body>
 <div class="win" id="win" data-theme="dark">
   <div id="banners"></div>
   <div class="body">
+    <i class="wsky" aria-hidden="true"></i>
     <aside class="rail">
-      <div class="logo"><i></i><span class="xmb">XMB</span></div>
+      <div class="logo"><i role="img" aria-label="GBAdhoc"></i><span class="xmb">XMB</span></div>
       <div class="dev" id="dev"></div>
       <nav class="nav" id="nav"></nav>
-      <div class="foot"><span id="ver">GBAdhoc XMB 0.2.0-beta.1</span><span class="theme" id="theme" role="group" aria-label="Theme"><button class="on" data-t="dark">Dark</button><button data-t="light">Light</button></span></div>
+      <div class="foot"><span id="ver">GBAdhoc XMB</span><span class="theme" id="theme" role="group" aria-label="Dark or light"><button class="on" data-t="dark">Dark</button><button data-t="light">Light</button></span></div>
     </aside>
     <section class="main" id="main"></section>
   </div>

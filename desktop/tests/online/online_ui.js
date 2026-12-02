@@ -63,7 +63,9 @@ for (const [name, o, title, shared] of cases) {
     { slot: 1, nick: '', where: 'internet', ip: '198.51.x.x', nat: 'open', connS: 30, pingMs: 172, lossPct: 3.4, ppsIn: 60, ppsOut: 61, path: 'relay' }] },
     { code: 'ABCD', mode: 'any', ageS: 5, joined: false, players: [{ slot: 0, nick: '', where: 'LAN', ip: '192.168.1.40', nat: 'unknown', connS: 5, pingMs: -1, lossPct: -1, ppsIn: 0, ppsOut: 0, path: 'relay' }] }] });
   const h = O.roomsHTML(st);
-  check('room code shown', h.includes('>KQTR<') && h.includes('>ABCD<'));
+  const tiles = (code, cls) => new RegExp('class="code ' + cls + '[^"]*"[^>]*data-code="' + code + '"[^>]*>' + code.split('').map(c => c === '-' ? '<i class="dash"></i>' : '<span style="--i:\\d+">' + c + '</span>').join('') + '</span>');
+  check('room code shown, as tiles', tiles('KQTR', 'sm').test(h) && tiles('ABCD', 'sm').test(h));
+  check('a room says Linked or Waiting beside its code', h.includes('pill ok">Linked<') && h.includes('pill warn">Waiting<'));
   check('player count', h.includes('2 players') && h.includes('1 player<'));
   check('nickname', h.includes('Mara'));
   check('ping, coloured', h.includes('pill ok">4 ms') && h.includes('pill bad">172 ms'));
@@ -73,32 +75,40 @@ for (const [name, o, title, shared] of cases) {
   check('waiting room says how long the code lasts', h.includes('10 minutes'));
   const d = O.roomsHTML(S({ rooms: [{ code: 'DRCT', mode: 'any', ageS: 9, joined: true, players: [{ slot: 0, nick: '', where: 'LAN', ip: 'x', nat: 'open', connS: 9, pingMs: -1, lossPct: -1, ppsIn: 1, ppsOut: 1, path: 'direct' }] }] }));
   check('a direct pair says Direct', d.includes('>Direct<'));
-  check('a relayed pair says Via host', h.includes('>Via host<'));
+  check('a relayed pair says Via this PC', h.includes('>Via this PC<'));
   check('no rooms', O.roomsHTML(S({})).includes('No rooms yet'));
 }
 // the two codes (the mockup's "Tell your friend" card)
 {
   const codes = { room: 'KQTR', roomRegistered: true, directory: { name: 'relay.rayquaza.ca:27420', state: 'registered', error: '', tries: 0 }, invite: 'SC07-2AGV', inviteLan: 'R2M0-251N-XYZ' };
   const h = O.statusHTML(S({ codes }), {});
-  check('codes: room code shown big', h.includes('class="big">KQTR<'));
+  const tiles = (code, cls) => new RegExp('class="code ' + cls + '[^"]*"[^>]*data-code="' + code + '"[^>]*>' + code.split('').map(c => c === '-' ? '<i class="dash"></i>' : '<span style="--i:\\d+">' + c + '</span>').join('') + '</span>');
+  check('codes: room code shown big, four tiles', tiles('KQTR', 'big').test(h));
   check('codes: looked up on the directory, no game traffic', /Lookups only; no game traffic/.test(h));
-  check('codes: invite code shown with copy', h.includes('SC07-2AGV') && h.includes('data-copy="SC07-2AGV"'));
-  check('codes: LAN invite offered', h.includes('R2M0-251N-XYZ'));
+  check('codes: Internet invite shown as tiles, with copy', tiles('SC07-2AGV', 'sm').test(h) && h.includes('data-copy="SC07-2AGV"'));
+  check('codes: LAN invite shown as tiles, with copy', tiles('R2M0-251N-XYZ', 'sm').test(h) && h.includes('data-copy="R2M0-251N-XYZ"'));
+  // owner 2026-12-02 (hardware test): both invites, each labelled for who it is for
+  check('codes: the Internet invite is for friends elsewhere', /data-invite="internet"[^]*?<b>Internet invite <span class="lbl">for friends elsewhere<\/span>/.test(h));
+  check('codes: the LAN invite is for PSPs on this Wi-Fi', /data-invite="lan"[^]*?<b>LAN invite <span class="lbl">for PSPs on this Wi-Fi<\/span>/.test(h));
+  check('codes: home players are told to use the LAN invite', /Same house or Wi-Fi as this PC\? Use this one/.test(h) && /never finds this PC by itself/.test(h));
+  check('codes: the PSP Code box hint', /press → after the 4th letter to type more/.test(h));
+  check('nowhere: "PSPs find this PC by itself"', !/PSPs on this network find this PC/.test(O.html(S({ codes }), null, {})));
   check('codes: Join with code on the PSP', /Join with code/.test(h));
   check('codes: no config.ini editing any more', !/online_relay/.test(h));
-  check('codes: room first when the directory works', h.indexOf('Room code') < h.indexOf('Invite code'));
+  check('codes: room first when the directory works', h.indexOf('Room code ·') < h.indexOf('data-invite="internet"'));
   check('codes: the public address still hidden', !h.includes('203.0.113.7'));
   const down = S({ codes: Object.assign({}, codes, { roomRegistered: false, directory: { name: 'relay.rayquaza.ca:27420', state: 'failed', error: 'directory full', tries: 9 } }) });
   const hd = O.statusHTML(down, {});
-  check('directory down: the invite code comes first', hd.indexOf('Invite code') < hd.indexOf('Room code'));
+  check('directory down: the invites come first', hd.indexOf('data-invite="internet"') < hd.indexOf('Room code ·') && hd.indexOf('data-invite="lan"') < hd.indexOf('Room code ·'));
+  check('directory down: the room code is drawn idle', /class="code big idle"/.test(hd));
   check('directory down: says why', /directory full/.test(hd));
   check('directory down: the banner says share the invite', /directory is unreachable/.test(O.describe(down).title));
   const off = O.statusHTML(S({ codes: Object.assign({}, codes, { roomRegistered: false, directory: { state: 'off' } }) }), {});
-  check('directory off: the invite code comes first', off.indexOf('Invite code') < off.indexOf('Room code'));
+  check('directory off: the invites come first', off.indexOf('data-invite="internet"') < off.indexOf('Room code ·'));
   const lan = O.statusHTML(S({ verdict: 'lan-only', upnp: { state: 'none', wan: '' }, codes }), {});
   check('this network only: says outside players cannot reach', /players outside cannot reach this PC/.test(lan));
   const nopub = O.statusHTML(S({ codes: Object.assign({}, codes, { invite: '' }) }), {});
-  check('no public address: no internet invite, says why', /no invite code for the internet/.test(nopub));
+  check('no public address: no Internet invite, says why', /there is no Internet invite/.test(nopub) && /data-invite="lan"/.test(nopub));
   check('directory setting in Settings', /List the room in the directory/.test(O.html(S({ codes }), null, {})));
   // one plain status and one sentence to paste (2026-11-05 streamlining)
   check('ready: the banner names the room code', O.describe(S({ codes })).title === 'Ready: friends can join with code KQTR', O.describe(S({ codes })).title);
@@ -114,7 +124,12 @@ for (const [name, o, title, shared] of cases) {
   const lanMsg = O.shareText(S({ verdict: 'lan-only', upnp: { state: 'none', wan: '' }, codes: Object.assign({}, codes, { invite: '' }) }));
   check('share: this network only offers the same-house code', /on our Wi-Fi: R2M0-251N-XYZ/.test(lanMsg), lanMsg);
   check('share: nothing to share when not hosting', O.shareText(S({ running: false, codes: {} })) === '');
-  check('the same-house code is explained', /Same house or Wi-Fi as this PC/.test(h));
+  check('share: the LAN message says the code is longer than four', /press → after the 4th/.test(lanMsg), lanMsg);
+  check('the note carries the link light', /<div class="note ok onote"><i class="lamp ok"><\/i>/.test(h) && /<i class="lamp idle"><\/i>/.test(O.statusHTML(S({ running: false, codes: {} }), {})));
+  // the live part comes in pieces the poll redraws one by one
+  const pp = O.parts(S({ codes }), {});
+  check('parts: note, codes, rooms, pc', ['note', 'codes', 'rooms', 'pc'].every(k => typeof pp[k] === 'string' && pp[k]) && pp.noteData.tone === 'ok' && pp.noteData.running === true);
+  check('parts: statusHTML is the four of them', h === `<div id="on-note">${pp.note}</div><div id="on-codes">${pp.codes}</div><div id="on-rooms">${pp.rooms}</div><div id="on-pc">${pp.pc}</div>`);
 }
 // router blocks hosting: one fix, said plainly; troubleshooting from real sessions; auto host
 {
@@ -143,9 +158,9 @@ for (const [name, o, title, shared] of cases) {
   const offer = O.statusHTML(S({ running: false }), { conflict: rel });
   check('busy: relay found, offered', offer.includes('A GBAdhoc relay is already running on this PC') && offer.includes('10.0.0.40:27420') && offer.includes('data-useext'));
   check('busy: next free port offered', offer.includes('data-hostport="27422"'));
-  check('busy: no "Not hosting" note under the offer', !offer.includes('onote"><b>Not hosting'));
+  check('busy: no "Not hosting" note under the offer', !/<b>Not hosting<\/b><div class="tx">/.test(offer));
   const used = O.statusHTML(S({ running: false }), { conflict: rel, useExternal: true });
-  check('busy: use it shows the invites', used.includes('ABCD-EFGH') && used.includes('1800-0A0Y'));
+  check('busy: use it shows the invites, labelled', used.includes('data-copy="ABCD-EFGH"') && used.includes('data-copy="1800-0A0Y"') && used.includes('for friends elsewhere') && used.includes('for PSPs on this Wi-Fi'));
   check('busy: unverified internet invite says so', used.includes('forwarded to this PC'));
   check('busy: mapped invite verified', !O.statusHTML(S({ running: false }), { conflict: { ...rel, upnp: { state: 'mapped' } }, useExternal: true }).includes('Needs UDP'));
   check('busy: another program: no card', O.conflictHTML({ ...rel, relay: false }, {}) === '');
