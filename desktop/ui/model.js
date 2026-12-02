@@ -138,9 +138,15 @@ ${text}
   }
 
   // ---------- devices ----------
+  // A storage is told apart by the id the app wrote on it (uid), not by its drive letter:
+  // a second PSP gets the first one's letter.  The one shown is kept while it is there;
+  // else the one chosen in the rail (prefs.deviceUid), else the first PSP with GBAdhoc.
+  function sameDevice(d, s) { return !!d && !!s && (d.uid && s.uid ? d.uid === s.uid : d.id === s.id && d.root === s.root); }
   function pickDevice(list) {
     devices = list || [];
-    const keep = devices.find(d => d.id === storage.id) || devices.find(d => d.id === prefs.device && d.install)
+    const keep = (storage.id && devices.find(d => sameDevice(d, storage)))
+      || devices.find(d => prefs.deviceUid && d.uid === prefs.deviceUid && d.install)
+      || devices.find(d => !prefs.deviceUid && d.id === prefs.device && d.install)
       || devices.find(d => d.install && d.psp) || devices.find(d => d.install) || devices.find(d => d.psp) || devices[0];
     return keep || null;
   }
@@ -251,7 +257,7 @@ ${text}
   }
   async function refreshDevice() {
     const list = await H.call('devices');
-    const d = list.find(x => x.id === storage.id);
+    const d = list.find(x => sameDevice(x, storage));   // the same PSP, on whichever letter it has now
     if (d) setDevice(d);
     devices = list;
     return d;
@@ -627,6 +633,6 @@ ${text}
   function savePrefs() { return H.call('store', { key: 'prefs', value: prefs }).catch(() => {}); }
 
   window.XMB = { scenario, games, state, pictures, customs, FITS, fitName, onComposed: null, storage, prefs, get devices() { return devices; }, freeMB, fmtMB, ENTRY_KB, titleCard, iconSrc, bgSrc,
-    iconHTML, hasIcon, fitLabel, sourceLabel, status, fetchArt, applyFetch, makeEntry, removeEntry, repairEntry, scan, refreshDevice,
+    iconHTML, hasIcon, fitLabel, sourceLabel, status, fetchArt, applyFetch, publishArt, sameDevice, makeEntry, removeEntry, repairEntry, scan, refreshDevice,
     pickDevice, setDevice, netStatus, delay, xmbPreview, injectPreviewCSS, savePrefs, where, whereOf, devOf, freeMBOn, folderFor, folderPlanned, categoryOf, composeIcon, composePic, freshState };
 })();

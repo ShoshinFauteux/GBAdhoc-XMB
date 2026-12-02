@@ -47,7 +47,10 @@
     if (!sc.pspDisconnected && X.freeMB() * 1024 < X.ENTRY_KB) b.push(`<div class="banner bad"><b>${esc(X.storage.label)} is full.</b> An entry needs about ${X.ENTRY_KB} KB. Free some space on ${esc(X.where())} and the Make buttons come back.</div>`);
     if (queueState && queueState.paused && !running) {
       const left = queueState.ids.length - queueState.at;
-      b.push(`<div class="banner warn"><b>A queue was interrupted.</b> ${left} ${left === 1 ? 'entry is' : 'entries are'} left, starting with "${esc(queueState.next || '')}". Nothing was half-written.<span class="sp"></span><button class="b sm" data-act="resume" ${connected() ? '' : 'disabled'}>Resume</button><button class="b sm" data-act="forget">Forget it</button></div>`);
+      if (connected() && !queueHere())
+        b.push(`<div class="banner warn"><b>A queue was interrupted on another PSP</b>${queueState.where ? ' (' + esc(queueState.where) + ')' : ''}. ${left} ${left === 1 ? 'entry is' : 'entries are'} left there. Connect that PSP to resume it; nothing of it is written to this one.<span class="sp"></span><button class="b sm" data-act="forget">Forget it</button></div>`);
+      else
+        b.push(`<div class="banner warn"><b>A queue was interrupted.</b> ${left} ${left === 1 ? 'entry is' : 'entries are'} left, starting with "${esc(queueState.next || '')}". Nothing was half-written.<span class="sp"></span><button class="b sm" data-act="resume" ${connected() ? '' : 'disabled'}>Resume</button><button class="b sm" data-act="forget">Forget it</button></div>`);
     }
     $('banners').innerHTML = b.join('');
     const r = $('banners').querySelector('[data-act=retry]'); if (r) r.addEventListener('click', async () => { const d = await X.refreshDevice().catch(() => null); if (!d) { const list = await H.call('devices'); if (X.pickDevice(list)) { scan(); return; } toast('Still no PSP on USB. Check the cable and that the PSP is in USB mode.', 'warn'); } else scan(); });
@@ -56,6 +59,9 @@
     const fo = $('banners').querySelector('[data-act=forget]'); if (fo) fo.addEventListener('click', () => { queueState = null; saveQueue(); render(); });
   }
   function connected() { return !X.scenario.pspDisconnected; }
+  // the interrupted queue is this PSP's: the storage shown has the id the queue was started on
+  // (a queue saved by an older version has none: it goes by the drive, as it did)
+  function queueHere() { return !!queueState && (queueState.uid ? queueState.uid === X.storage.uid : queueState.dev === X.storage.id); }
   function canWrite() { return connected() && !X.scenario.noInstall && X.freeMB() * 1024 >= X.ENTRY_KB; }
 
   function windowTitle() {
@@ -68,11 +74,15 @@
     const free = X.freeMB(); const s = X.storage; const used = s.totalMB - free;
     $('dev').className = 'dev' + (connected() ? '' : ' off');
     const others = X.devices.filter(d => d.psp || d.install);
-    const pick = others.length > 1 ? `<div class="pick">${others.map(d => `<span class="${d.id === s.id ? 'on' : ''}" data-dev="${esc(d.id)}" title="${esc(d.product || '')}">${esc(d.letter || d.id)} ${d.kind === 'ef0' ? 'internal' : 'stick'}</span>`).join('')}</div>` : '';
+    const pick = others.length > 1 ? `<div class="pick">${others.map(d => `<span class="${X.sameDevice(d, s) ? 'on' : ''}" data-dev="${esc(d.id)}" title="${esc((d.product || '') + (d.installTitle ? ' · ' + d.installTitle : ' · no GBAdhoc') + (X.sameDevice(d, s) ? ' · shown now' : ' · click to work on this one'))}">${esc(d.letter || d.id)} ${d.kind === 'ef0' ? 'internal' : 'stick'}</span>`).join('')}</div>` : '';
     $('dev').innerHTML = connected()
       ? `<div class="h"><i></i>${esc(s.model)} on ${esc(X.where())}</div><div class="l">${esc(s.label)} · ${s.installTitle ? esc(s.installTitle) : 'no GBAdhoc'}</div><div class="meter"><b class="${free * 1024 < X.ENTRY_KB ? 'full' : ''}" style="width:${s.totalMB ? Math.min(100, used / s.totalMB * 100) : 0}%"></b></div><div class="f ${free * 1024 < X.ENTRY_KB ? 'bad' : ''}"><span>${X.fmtMB(free)} free</span><span>${X.fmtMB(s.totalMB)}</span></div>${pick}`
       : `<div class="h"><i></i>No PSP</div><div class="l">Waiting for a PSP in USB mode…</div>${lastDevice ? `<div class="f"><span>Last seen: ${esc(lastDevice.where)}, ${esc(lastDevice.model)}</span></div>` : ''}`;
-    $('dev').querySelectorAll('[data-dev]').forEach(sp => sp.addEventListener('click', () => { if (sp.dataset.dev === s.id) return; prefs.device = sp.dataset.dev; X.storage.id = ''; X.savePrefs(); scan(); }));
+    $('dev').querySelectorAll('[data-dev]').forEach(sp => sp.addEventListener('click', () => {
+      const d = X.devices.find(x => x.id === sp.dataset.dev);
+      if (!d || X.sameDevice(d, s) || running) { if (running) toast('The queue is writing to the PSP shown; switch when it is done', 'warn'); return; }
+      prefs.device = d.id; prefs.deviceUid = d.uid || ''; X.storage.id = ''; X.storage.uid = ''; X.savePrefs(); scan();
+    }));
     const attnKeys = ['unknown', 'moved', 'noart', 'missing'];
     const counts = { lib: X.games.filter(g => !g.orphan).length, xmb: X.games.filter(g => g.entry).length, attn: X.games.filter(g => attnKeys.includes(X.status(g).key)).length };
     $('nav').innerHTML = `<div class="cap">Games</div>
@@ -336,9 +346,10 @@
   }
   async function resumeQueue() {
     if (!queueState) return;
-    // the write said "disconnected": is the PSP there again (same storage)?
+    // the write said "disconnected": is the PSP there again (the same one, by its id)?
     const d = await X.refreshDevice().catch(() => null);
     if (!d) { toast('Still no PSP on USB. Check the cable and that the PSP is in USB mode.', 'warn'); return; }
+    if (!queueHere()) { toast('That queue belongs to another PSP. Connect the PSP it was started on.', 'warn'); render(); return; }
     X.scenario.pspDisconnected = false;
     const list = queueState.ids.map(id => X.games.find(g => g.id === id)).filter(Boolean);
     const at = list.findIndex(g => g.id === queueState.ids[queueState.at]);
@@ -347,12 +358,13 @@
   async function runQueue(list, mode, startAt, chosenOnly) {
     const dr = $('drawer'); dr.classList.add('open'); running = true; let stop = false, unplugged = null;
     const items = list.map((g, i) => ({ g, st: i < startAt ? 'ok' : '', msg: i < startAt ? 'Done earlier' : 'Waiting' }));
-    queueState = { mode, ids: list.map(g => g.id), at: startAt || 0, chosen: !!chosenOnly, paused: false, dev: X.storage.id, next: '' };
+    queueState = { mode, ids: list.map(g => g.id), at: startAt || 0, chosen: !!chosenOnly, paused: false, dev: X.storage.id, uid: X.storage.uid || '',
+      where: `${X.storage.label} on ${X.where()}`, next: '' };
     saveQueue(); render();
     const paint = (done) => {
       const n = items.filter(i => i.st === 'ok').length, bad = items.filter(i => i.st === 'bad').length, warn = items.filter(i => i.st === 'warn').length;
       const head = unplugged ? `Stopped: the PSP was disconnected at "${esc(X.state[unplugged.g.id].title)}"` : done ? (mode === 'make' ? `${n + warn} entries made` : `Art fetched for ${n + warn} games`) + (bad ? `, ${bad} failed` : '') + (stop ? ', stopped' : '') : (mode === 'make' ? 'Making entries' : 'Getting art') + `… ${n + bad + warn} of ${items.length}`;
-      const sub = unplugged ? 'Nothing is half-written. Reconnect the PSP and resume from this game.' : done ? (mode === 'make' ? 'Entries appear in the XMB after the PSP is disconnected from USB.' : "Downloaded art is kept in GBAdhoc's boxart and hero folders when an entry is made.") : (mode === 'make' ? 'Nothing is half-written if you stop.' : 'libretro-thumbnails first, then GBAdhoc-heroart.');
+      const sub = unplugged ? 'Nothing is half-written. Reconnect the PSP and resume from this game.' : done ? (mode === 'make' ? 'Entries appear in the XMB after the PSP is disconnected from USB.' : "The art is in GBAdhoc's boxart and hero folders: GBAdhoc shows it, with or without entries.") : (mode === 'make' ? 'Nothing is half-written if you stop.' : 'libretro-thumbnails first, then GBAdhoc-heroart.');
       const btn = unplugged ? `<button class="b sm primary" id="q-resume" ${connected() ? '' : 'disabled'}>${connected() ? 'Resume' : 'Waiting for the PSP…'}</button><button class="b sm" id="q-close">Close</button>` : done ? '<button class="b sm primary" id="q-close">Close</button>' : '<button class="b sm" id="q-stop">Stop after this one</button>';
       dr.innerHTML = `<div class="dh"><h3>${head}</h3><span class="sub">${sub}</span><span class="sp"></span>${btn}</div>
         <div class="bar2"><b style="width:${(n + bad + warn) / items.length * 100}%"></b></div>
@@ -393,8 +405,11 @@
       // look for it again every 2 s, so Resume lights up when it is back
       const poll = setInterval(async () => {
         if (dr.repaint === null || !queueState || !queueState.paused || running) { clearInterval(poll); return; }
-        const was = X.scenario.pspDisconnected; const d = await X.refreshDevice().catch(() => null);
-        if (d && was) { X.scenario.pspDisconnected = false; render(); if (dr.repaint) dr.repaint(); }
+        // (the host sends no "devices" event for a change this poll has already seen: a PSP
+        // plugged in meanwhile is drawn here)
+        const was = X.scenario.pspDisconnected, seen = X.devices.map(x => x.uid || x.id).join(); const d = await X.refreshDevice().catch(() => null);
+        if (d && was) X.scenario.pspDisconnected = false;
+        if ((d && was) || X.devices.map(x => x.uid || x.id).join() !== seen) { render(); if (dr.repaint) dr.repaint(); }
       }, 2000);
       render(); paint(false);
       return;
@@ -557,8 +572,8 @@
 
   // ---------- devices coming and going ----------
   H.on('devices', async (list) => {
-    const had = connected(), id = X.storage.id;
-    const same = list.find(d => d.id === id && d.root === X.storage.root);
+    const had = connected();
+    const same = list.find(d => X.sameDevice(d, X.storage));   // by its id: another PSP on its letter is not it
     if (had && !same) {
       X.scenario.pspDisconnected = true;
       toast('PSP disconnected', 'bad');
@@ -566,7 +581,8 @@
       if ($('drawer').repaint) $('drawer').repaint();
       return;
     }
-    if (had && same) { X.setDevice(same); render(); return; }
+    // (pickDevice also takes the new list: a second PSP plugged in now shows in the rail)
+    if (had && same) { X.pickDevice(list); X.setDevice(same); render(); return; }
     // nothing connected before: a PSP arrived
     const d = X.pickDevice(list);
     if (d) {
@@ -607,7 +623,7 @@
     setTheme(prefs.theme || (hello.dark ? 'dark' : 'light'));
     X.netStatus().then(n => { netInfo = n; render(); });
     await scan();
-    if (queueState && !X.games.some(g => g.id === queueState.ids[queueState.at])) { queueState = null; saveQueue(); render(); }
+    if (queueState && queueHere() && !X.games.some(g => g.id === queueState.ids[queueState.at])) { queueState = null; saveQueue(); render(); }
     runDemo();
   }
 

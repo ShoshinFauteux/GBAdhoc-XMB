@@ -12,7 +12,10 @@
 
 typedef struct
 {
-   char id[16];           /* "G" for G:, "F0".. for a test folder */
+   char id[16];           /* "G" for G:, "F0".. for a test folder: where it is NOW */
+   char uid[40];          /* which storage it IS: the id this app wrote on it once
+                             (PSP/COMMON/GBAdhocXMB/id.txt).  A drive letter is not an
+                             identity: a second PSP gets the first one's letter. */
    char root[1024];       /* "G:/" */
    char letter[4];        /* "G:" or "" */
    char label[64];        /* volume label */

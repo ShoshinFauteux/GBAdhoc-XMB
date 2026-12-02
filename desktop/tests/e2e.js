@@ -367,7 +367,88 @@
     await stopAndCheck();
   }
 
-  const tests = { main, scanonly, makeone, updateone, nopsp, full, exists, unplug, category, gbmoved, collide, gotwo, dedupe, gotwoboth, online, onlinecgnat, onlinenoupnp };
+  // Art into GBAdhoc's own folders as the .565 files it shows (xw_core.h): a picture of the
+  // owner's as hero and as box art, a slot that is taken (kept, then replaced on request),
+  // and the app showing a .565 (the host serves it as a PNG).  test_app.sh checks the files.
+  async function publish() {
+    const X = window.XMB, D = window.DESK;
+    const size = (url) => new Promise(r => { const im = new Image(); im.onload = () => r(im.naturalWidth + 'x' + im.naturalHeight); im.onerror = () => r('unreadable'); im.src = url; });
+    const gs = byFile('Golden Sun (USA, Europe).gba'), em = byFile('Pokemon - Emerald Version (USA, Europe).gba');
+    const pic = X.customs.find(c => /\.bg\./.test(c.name)) || X.customs[0];
+    check('a picture of the owner\'s to use', !!pic, X.customs.map(c => c.name));
+    check('Golden Sun has no hero in GBAdhoc yet', !gs.ownHero, gs.ownHeroPath);
+    let r = await X.publishArt(gs, 'bg', pic.path, false);
+    check('hero: written as hero/<ROM stem>.565', r.written && /\/hero\/Golden Sun \(USA, Europe\)\.565$/.test(r.path), r);
+    check('hero: the game has it as GBAdhoc\'s own', gs.ownHero === r.url && /\.565$/.test(gs.ownHeroPath));
+    check('hero: the app shows the .565 (480x272)', await size(r.url) === '480x272', await size(r.url));
+    r = await X.publishArt(gs, 'icon', pic.path, false);
+    check('box art: written as boxart/<ROM stem>.565', r.written && /\/boxart\/Golden Sun \(USA, Europe\)\.565$/.test(r.path), r);
+    const bs = (await size(r.url)).split('x').map(Number);
+    check('box art: fitted inside 128x128', bs[0] <= 128 && bs[1] <= 128 && (bs[0] === 128 || bs[1] === 128), bs);
+    r = await X.publishArt(gs, 'bg', pic.path, false);
+    check('a second time: the slot is taken, nothing written', r.taken && !r.written, r);
+    check('Emerald has the owner\'s own hero', /\.png$/.test(em.ownHeroPath), em.ownHeroPath);
+    r = await X.publishArt(em, 'bg', pic.path, false);
+    check('the owner\'s hero is kept', r.taken && !r.written && /\.png$/.test(em.ownHeroPath), r);
+    r = await X.publishArt(em, 'bg', pic.path, true);
+    check('replaced when asked', r.written && /\.565$/.test(em.ownHeroPath), r);
+    r = await X.publishArt(gs, 'icon', gs.path, true);
+    check('a file that is not a picture is refused', !r.written && !!r.error, r);
+    await D.scan();
+    check('after a rescan the .565 files are GBAdhoc\'s own art', /\.565$/.test(byFile('Golden Sun (USA, Europe).gba').ownHeroPath) && /\.565$/.test(byFile('Golden Sun (USA, Europe).gba').ownBoxartPath),
+      [byFile('Golden Sun (USA, Europe).gba').ownHeroPath, byFile('Golden Sun (USA, Europe).gba').ownBoxartPath]);
+    check('and an entry can be made from them', (await X.makeEntry(byFile('Golden Sun (USA, Europe).gba'), null, { replace: true })).ok);
+  }
+
+  // Two PSPs (audit H3).  test_app.sh pulls the one shown (A) once two new entries are on it,
+  // and puts it back when this test asks (the file named by ?back=).  The queue belongs to A:
+  // the other PSP is shown, told so, and nothing of the queue is written to it; back on A, it
+  // resumes there.
+  async function twopsp() {
+    const X = window.XMB, D = window.DESK;
+    const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+    const banner = () => document.getElementById('banners').textContent;
+    check('two PSPs, each with its own id', X.devices.length === 2 && !!X.devices[0].uid && !!X.devices[1].uid && X.devices[0].uid !== X.devices[1].uid, X.devices.map(d => d.uid));
+    const A = { uid: X.storage.uid, root: X.storage.root };
+    check('the rail lists both and marks the one shown', document.querySelectorAll('#dev .pick [data-dev]').length === 2 && document.querySelectorAll('#dev .pick .on').length === 1);
+    const todo = X.games.filter(g => g.recognised && !g.entry && !g.orphan);
+    const ids = todo.map(g => g.id);
+    D.runQueue(todo, 'make', 0, false);
+    await wait(() => D.queueState && D.queueState.paused && !D.running, 120000);
+    check('the queue stopped when its PSP went', D.queueState.at >= 1 && D.queueState.at < todo.length, D.queueState.at);
+    check('the queue is tied to that PSP', D.queueState.uid === A.uid, D.queueState);
+    // "Look again": the other PSP is found and shown
+    await wait(() => document.querySelector('#banners [data-act=retry]') || (X.storage.uid && X.storage.uid !== A.uid), 30000);
+    if (document.querySelector('#banners [data-act=retry]')) document.querySelector('#banners [data-act=retry]').click();
+    await wait(() => !X.scenario.pspDisconnected && !D.ui.scanning && X.storage.uid && X.storage.uid !== A.uid, 60000);
+    const B = { uid: X.storage.uid, entries: X.games.filter(g => g.entry).length };
+    check('the other PSP is shown', B.uid !== A.uid && X.storage.root !== A.root, X.storage.root);
+    check('it is told the queue is another PSP\'s', /interrupted on another PSP/.test(banner()), banner().slice(0, 200));
+    check('no Resume button for it', !document.querySelector('#banners [data-act=resume]'));
+    await D.resumeQueue();
+    await sleep(2500);
+    check('Resume writes nothing to the other PSP', !D.running && X.games.filter(g => g.entry).length === B.entries, X.games.filter(g => g.entry).map(g => g.entry.folder));
+    check('the queue is kept for its own PSP', !!D.queueState && D.queueState.paused && D.queueState.uid === A.uid);
+    // the first PSP comes back (on any letter); the owner picks it in the rail
+    const back = /[?&]back=([^&]+)/.exec(location.search);
+    await window.HOST.call('log', { text: 'twopsp: put A back' }).catch(() => {});
+    out.wantBack = back ? decodeURIComponent(back[1]) : '';
+    await window.HOST.call('testNote', { file: out.wantBack }).catch(() => {});
+    await wait(() => X.devices.length === 2, 60000).catch(() => {});
+    await wait(() => document.querySelectorAll('#dev .pick [data-dev]').length === 2, 30000).catch(() => {});
+    check('the rail lists both again', document.querySelectorAll('#dev .pick [data-dev]').length === 2,
+      { dev: document.getElementById('dev').innerHTML.slice(0, 400), devices: X.devices.map(d => [d.id, d.uid, d.psp, d.install]), disc: X.scenario.pspDisconnected });
+    const a = X.devices.find(d => d.uid === A.uid);
+    check('the first PSP is back, known by its id', !!a, X.devices.map(d => d.uid));
+    document.querySelector(`#dev .pick [data-dev="${a.id}"]`).click();
+    await wait(() => X.storage.uid === A.uid && !D.ui.scanning, 60000);
+    check('picked in the rail: it is shown, with its queue', /A queue was interrupted\./.test(banner()) && !!document.querySelector('#banners [data-act=resume]'), banner().slice(0, 200));
+    await D.resumeQueue();
+    await wait(() => !D.running && !D.queueState, 120000);
+    check('the queue finished on its own PSP', X.games.filter(g => ids.includes(g.id)).every(g => !!g.entry), X.games.filter(g => ids.includes(g.id) && !g.entry).map(g => g.file));
+  }
+
+  const tests = { main, scanonly, makeone, updateone, nopsp, full, exists, unplug, category, gbmoved, collide, gotwo, dedupe, gotwoboth, online, onlinecgnat, onlinenoupnp, publish, twopsp };
   window.addEventListener('DOMContentLoaded', async () => {
     try {
       await wait(() => window.DESK && !window.DESK.ui.scanning && window.HOST, 60000);

@@ -291,5 +291,46 @@ $PY "$HERE/tests/make_fakepsp.py" "$EF0" --go >/dev/null
    --title "Tetris" --folder XMB_Tetris --no-art >/dev/null || { echo "FAIL: xmbwrap on the Memory Stick"; rc=1; }
 app gotwoboth gotwoboth "$MS0,go" "$EF0,ef0,go" && result "$OUT/gotwoboth.json"
 
+echo "== publish: art into GBAdhoc's own folders as the .565 files GBAdhoc 5.0.0 shows"
+fresh publish
+cp "$CARD/PSP/GAME/GBAdhoc/hero/Pokemon - Emerald Version (USA, Europe).png" "$OUT/emerald-hero.png"
+app publish publish && result "$OUT/publish.json"
+G="$CARD/PSP/GAME/GBAdhoc"
+$PY -I "$HERE/../tools/check_565.py" hero "$G/hero/Golden Sun (USA, Europe).565" "$G/hero/Pokemon - Emerald Version (USA, Europe).565" \
+  && echo "  ok   the heroes are files GBAdhoc 5.0.0 loads (480x272, stride 512)" || rc=1
+$PY -I "$HERE/../tools/check_565.py" box "$G/boxart/Golden Sun (USA, Europe).565" \
+  && echo "  ok   the box art is a file GBAdhoc 5.0.0 loads (inside 128x128)" || rc=1
+[ ! -e "$G/hero/Pokemon - Emerald Version (USA, Europe).png" ] && echo "  ok   the replaced picture is gone" || { echo "FAIL: the old hero .png is still there"; rc=1; }
+[ -z "$(find "$G/hero" "$G/boxart" -name '*.xmbtmp')" ] && echo "  ok   no temporary file left" || { echo "FAIL: a .xmbtmp was left"; rc=1; }
+
+echo "== twopsp: two PSPs; a queue interrupted on one is never resumed onto the other"
+PA="$OUT/twopsp-a"; PB="$OUT/twopsp-b"; rm -rf "$PA" "$PB" "$OUT/twopsp.back"
+for c in "$PA" "$PB"; do
+  $PY "$HERE/tests/make_fakepsp.py" "$c" >/dev/null
+  "$HERE/dist/xmbwrap.exe" --rom-file "$c/PSP/GAME/GBAdhoc/roms/Pokemon - Emerald Version (USA, Europe).gba" \
+     --title "Pokemon Emerald" --folder XMB_Pokemon_Emerald >/dev/null
+done
+( XMB_SLOW=1200 app twopsp "twopsp&back=$(win "$OUT/twopsp.back")" "$PA" "$PB" ) &
+pid=$!
+for i in $(seq 1 400); do   # two new entries written on A -> pull it
+  [ "$(ls -d "$PA"/PSP/GAME/XMB_* 2>/dev/null | wc -l)" -ge 3 ] && break
+  sleep 0.1
+done
+mv "$PA/PSP" "$PA/PSP.unplugged"
+BN=$(ls -d "$PB"/PSP/GAME/XMB_* 2>/dev/null | wc -l)
+for i in $(seq 1 900); do   # the test asks for A back once it has looked at B
+  [ -f "$OUT/twopsp.back" ] && break
+  kill -0 $pid 2>/dev/null || break
+  sleep 0.1
+done
+[ "$(ls -d "$PB"/PSP/GAME/XMB_* 2>/dev/null | wc -l)" = "$BN" ] && echo "  ok   nothing was written to the other PSP ($BN entry there, as before)" || { echo "FAIL: entries appeared on the other PSP"; rc=1; }
+mv "$PA/PSP.unplugged" "$PA/PSP"
+wait $pid
+[ -f "$OUT/twopsp.json" ] && result "$OUT/twopsp.json" || { echo "FAIL: twopsp: the app gave no result"; rc=1; }
+[ "$(ls -d "$PB"/PSP/GAME/XMB_* 2>/dev/null | wc -l)" = "$BN" ] && echo "  ok   the other PSP still has only its own entry" || { echo "FAIL: entries on the other PSP at the end"; rc=1; }
+[ "$(ls -d "$PA"/PSP/GAME/XMB_* 2>/dev/null | wc -l)" -ge 6 ] && echo "  ok   the queue's entries are all on the PSP it was started on" || { echo "FAIL: entries missing on the first PSP"; rc=1; }
+A_ID=$(cat "$PA/PSP/COMMON/GBAdhocXMB/id.txt" 2>/dev/null); B_ID=$(cat "$PB/PSP/COMMON/GBAdhocXMB/id.txt" 2>/dev/null)
+[ ${#A_ID} = 16 ] && [ ${#B_ID} = 16 ] && [ "$A_ID" != "$B_ID" ] && echo "  ok   each PSP carries its own id (PSP/COMMON/GBAdhocXMB/id.txt)" || { echo "FAIL: ids \"$A_ID\" \"$B_ID\""; rc=1; }
+
 [ $rc = 0 ] && echo "ALL PASS" || echo "FAILED"
 exit $rc

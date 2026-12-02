@@ -442,6 +442,14 @@ static void on_message(const char *text)
       }
       reply(id, 1, "true", NULL, NULL);
    }
+   else if (!strcmp(cmd, "testNote"))
+   {
+      /* tests only (an --result run): an empty file, the sign a test gives its script */
+      const char *f = jv_str(args, "file", "");
+      if (g_result[0] && f[0])
+         xw_write_file(f, "", 0);
+      reply(id, 1, "true", NULL, NULL);
+   }
    else if (!strcmp(cmd, "testResult"))
    {
       reply(id, 1, "true", NULL, NULL);

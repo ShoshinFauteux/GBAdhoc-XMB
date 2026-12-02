@@ -7,6 +7,7 @@
 
 #include <windows.h>
 #include <winioctl.h>
+#include <bcrypt.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -351,6 +352,50 @@ static void fill_space(psp_dev *d)
    }
 }
 
+/* ---- which PSP this is ----
+ * Queues, and the storage the app shows, were tied to a drive letter.  With
+ * two PSPs, the second one gets the first one's letter the moment the first
+ * is unplugged, and a queue interrupted on one was resumed onto the other
+ * (audit H3).  So each storage carries its own id: 16 random hex digits in
+ * PSP/COMMON/GBAdhocXMB/id.txt, written the first time the app sees a PSP's
+ * storage (one that reports itself as a PSP, or has GBAdhoc on it) and read
+ * ever after.  A PSP Go's two storages each have one. */
+static void dev_uid(psp_dev *d)
+{
+   char dir[1100], p[1200];
+   unsigned char head[40];
+   size_t got = 0, i;
+   d->uid[0] = '\0';
+   u_join(dir, sizeof(dir), d->root, "PSP/COMMON/GBAdhocXMB");
+   u_join(p, sizeof(p), dir, "id.txt");
+   if (u_read_head(p, head, sizeof(head) - 1, &got) == 0 && got >= 16)
+   {
+      for (i = 0; i < got && i < 32 && ((head[i] >= '0' && head[i] <= '9') || (head[i] >= 'a' && head[i] <= 'f')); i++)
+         d->uid[i] = (char)head[i];
+      d->uid[i] = '\0';
+      if (i >= 16)
+         return;
+      d->uid[0] = '\0';
+   }
+   if (!d->psp && !d->install[0])
+      return;                       /* some other drive with a PSP folder: not written to */
+   {
+      unsigned char r[8];
+      char id[20];
+      if (BCryptGenRandom(NULL, r, sizeof(r), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
+         return;
+      for (i = 0; i < 8; i++)
+         snprintf(id + i * 2, 3, "%02x", r[i]);
+      id[16] = '\n';
+      if (u_mkdirs(dir) == 0 && u_write_durable(p, id, 17) == 0)
+      {
+         id[16] = '\0';
+         snprintf(d->uid, sizeof(d->uid), "%s", id);
+         u_log("%s: this storage is now %s (PSP/COMMON/GBAdhocXMB/id.txt)", d->root, d->uid);
+      }
+   }
+}
+
 int psp_devices(psp_dev *out, int cap)
 {
    int n = 0, i;
@@ -375,6 +420,7 @@ int psp_devices(psp_dev *out, int cap)
          d->fake = 1;
          fill_space(d);
          find_install(d->root, d->install, sizeof(d->install), d->install_title, sizeof(d->install_title));
+         dev_uid(d);
          n++;
       }
       return n;
@@ -414,6 +460,7 @@ int psp_devices(psp_dev *out, int cap)
          strcpy(d->kind, d->psp && strstr(d->product, "\" SS") ? "ef0" : "ms0");
          fill_space(d);
          find_install(d->root, d->install, sizeof(d->install), d->install_title, sizeof(d->install_title));
+         dev_uid(d);
          n++;
       }
       SetErrorMode(old);
@@ -449,6 +496,7 @@ static void dev_json(sb *b, const psp_dev *d)
 {
    sb_add(b, "{");
    sb_kv_str(b, "id", d->id);
+   sb_kv_str(b, "uid", d->uid);
    sb_kv_str(b, "root", d->root);
    sb_kv_str(b, "letter", d->letter);
    sb_kv_str(b, "label", d->label);
@@ -1404,6 +1452,18 @@ int psp_make(const jv *args, psp_prog cb, void *ctx, sb *out, char *code,
       strcpy(code, "disconnected");
       snprintf(err, cap, "The PSP was disconnected. Reconnect it in USB mode and run the queue again; nothing was half-written.");
       return -1;
+   }
+   {
+      /* `uid`: GBAdhoc's storage as the page knows it.  Another PSP on that drive
+       * letter is not the one this entry is for. */
+      const char *want = jv_str(args, "uid", "");
+      const psp_dev *g0 = gbdev[0] && strcmp(gbdev, d.id) ? &gd : &d;
+      if (want[0] && g0->uid[0] && strcmp(want, g0->uid) != 0)
+      {
+         strcpy(code, "disconnected");
+         snprintf(err, cap, "Another PSP is connected where this one was. Reconnect the PSP the queue was started on; nothing was half-written.");
+         return -1;
+      }
    }
    if (!gbdev[0] || !strcmp(gbdev, d.id))
       gd = d;
