@@ -353,7 +353,7 @@ static void chips_for(const game *g, float x, float y, float maxw, int rows)
    uint32_t dot[8];
    int n = 0, st = game_status(g), i, row = 0;
    float cx = x;
-   snprintf(c[n], 96, "%s", status_label(st));
+   snprintf(c[n], 96, "%s", game_status_label(g));
    dot[n++] = status_colour(st);
    if (g->m.recognised)
    {
@@ -716,7 +716,8 @@ static void confirm_batch(const int *list, int n)
    }
    g_o.nlist = i;
    snprintf(g_o.title, sizeof(g_o.title), "Make %d %s?", n, n == 1 ? "entry" : "entries");
-   snprintf(g_o.sub, sizeof(g_o.sub), "These icons are written to %s/PSP/GAME \xC2\xB7 about %d KB", g_st.dev, n * 200);
+   snprintf(g_o.sub, sizeof(g_o.sub), "These icons are written to %s/PSP/GAME%s%s \xC2\xB7 about %d KB", g_st.dev,
+            g_st.install_cat[0] ? "/" : "", g_st.install_cat, n * 200);
    if (noart)
    {
       if (will)
@@ -775,7 +776,8 @@ static int game_rows(const game *g, row_t *r)
             "Offline: connect in Settings \xE2\x80\xBA Network to fetch art, or make the entry with the art it has.");
    n++;
    r[n].act = 1; r[n].primary = 1; r[n].id = R_MAKE;
-   snprintf(r[n].v, 160, "%s", g->entry >= 0 ? (g_entries[g->entry].rom_moved ? "Update entry \xC2\xB7 fix ROM path" : "Update entry") : "Make entry");
+   snprintf(r[n].v, 160, "%s", g->entry >= 0 ? (g_entries[g->entry].rom_moved ? "Update entry \xC2\xB7 fix ROM path" :
+                               g_entries[g->entry].gb_moved ? "Update entry \xC2\xB7 fix GBAdhoc path" : "Update entry") : "Make entry");
    n++;
    if (g->entry >= 0)
    {
@@ -812,6 +814,11 @@ static void draw_game(view *v)
       else if (g->entry >= 0 && g_entries[g->entry].rom_moved)
       {
          snprintf(cap, sizeof(cap), "Its ROM moved to %s. Update the entry to point launch.ini there.", g->folder);
+         bg = 0x29EF3F6Du; bd = 0x73EF3F6Du; fg = 0xFFFFC4D3u;
+      }
+      else if (g->entry >= 0 && g_entries[g->entry].gb_moved)
+      {
+         snprintf(cap, sizeof(cap), "GBAdhoc moved to %s. Update the entry to point launch.ini there.", g_st.install_rel);
          bg = 0x29EF3F6Du; bd = 0x73EF3F6Du; fg = 0xFFFFC4D3u;
       }
       else if (g->custom_msg[0])
@@ -1056,8 +1063,8 @@ static void make_flow(int gi, int replace)
    if (!g_st.found)
    {
       dlg("GBAdhoc is not installed", NULL, g_st.is_go
-          ? "An entry opens GBAdhoc, so it needs GBAdhoc in PSP/GAME/GBAdhoc on the internal storage (ef0:) or the Memory Stick (ms0:). Install it, then rescan from Settings."
-          : "An entry opens GBAdhoc, so it needs GBAdhoc in PSP/GAME/GBAdhoc on the Memory Stick. Install it, then rescan from Settings.");
+          ? "An entry opens GBAdhoc, so it needs GBAdhoc in PSP/GAME, or in a category folder one level down (PSP/GAME/CAT_Emulators/GBAdhoc), on the internal storage (ef0:) or the Memory Stick (ms0:). Install it, then rescan from Settings."
+          : "An entry opens GBAdhoc, so it needs GBAdhoc in PSP/GAME, or in a category folder one level down (PSP/GAME/CAT_Emulators/GBAdhoc), on the Memory Stick. Install it, then rescan from Settings.");
       add_btn("OK", act_close, 0, 0);
       return;
    }
@@ -1067,7 +1074,7 @@ static void make_flow(int gi, int replace)
       no_space();
       return;
    }
-   if (g->entry >= 0 && !replace && !g_entries[g->entry].rom_moved)
+   if (g->entry >= 0 && !replace && !g_entries[g->entry].rom_moved && !g_entries[g->entry].gb_moved)
    {
       entry_t *e = &g_entries[g->entry];
       fmt_day(e->made, day, sizeof(day));
@@ -1952,7 +1959,8 @@ static void key_settings(view *v, int k)
          else
             ui_network_connect();
          break;
-      case 7: toast(g_st.found ? "Entries launch this GBAdhoc; updating it updates every entry" : "Install GBAdhoc in PSP/GAME/GBAdhoc first", g_st.found ? TOAST_OK : TOAST_WARN); break;
+      case 7: toast(g_st.found ? (g_st.install_cat[0] ? "Entries launch this GBAdhoc and are made beside it, in its category" : "Entries launch this GBAdhoc; updating it updates every entry")
+                               : "Install GBAdhoc in PSP/GAME or a category folder first", g_st.found ? TOAST_OK : TOAST_WARN); break;
       case 8: act_about(0); break;
       }
    }
@@ -2342,7 +2350,8 @@ static void draw_overlay(void)
       else if (g_o.kind == O_MAKE)
       {
          title = !done ? (g_o.mode ? "Updating entry" : "Making entry") : g_task.result == RES_OK ? "Entry made" : "Could not make the entry";
-         snprintf(sub, sizeof(sub), "%s/PSP/GAME/\xE2\x80\xA6 \xC2\xB7 the ROM stays where it is", g_st.dev);
+         snprintf(sub, sizeof(sub), "%s/PSP/GAME/%s%s\xE2\x80\xA6 \xC2\xB7 the ROM stays where it is", g_st.dev,
+                  g_st.install_cat, g_st.install_cat[0] ? "/" : "");
          if (done && g_task.result == RES_NOSPACE && g_o.done_at == 0)
          {
             g_o.done_at = now_s();

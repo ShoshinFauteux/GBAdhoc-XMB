@@ -7,6 +7,7 @@
 #ifndef XMBAPP_MODEL_H
 #define XMBAPP_MODEL_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include "names.h"
 
@@ -14,6 +15,8 @@
 #define MAX_ENTRIES 400
 #define MAX_FOLDERS 16
 #define PATHCAP 256
+/* <category>/<name> under PSP/GAME: what fits "ms0:/PSP/GAME/<it>/launch.ini" in PATHCAP */
+#define ENTRY_FOLDER_CAP (PATHCAP - 14 - 11)
 #define MAX_CUSTOM 256
 
 enum { ART_NONE = 0, ART_OWN, ART_NET, ART_PIC, ART_ENTRY, ART_CUSTOM };
@@ -85,13 +88,15 @@ typedef struct game
 typedef struct
 {
    char dir[PATHCAP];        /* "ms0:/PSP/GAME/XMB_Pokemon_Emerald" */
-   char folder[64];
+   char dev[8];              /* "ms0:" or "ef0:", where the entry is */
+   char folder[ENTRY_FOLDER_CAP];   /* under PSP/GAME: "XMB_x", or "CAT_GBA/XMB_x" in a category */
    char title[128];
    char rom[PATHCAP];        /* launch.ini rom = */
    char gbadhoc[128];
    long made;                /* unix seconds (file time) */
    int game;                 /* -1: its ROM is not on the card */
    int rom_moved;
+   int gb_moved;             /* launch.ini's gbadhoc is gone: GBAdhoc moved */
    int has_icon, has_pic;
 } entry_t;
 
@@ -101,7 +106,11 @@ typedef struct
    char label[32];           /* "Memory Stick", "internal storage" */
    int is_go;
    char install[PATHCAP];    /* "ms0:/PSP/GAME/GBAdhoc" */
-   char install_rel[96];     /* "PSP/GAME/GBAdhoc" */
+   char install_rel[PATHCAP];   /* "PSP/GAME/GBAdhoc", "PSP/GAME/CAT_Emu/GBAdhoc" */
+   char install_cat[PATHCAP];   /* its Categories Lite category, "CAT_Emu"; "" at the
+                                   top of PSP/GAME.  New entries are made beside it. */
+   size_t install_cat_bytes;    /* the category's long name in UTF-8 bytes, as Categories
+                                   Lite's folder mode counts it (install_cat may be 8.3) */
    char version[48];         /* "4.5.0" from its PARAM.SFO */
    int found;
    char app_dir[PATHCAP];    /* this app's own folder */
@@ -128,6 +137,7 @@ extern int g_scan_ver;            /* bumped by every finished scan */
 enum { ST_UNKNOWN, ST_MOVED, ST_INXMB, ST_NOART, ST_READY, ST_MISSING };
 int game_status(const game *g);
 const char *status_label(int st);
+const char *game_status_label(const game *g);   /* "GBAdhoc moved" where it is that */
 uint32_t status_colour(int st);
 int game_has_icon(const game *g);      /* an icon other than the title card */
 const char *sys_name(int sys);         /* "Game Boy Advance" */
@@ -140,6 +150,8 @@ void prefs_save(void);
 
 /* The scan (runs on the worker).  progress(msg, sub, frac). */
 typedef void (*scan_progress)(const char *msg, const char *sub, float frac);
+/* GBAdhoc and entries are looked for in PSP/GAME and one folder down, in
+ * Categories Lite's category folders (shared/xw_core.h), on ms0: and ef0:. */
 int model_find_install(void);
 void model_scan(scan_progress p);
 void model_scan_entries(void);

@@ -553,26 +553,155 @@ static const char *ifind(const char *hay, const char *needle)
    return NULL;
 }
 
+static int exists(const char *path);
+
+/* The end of the path part starting at `p` (its '/' or '\', or the NUL). */
+static const char *part_end(const char *p)
+{
+   while (*p && *p != '/' && *p != '\\')
+      p++;
+   return p;
+}
+
 int xw_infer(const char *rom_path, char *root, size_t root_cap, char *gbadhoc,
              size_t gb_cap, char *rel, size_t rel_cap)
 {
-   const char *g = ifind(rom_path, "/PSP/GAME/"), *f, *r;
+   const char *g = ifind(rom_path, "/PSP/GAME/"), *f, *r, *roms;
    size_t i;
    if (!g)
       return -1;
-   f = g + 10;                                  /* the install folder */
-   r = f;
-   while (*r && *r != '/' && *r != '\\')
-      r++;
-   if (r == f || !*r || !ifind(r, "/roms/") || ifind(r, "/roms/") != r)
+   f = g + 10;                       /* the install folder, or its category */
+   r = part_end(f);
+   if (r == f || !*r || !(roms = ifind(r, "/roms/")))
       return -1;
+   if (roms != r)
+   {
+      /* one folder down: PSP/GAME/<category>/<install>/roms/ (Categories
+       * Lite), when <category> is a folder to look inside (xw_core.h) */
+      const char *s = r + 1;
+      char cat[512], p[1100];
+      static const char *game[] = { "EBOOT.PBP", "PARAM.PBP", "PBOOT.PBP" };
+      int is_game = 0;
+      r = part_end(s);
+      if (r == s || roms != r || (size_t)(s - 1 - f) >= sizeof(cat))
+         return -1;
+      snprintf(cat, sizeof(cat), "%.*s", (int)(s - 1 - f), f);
+      for (i = 0; i < 3; i++)
+      {
+         snprintf(p, sizeof(p), "%.*s/%s", (int)(s - 1 - rom_path), rom_path, game[i]);
+         is_game |= exists(p);
+      }
+      if (!xw_is_container(cat, is_game))
+         return -1;
+   }
    snprintf(root, root_cap, "%.*s/", (int)(g - rom_path), rom_path);
    snprintf(gbadhoc, gb_cap, "PSP/GAME/%.*s", (int)(r - f), f);
+   for (i = 0; gbadhoc[i]; i++)
+      if (gbadhoc[i] == '\\')
+         gbadhoc[i] = '/';
    snprintf(rel, rel_cap, "%s", r + 6);
    for (i = 0; rel[i]; i++)
       if (rel[i] == '\\')
          rel[i] = '/';
    return rel[0] ? 0 : -1;
+}
+
+/* ---- PSP/GAME and Categories Lite (xw_core.h) ---- */
+
+int xw_is_container(const char *name, int is_game)
+{
+   if (!name[0] || name[0] == '.')
+      return 0;
+   if ((name[0] == 'C' || name[0] == 'c') && (name[1] == 'A' || name[1] == 'a') &&
+       (name[2] == 'T' || name[2] == 't') && name[3] == '_')
+      return 1;
+   return !is_game;
+}
+
+void xw_category_of(const char *path, char *out, size_t cap)
+{
+   const char *p = path, *e;
+   if ((p[0] == 'P' || p[0] == 'p') && ifind(p, "PSP/GAME/") == p)
+      p += 9;
+   e = part_end(p);
+   /* "<category>/<name>": the first part, when a second one follows */
+   if (*e && e[1] && *part_end(e + 1) == '\0')
+      snprintf(out, cap, "%.*s", (int)(e - p), p);
+   else
+      snprintf(out, cap, "%s", "");
+}
+
+size_t xw_folder_cap_n(size_t n)
+{
+   if (!n)
+      return 32;
+   return n + 8 >= 30 ? 8 : 30 - n;
+}
+
+size_t xw_folder_cap(const char *category)
+{
+   return xw_folder_cap_n(category ? strlen(category) : 0);
+}
+
+int xw_folder_ok(const char *folder)
+{
+   const char *p = folder;
+   int parts = 0;
+   if (!folder || !folder[0])
+      return -1;
+   while (*p)
+   {
+      const char *e = part_end(p);
+      size_t n = (size_t)(e - p);
+      /* no "." or ".." (or "...": all dots), and nothing the walks pass over or
+       * FAT trims: a part starting with '.' or ' ', or ending with '.' or ' ' */
+      if (!n || p[0] == '.' || p[0] == ' ' || p[n - 1] == '.' || p[n - 1] == ' ' || *e == '\\')
+         return -1;
+      if (++parts > 2)
+         return -1;
+      p = *e ? e + 1 : e;
+      if (*e && !*p)
+         return -1;                    /* a trailing '/' */
+   }
+   return 0;
+}
+
+int xw_folder_unique(const char *category, const char *name, size_t cap,
+                     int (*taken)(const char *folder, void *ctx), void *ctx,
+                     char *out, size_t out_cap)
+{
+   const char *cat = category ? category : "";
+   size_t len = name ? strlen(name) : 0;
+   int k;
+   if (!len || !out_cap)
+      return -1;
+   for (k = 1; k <= XW_FOLDER_SUFFIX_MAX; k++)
+   {
+      char sfx[8] = "";
+      size_t n = len, sl;
+      int w;
+      if (k > 1)
+         snprintf(sfx, sizeof(sfx), "_%d", k);
+      sl = strlen(sfx);
+      if (n + sl > cap)
+      {
+         n = cap > sl + 1 ? cap - sl : 1;
+         while (n > 1 && name[n - 1] == '_')
+            n--;
+      }
+      w = snprintf(out, out_cap, "%s%s%.*s%s", cat, cat[0] ? "/" : "", (int)n, name, sfx);
+      if (w < 0 || (size_t)w >= out_cap)
+         break;
+      if (!taken(out, ctx))
+         return 0;
+   }
+   out[0] = '\0';
+   return -1;
+}
+
+int xw_gbadhoc_path_ok(const char *gbadhoc)
+{
+   return gbadhoc && strlen("ms0:/") + strlen(gbadhoc) <= XW_GBADHOC_DIR_MAX;
 }
 
 int xw_rom_for_psp(const char *rom_path, const char *rel, char *out, size_t cap)
@@ -619,6 +748,19 @@ static int exists(const char *path)
    if (f)
       fclose(f);
    return f != NULL;
+}
+
+static int is_dir(const char *path)
+{
+#ifdef _WIN32
+   wchar_t *w = wide(path);
+   DWORD a = w ? GetFileAttributesW(w) : INVALID_FILE_ATTRIBUTES;
+   free(w);
+   return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+#else
+   struct stat st;
+   return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+#endif
 }
 
 void xw_title_from_rom(const char *rom_rel, char *out, size_t cap)
@@ -750,7 +892,8 @@ void xw_launch_ini(const xw_entry *e, char *out, size_t cap)
    snprintf(out, cap,
             "# A GBAdhoc game entry (made by xmbwrap; docs/XMB-LAUNCH.md).\n"
             "# rom: relative to GBAdhoc's roms folder.  gbadhoc: GBAdhoc's folder,\n"
-            "# looked for on this entry's device first, then the other one.\n"
+            "# looked for on this entry's device first, then the other one; if it\n"
+            "# moved, its folder name in PSP/GAME or one category folder down.\n"
             "rom = %s\n"
             "gbadhoc = %s\n",
             e->rom, e->gbadhoc && e->gbadhoc[0] ? e->gbadhoc : "PSP/GAME/GBAdhoc");
@@ -760,12 +903,18 @@ int xw_make_entry(const xw_entry *e, char *made, size_t made_cap, char *err,
                   size_t err_cap)
 {
    xw_buf pbp = { 0, 0 };
-   char folder[64], dir[1024], path[1100], ini[1400];
+   char folder[512], dir[1024], path[1100], ini[1400];
    int rc = -1;
 
    if (!e->title || !e->title[0] || !e->rom || !e->rom[0] || !e->root)
    {
       snprintf(err, err_cap, "A title, a ROM and a destination are needed.");
+      return -1;
+   }
+   if (e->folder && e->folder[0] &&
+       (xw_folder_ok(e->folder) != 0 || strlen(e->folder) >= sizeof(folder)))
+   {
+      snprintf(err, err_cap, "The entry's folder must be a name, or <category>/<name>, under PSP/GAME.");
       return -1;
    }
    if (xw_build_pbp(e, NULL, NULL, &pbp, err, err_cap) != 0)
@@ -776,6 +925,39 @@ int xw_make_entry(const xw_entry *e, char *made, size_t made_cap, char *err,
       xw_folder_from_title(e->title, folder, sizeof(folder));
    join(path, sizeof(path), e->root, "PSP/GAME");
    join(dir, sizeof(dir), path, folder);
+   {
+      /* <category>/<name>: never inside a game folder (xw_is_container), where
+       * neither app nor Categories Lite would ever find the entry */
+      const char *sl = strchr(folder, '/');
+      if (sl)
+      {
+         static const char *game[] = { "EBOOT.PBP", "PARAM.PBP", "PBOOT.PBP" };
+         char cat[520], cdir[1100], p[1200];
+         int i, is_game = 0;
+         snprintf(cat, sizeof(cat), "%.*s", (int)(sl - folder), folder);
+         join(cdir, sizeof(cdir), path, cat);
+         for (i = 0; i < 3; i++)
+         {
+            join(p, sizeof(p), cdir, game[i]);
+            is_game |= exists(p);
+         }
+         if (is_dir(cdir) && !xw_is_container(cat, is_game))
+         {
+            snprintf(err, err_cap, "PSP/GAME/%s is a game folder, not a category folder: an entry in it "
+                                   "would never be found. Choose another folder.", cat);
+            goto out;
+         }
+      }
+   }
+   /* never into a folder that is there and not an entry: another program,
+    * or a category folder (an EBOOT.PBP would make it a game) */
+   join(path, sizeof(path), dir, "launch.ini");
+   if (is_dir(dir) && !exists(path))
+   {
+      snprintf(err, err_cap, "PSP/GAME/%s is already there and is not a GBAdhoc entry "
+                             "(another program, or a category folder). Choose another folder.", folder);
+      goto out;
+   }
    if (xw_mkdirs(dir) != 0)
    {
       snprintf(err, err_cap, "Cannot create the folder %s", dir);

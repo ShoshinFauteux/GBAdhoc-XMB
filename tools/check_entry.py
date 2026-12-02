@@ -5,12 +5,18 @@
   check_entry.py --sfo-ref REF.SFO ENTRY/EBOOT.PBP     (PARAM.SFO byte-identical)
   check_entry.py --card TEMPLATE.PBP CARD [EXPECT.json] (every entry on a card)
 
---card checks every PSP/GAME/<folder>/ with a launch.ini: the PBP's layout,
+--card checks every PSP/GAME/<folder>/ with a launch.ini, and one level down in
+Categories Lite category folders (PSP/GAME/CAT_GBA/<folder>/): the PBP's layout,
 DATA.PSP is the launcher's, PARAM.SFO is the template's but for TITLE, ICON0
 is a 144x80 PNG and PIC1 (if any) a 480x272 one, launch.ini's ROM and GBAdhoc
-exist on the card, and nothing half-written is left in PSP/GAME.  EXPECT.json
-(optional) maps folder -> {"title": ..., "rom": ...} that must match, and
-lists the folders there must be ("folders").
+exist on the card (looked up case-blind, as FAT does), and nothing half-written
+is left in PSP/GAME.  EXPECT.json
+(optional) maps folder ("XMB_x" or "CAT_GBA/XMB_x") -> {"title", "rom",
+"gbadhoc"} that must match, lists the folders there must be ("folders") and
+must not ("absent"), entries whose ROM is gone ("romMissing"), and entries
+whose launch.ini still names a GBAdhoc that moved ("gbMoved"; their ROM is
+looked for under "gbadhocNow"); "gbadhocCard" is the card GBAdhoc is on when it is
+not this one (a PSP Go's other storage).
 """
 import json, os, struct, sys, zlib
 
@@ -56,15 +62,53 @@ def ini_of(path):
     return kv
 
 
+def game_dirs(game):
+    """PSP/GAME's folders and, one level down, those in Categories Lite's category folders
+    (shared/xw_core.h: a name starting CAT_, or a folder with no EBOOT/PARAM/PBOOT.PBP),
+    as names relative to PSP/GAME ("XMB_x", "CAT_GBA/XMB_x")."""
+    out = []
+    for name in sorted(os.listdir(game)):
+        d = os.path.join(game, name)
+        if not os.path.isdir(d) or name.startswith("."):
+            continue
+        out.append(name)
+        is_game = any(os.path.exists(os.path.join(d, f)) for f in ("EBOOT.PBP", "PARAM.PBP", "PBOOT.PBP"))
+        if name[:4].upper() == "CAT_" or not is_game:
+            out += [name + "/" + s for s in sorted(os.listdir(d))
+                    if os.path.isdir(os.path.join(d, s)) and not s.startswith(".")]
+    return out
+
+
+def on_card(root, rel, isdir):
+    """rel exists under root as FAT finds it: case-blind (a Linux test card is not)."""
+    cur = root
+    for part in [x for x in rel.replace("\\", "/").split("/") if x]:
+        nxt = os.path.join(cur, part)
+        if not os.path.exists(nxt):
+            try:
+                m = [n for n in os.listdir(cur) if n.lower() == part.lower()]
+            except OSError:
+                return False
+            if not m:
+                return False
+            nxt = os.path.join(cur, m[0])
+        cur = nxt
+    return os.path.isdir(cur) if isdir else os.path.isfile(cur)
+
+
+def x_gb(expect, name):
+    x = expect.get(name)
+    return x.get("gbadhoc") if isinstance(x, dict) else None
+
+
 def card(tpl_path, root, expect):
     t = pbp(tpl_path)
     st = sfo(t[0])
     game = os.path.join(root, "PSP", "GAME")
+    gbroot = expect.get("gbadhocCard", root)
     bad, seen = 0, []
-    for name in sorted(os.listdir(game)):
+    for name in game_dirs(game):
         d = os.path.join(game, name)
-        if not os.path.isdir(d):
-            continue
         if not os.path.isfile(os.path.join(d, "EBOOT.PBP")):
             if os.path.isfile(os.path.join(d, "launch.ini")) or name.endswith((".part", ".tmp")):
                 print("FAIL: %s: an entry in PSP/GAME with no EBOOT.PBP (half-written)" % name)
@@ -92,10 +136,14 @@ def card(tpl_path, root, expect):
             kv = ini_of(os.path.join(d, "launch.ini"))
             gb = kv.get("gbadhoc", "")
             rom = kv.get("rom", "")
-            if not os.path.isdir(os.path.join(root, gb)):
+            if not on_card(gbroot, gb, True) and name not in expect.get("gbMoved", []):
                 why.append("gbadhoc %r not on the card" % gb)
-            rp = os.path.join(root, rom.split(":/", 1)[1]) if ":/" in rom else os.path.join(root, gb, "roms", rom)
-            if not os.path.isfile(rp) and name not in expect.get("romMissing", []):
+            if x_gb(expect, name) is not None and gb != x_gb(expect, name):
+                why.append("gbadhoc %r, want %r" % (gb, x_gb(expect, name)))
+            if name in expect.get("gbMoved", []):
+                gb = expect.get("gbadhocNow", gb)      # its ROM is where GBAdhoc is now
+            rp = (root, rom.split(":/", 1)[1]) if ":/" in rom else (gbroot, gb + "/roms/" + rom)
+            if not on_card(rp[0], rp[1], False) and name not in expect.get("romMissing", []):
                 why.append("rom %r not on the card" % rom)
             x = expect.get(name)
             if x and x.get("title") is not None and se["TITLE"][1] != x["title"]:

@@ -21,6 +21,7 @@
   &nbsp;&nbsp;·&nbsp;&nbsp; <a href="#install">Install</a>
   &nbsp;&nbsp;·&nbsp;&nbsp; <a href="#play-online-host-from-your-pc"><b>Play online</b></a>
   &nbsp;&nbsp;·&nbsp;&nbsp; <a href="#faq-and-troubleshooting">FAQ</a>
+  &nbsp;&nbsp;·&nbsp;&nbsp; <a href="#i-use-categories-lite">Categories Lite</a>
   &nbsp;&nbsp;·&nbsp;&nbsp; <a href="#pre-release-more-work-before-10">Known issues</a>
   &nbsp;&nbsp;·&nbsp;&nbsp; <a href="https://github.com/ShoshinFauteux/GBAdhoc">GBAdhoc</a>
 </p>
@@ -144,8 +145,9 @@ Something not working? See the [FAQ and troubleshooting](#faq-and-troubleshootin
 ### PSP app
 
 - **Runs on the console.** A standalone app in the Game column. It finds GBAdhoc on the Memory
-  Stick or on a PSP Go's internal storage and scans its `roms` folder, the per-system folders
-  `roms/GBA`, `roms/GB` and `roms/GBC` included, plus up to 16 folders you add.
+  Stick or on a PSP Go's internal storage, in `PSP/GAME` or in a
+  [Categories Lite](#i-use-categories-lite) category folder, and scans its `roms` folder, the
+  per-system folders `roms/GBA`, `roms/GB` and `roms/GBC` included, plus up to 16 folders you add.
 - **Recognises your games by name** against about 9,300 names built into the app (No-Intro titles and GBAdhoc-heroart's), so
   recognition works offline. ROM hacks with their own hero art are recognised too.
 - **Fetches art over Wi-Fi:** box art from libretro-thumbnails, in the region you prefer, and
@@ -170,16 +172,18 @@ Something not working? See the [FAQ and troubleshooting](#faq-and-troubleshootin
   Windows 10 and 11 include. The same five colour themes as the PSP app, in Settings › Theme,
   each in dark or light.
 - **Finds the PSP by itself**, whatever drive letter Windows gives it, on a PSP-1000, 2000, 3000
-  or Go. A Go's Memory Stick and internal storage are both shown.
+  or Go. A Go's Memory Stick and internal storage are both shown. GBAdhoc and the entries are
+  found in `PSP/GAME` or in a [Categories Lite](#i-use-categories-lite) category folder.
 - **Recognises ROMs properly** against the No-Intro lists from libretro-database: by checksum,
   by file name or by the game code in the ROM's header. A ROM with a game's code but not its
   dump is recognised as a hack of that game.
 - **Box art from libretro-thumbnails** in every region it exists in, **hero art from
   GBAdhoc-heroart**, or your own pictures, from the PSP's PICTURE folder or from the PC.
 - **Make, update and remove,** one game or a whole queue, with a preview of the XMB for each.
-- **Safe staged writes.** An entry is written to `<GBAdhoc>/xmb/stage/`, flushed, read back and
-  only then moved into `PSP/GAME` in one rename. After an unplug, the next scan finishes or
-  undoes what was interrupted, and the queue resumes at the game it stopped on.
+- **Safe staged writes.** An entry is written to `<GBAdhoc>/xmb/stage/` (on a PSP Go's other
+  storage, `PSP/xmb/` there), flushed, read back and only then moved into `PSP/GAME` in one
+  rename. After an unplug, the next scan finishes or undoes what was interrupted, and the queue
+  resumes at the game it stopped on.
 - **Hosts GBAdhoc online play** (experimental): the Online tab runs GBAdhoc's relay on this
   PC, opens its ports with UPnP while you host, and shows the rooms, the players and their
   ping. See [Play online](#play-online-host-from-your-pc).
@@ -189,7 +193,8 @@ Something not working? See the [FAQ and troubleshooting](#faq-and-troubleshootin
 
 ## How it works
 
-An entry is a folder in `PSP/GAME` that looks like any other game to the XMB:
+An entry is a folder in `PSP/GAME`, or in a category folder one level down
+(`PSP/GAME/CAT_Emulators/XMB_Pokemon_Emerald`), that looks like any other game to the XMB:
 
 ```
 PSP/GAME/XMB_Pokemon_Emerald/
@@ -218,13 +223,18 @@ gbadhoc = PSP/GAME/GBAdhoc
   ROM or GBAdhoc is missing, the launcher says so on screen, with the path it looked for.
 - An entry on a PSP Go's internal storage can start a GBAdhoc on the Memory Stick, and the
   other way round.
+- If GBAdhoc moved after the entry was made, into a category folder, out of one or to another,
+  the launcher looks for GBAdhoc's folder name in `PSP/GAME` and in each folder there, on the
+  entry's own storage first. The apps show such an entry as *GBAdhoc moved*, and *Update entry*
+  writes the new place into it.
 
 Both apps write entries with the same code (`shared/xw_core.c`), so an entry is the same
 whichever app made it. The full contract is in [docs/XMB-LAUNCH.md](docs/XMB-LAUNCH.md).
 
 ## Install
 
-First, install **GBAdhoc 4.6.0-beta.4 or later** in `PSP/GAME/GBAdhoc`, with your ROMs in its
+First, install **GBAdhoc 4.6.0-beta.4 or later** in `PSP/GAME/GBAdhoc`, or in a category
+folder such as `PSP/GAME/CAT_Emulators/GBAdhoc` if you use Categories Lite, with your ROMs in its
 `roms` folder. Then use either app, or both.
 
 ### PSP app
@@ -232,7 +242,7 @@ First, install **GBAdhoc 4.6.0-beta.4 or later** in `PSP/GAME/GBAdhoc`, with you
 1. Download `GBAdhoc-XMB-0.2.0-beta.1-psp.zip` from the
    [pre-release](https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases) and unzip it to the
    **root** of your Memory Stick or your PSP Go's internal storage. It lands in
-   `PSP/GAME/GBAdhocXMB`.
+   `PSP/GAME/GBAdhocXMB`; you can move that folder into a category folder.
 2. Start **GBAdhoc XMB** from the Game column. It finds GBAdhoc and scans your ROMs.
 3. Open a game with ✕, choose *Get art from the internet* if you are online, then *Make entry*.
    Or press △ for the library actions and choose *Make all entries*.
@@ -251,7 +261,8 @@ The exe is not signed yet, so Windows SmartScreen may say *Windows protected you
 **More info**, then **Run anyway**.
 
 To undo everything, use *Remove entry* in either app, or delete the entry folders in `PSP/GAME`
-(each one holds a `launch.ini`; the Windows app names them `XMB_<title>`).
+and its category folders (each one holds a `launch.ini`; the Windows app names them
+`XMB_<title>`).
 ROMs, saves and GBAdhoc are never touched.
 
 ## Requirements
@@ -280,7 +291,8 @@ GBAdhoc XMB has been tested on a real PSP Go, where it works. This is what we kn
   GBAdhoc-heroart only.
 
 Found something else? Open an [issue](https://github.com/ShoshinFauteux/GBAdhoc-XMB/issues)
-with your PSP model, and for the PSP app, `PSP/GAME/GBAdhocXMB/log/xmbapp.log`; for the Windows
+with your PSP model, and for the PSP app, `PSP/GAME/GBAdhocXMB/log/xmbapp.log` (in its category
+folder if you moved it there); for the Windows
 app, `%LOCALAPPDATA%\GBAdhoc XMB\log.txt`.
 
 ## Building from source
@@ -306,6 +318,9 @@ desktop/tests/online/test_online.sh  # Windows: online hosting, loopback only (r
                                      # fuzz, UPnP vs a fake router, start/stop x50, two simulated consoles,
                                      # and the real app's Online tab)
 psp/tools/run_ppsspp.sh   # Linux/WSL: the PSP app in PPSSPP, driven by a key script
+psp/tools/test_categories.sh    # Linux/WSL: the PSP app in PPSSPP with Categories Lite folders
+launcher/tests/test_launch.sh   # Linux/WSL: the launcher in PPSSPP: where it finds GBAdhoc
+launcher/tests/test_real_gbadhoc.sh <GBAdhoc zip>   # Linux/WSL: a real GBAdhoc started from a category
 python tools/test_themes.py                  # every theme defines every token, in both apps
 python psp/tools/check_shots.py <shots dir>  # contrast, size and overlap of the text in those shots
 ```
@@ -347,7 +362,32 @@ affiliated with either.
 
 ## FAQ and troubleshooting
 
-Common questions about online play from the Windows app.
+Categories first, then common questions about online play from the Windows app.
+
+#### I use Categories Lite
+
+Both apps and every entry work with it. They look for GBAdhoc, the PSP app and the entries in
+`PSP/GAME` and one folder down, in the category folders: named `CAT_Emulators` (the plugin's
+prefix option on) or any folder that is not a game (prefix off), sorted ones (`CAT_01Emulators`,
+`01Emulators`) included. The plugin's settings are not read.
+- **New entries go beside GBAdhoc:** in its category folder when it is in one, else in
+  `PSP/GAME`. By default Categories Lite hides games left directly in `PSP/GAME` (*Show
+  uncategorized: No*), so keep GBAdhoc in a category.
+- **Entries you move** to another category folder are found there, and updated and removed
+  where they are.
+- **Moving GBAdhoc** into a category, out of one or to another keeps every entry working. The
+  apps then show *GBAdhoc moved*; *Update entry* writes the new place. Entries made by
+  0.2.0-beta.1 cannot look for GBAdhoc, so update them after moving it.
+- **Folder mode needs short names.** In the plugin's *Folders* mode, the category folder's name
+  and the entry folder's name together must fit in 30 characters (a non-ASCII letter counts as
+  two), or the entry does not show. Entry folders made in a category are cut to fit (two games
+  whose names start alike get `_2`, `_3` ... so neither replaces the other); keep to it when you
+  rename or move one by hand. A category folder name longer than 22 characters leaves
+  no room: use a shorter one.
+- **One level only,** as in the plugin: a folder inside a category folder is not looked in.
+- **GBAdhoc's own folder path** (from `ms0:/` to the end of its name) must stay within 127
+  characters for GBAdhoc itself; the apps say so if it is longer.
+- On a PSP Go, the plugin's readme says a change of category may need the XMB restarted.
 
 #### My friend's PSP says "server did not answer"
 

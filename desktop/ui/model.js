@@ -15,7 +15,7 @@
   const games = [];
   const state = {};
   const pictures = [];
-  const customs = [];   // PSP/GAME/GBAdhocXMB/custom: {name, src, path}
+  const customs = [];   // the PSP app's custom folder (PSP/GAME/GBAdhocXMB/custom, or in a category): {name, src, path}
   const storage = { device: '', id: '', letter: '', label: 'Memory Stick', totalMB: 0, freeMB: 0, isGo: false, kind: 'ms0',
     gbadhoc: 'PSP/GAME/GBAdhoc', gbadhocVersion: '', installTitle: '', folders: [], root: '' };
   let devices = [];
@@ -130,6 +130,7 @@ ${text}
     if (g.orphan) return { key: 'missing', label: 'ROM missing', tone: 'bad' };
     if (!g.recognised && !g.entry) return { key: 'unknown', label: 'Not recognised', tone: 'warn' };
     if (g.entry && g.entry.romMoved) return { key: 'moved', label: 'ROM moved', tone: 'bad' };
+    if (g.entry && g.entry.gbMoved) return { key: 'moved', label: 'GBAdhoc moved', tone: 'bad' };
     if (g.entry) return { key: 'inxmb', label: 'In XMB', tone: 'ok' };
     if (!g.recognised) return { key: 'unknown', label: 'Not recognised', tone: 'warn' };
     if (!hasIcon(g)) return { key: 'noart', label: 'No art yet', tone: 'muted' };
@@ -156,6 +157,18 @@ ${text}
     storage.folders = [storage.gbadhoc + '/roms', ...prefs.folders.filter(f => f)];
   }
   function where() { return storage.letter || (storage.fake ? 'the test folder' : storage.label); }
+  // An entry's own storage (a PSP Go has two): where it is updated and removed.
+  function devOf(g) { return (g && g.entry && g.entry.dev) || storage.id; }
+  function whereOf(id) {
+    if (!id || id === storage.id) return where();
+    const d = devices.find(x => x.id === id);
+    return d ? (d.letter || (d.fake ? 'the test folder' : d.kind === 'ef0' ? 'Internal storage' : 'Memory Stick')) : where();
+  }
+  function freeMBOn(id) {
+    if (!id || id === storage.id) return freeMB();
+    const d = devices.find(x => x.id === id);
+    return scenario.pspDisconnected || !d ? 0 : d.freeMB;
+  }
 
   // ---------- scanning ----------
   function fmtDate(t) {
@@ -165,8 +178,9 @@ ${text}
     return d.getDate() + ' ' + d.toLocaleString('en-GB', { month: 'short' });
   }
   function entryOf(e, moved) {
-    return { title: e.title, folder: e.folder, dir: e.dir, made: fmtDate(e.made), rom: e.rom, icon: e.iconUrl ? 'entry' : 'none',
-      iconUrl: e.iconUrl || null, picUrl: e.picUrl || null, launcher: e.launcher, romMoved: !!moved || !e.romOk, romWas: e.rom };
+    return { title: e.title, folder: e.folder, dir: e.dir, dev: e.dev, made: fmtDate(e.made), rom: e.rom, icon: e.iconUrl ? 'entry' : 'none',
+      iconUrl: e.iconUrl || null, picUrl: e.picUrl || null, launcher: e.launcher, romMoved: !!moved || !e.romOk, romWas: e.rom,
+      gbMoved: !!e.gbMoved, gbWas: e.gbadhoc };
   }
   function freshState(g, prev) {
     const s = {
@@ -424,8 +438,36 @@ ${text}
     } else drawFit(ctx, im, 480, 272, true);
     return cv.toDataURL('image/png');
   }
+  // GBAdhoc's Categories Lite category: PSP/GAME/CAT_Emu/GBAdhoc -> 'CAT_Emu'; '' at the top of PSP/GAME
+  function categoryOf(gbadhoc) { const m = /^PSP\/GAME\/([^/]+)\/[^/]+$/i.exec(gbadhoc || ''); return m ? m[1] : ''; }
+  // A new entry goes beside GBAdhoc: in its category when it is in one. There the name fits
+  // <category>/<name> in 30 characters, Categories Lite's folder mode (shared/xw_core.h xw_folder_cap).
+  function folderCap(cat) { return cat ? Math.max(8, 30 - new TextEncoder().encode(cat).length) : 40; }
   function folderFor(title) {
-    return 'XMB_' + (title.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 24).replace(/_+$/, '') || 'game');
+    let leaf = 'XMB_' + (title.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 24).replace(/_+$/, '') || 'game');
+    const cat = categoryOf(storage.gbadhoc);
+    if (!cat) return leaf;
+    const cap = folderCap(cat);
+    if (leaf.length > cap) leaf = leaf.slice(0, cap).replace(/_+$/, '');
+    return cat + '/' + leaf;
+  }
+  // The name above is the one asked for; the host makes the first free of it, <name>_2 ... _99,
+  // each cut to the cap with its suffix kept (desktop/psp.c psp_make, shared/xw_core.c
+  // xw_folder_unique: the PSP app's rule too), so names cut short for a category never land on
+  // another game's entry.  For the hints: the folder it will most likely get, from the entries
+  // known here on this storage (another program's folder of that name only the host sees).
+  function folderPlanned(title, g) {
+    const want = folderFor(title), sl = want.lastIndexOf('/');
+    const cat = sl < 0 ? '' : want.slice(0, sl), name = want.slice(sl + 1), cap = folderCap(cat);
+    const taken = new Set(games.filter(x => x.entry && x !== g && devOf(x) === storage.id).map(x => x.entry.folder.toLowerCase()));
+    for (let k = 1; k <= 99; k++) {
+      const sfx = k > 1 ? '_' + k : '';
+      let n = name.length;
+      if (n + sfx.length > cap) { n = cap > sfx.length + 1 ? cap - sfx.length : 1; while (n > 1 && name[n - 1] === '_') n--; }
+      const f = (cat ? cat + '/' : '') + name.slice(0, n) + sfx;
+      if (!taken.has(f.toLowerCase())) return f;
+    }
+    return want;
   }
 
   // ---------- the entry store ----------
@@ -434,8 +476,10 @@ ${text}
     const s = state[g.id];
     const steps = [];
     const step = (x) => { steps.push(x); onStep && onStep(x, steps); };
+    // an update is written where the entry is (on a PSP Go maybe the other storage), a new entry beside GBAdhoc
+    const dev = g.entry ? devOf(g) : storage.id;
     if (scenario.pspDisconnected) { step({ ok: false, code: 'disconnected', msg: 'The PSP was disconnected. Reconnect it in USB mode and run the queue again; nothing was half-written.' }); return { ok: false, code: 'disconnected', steps }; }
-    if (freeMB() * 1024 < ENTRY_KB) { step({ ok: false, code: 'nospace', msg: `Not enough space on the ${storage.label}: an entry needs about ${ENTRY_KB} KB and ${fmtMB(freeMB())} is free.` }); return { ok: false, code: 'nospace', steps }; }
+    if (freeMBOn(dev) * 1024 < ENTRY_KB) { step({ ok: false, code: 'nospace', msg: `Not enough space on ${whereOf(dev)}: an entry needs about ${ENTRY_KB} KB and ${fmtMB(freeMBOn(dev))} is free.` }); return { ok: false, code: 'nospace', steps }; }
     if (g.entry && !opts.replace) { step({ ok: false, code: 'exists', msg: `An entry called "${g.entry.title}" already exists for this game.` }); return { ok: false, code: 'exists', steps }; }
     if (!g.launchRom) { step({ ok: false, code: 'bad', msg: 'This entry has no ROM on the stick to point at.' }); return { ok: false, code: 'bad', steps }; }
     const folder = g.entry ? g.entry.folder : folderFor(s.title);
@@ -454,12 +498,17 @@ ${text}
       if (s.bg.kind === 'scraped' && s.bg.path) keep.push({ src: s.bg.path, dst: 'hero/' + g.stem + '.png' });
     }
     try {
-      const r = await H.call('make', { dev: storage.id, folder, title: s.title.trim(), rom: g.launchRom, gbadhoc: storage.gbadhoc,
-        icon, pic, replace: !!g.entry || !!opts.replace, keep }, (p) => step({ msg: p.msg, ok: p.ok, warn: p.warn }));
-      g.entry = { title: s.title.trim(), folder: r.folder, dir: r.dir, made: 'today', icon: 'entry', iconUrl: null, picUrl: null, rom: g.launchRom, launcher: true };
+      // replace only for an update (opts.replace is the go-ahead checked above): a new entry is
+      // never written over a folder that is there, the host takes the next free name
+      const r = await H.call('make', { dev, gbDev: storage.id, folder, title: s.title.trim(), rom: g.launchRom, gbadhoc: storage.gbadhoc,
+        icon, pic, replace: !!g.entry, keep }, (p) => step({ msg: p.msg, ok: p.ok, warn: p.warn }));
+      g.entry = { title: s.title.trim(), folder: r.folder, dir: r.dir, dev: r.dev || dev, made: 'today', icon: 'entry', iconUrl: null, picUrl: null,
+        rom: g.launchRom, launcher: true, gbWas: r.gbadhoc || storage.gbadhoc };
       if (g.orphan) g.orphan = false;
-      storage.freeMB = Math.max(0, storage.freeMB - (r.kb + 32) / 1024);
-      scenario.stickFull = storage.freeMB * 1024 < ENTRY_KB;
+      if (dev === storage.id) {
+        storage.freeMB = Math.max(0, storage.freeMB - (r.kb + 32) / 1024);
+        scenario.stickFull = storage.freeMB * 1024 < ENTRY_KB;
+      }
       for (const k of keep) { if (k.dst.startsWith('boxart/')) g.ownBoxart = g.ownBoxart || s.icon.src; else g.ownHero = g.ownHero || s.bg.src; }
       step({ ok: true, msg: `Done: "${s.title.trim()}" is in the XMB's Game column.` });
       return { ok: true, steps };
@@ -470,16 +519,17 @@ ${text}
     }
   }
   async function removeEntry(g) {
-    await H.call('remove', { dev: storage.id, folder: g.entry.folder });
+    const dev = devOf(g);
+    await H.call('remove', { dev, folder: g.entry.folder });
     g.entry = null;
     const s = state[g.id];
     if (s.icon.kind === 'entry') s.icon = { kind: 'none' };
     if (s.bg.kind === 'entry') s.bg = { kind: 'none' };
-    storage.freeMB += 0.2;
+    if (dev === storage.id) storage.freeMB += 0.2;
     if (g.orphan) { const i = games.indexOf(g); if (i >= 0) games.splice(i, 1); }
     return true;
   }
-  async function repairEntry(g) { const r = await makeEntry(g, null, { replace: true }); if (r.ok && g.entry) { delete g.entry.romMoved; } return r.ok; }
+  async function repairEntry(g) { const r = await makeEntry(g, null, { replace: true }); if (r.ok && g.entry) { delete g.entry.romMoved; delete g.entry.gbMoved; } return r.ok; }
 
   function delay(ms) { return new Promise(r => setTimeout(r, ms)); }
   function fmtMB(mb) { return mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : mb < 1 ? Math.round(mb * 1024) + ' KB' : Math.round(mb) + ' MB'; }
@@ -578,5 +628,5 @@ ${text}
 
   window.XMB = { scenario, games, state, pictures, customs, FITS, fitName, onComposed: null, storage, prefs, get devices() { return devices; }, freeMB, fmtMB, ENTRY_KB, titleCard, iconSrc, bgSrc,
     iconHTML, hasIcon, fitLabel, sourceLabel, status, fetchArt, applyFetch, makeEntry, removeEntry, repairEntry, scan, refreshDevice,
-    pickDevice, setDevice, netStatus, delay, xmbPreview, injectPreviewCSS, savePrefs, where, folderFor, composeIcon, composePic, freshState };
+    pickDevice, setDevice, netStatus, delay, xmbPreview, injectPreviewCSS, savePrefs, where, whereOf, devOf, freeMBOn, folderFor, folderPlanned, categoryOf, composeIcon, composePic, freshState };
 })();

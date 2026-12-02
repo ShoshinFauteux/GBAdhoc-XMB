@@ -4,7 +4,9 @@
 # A fake card (dummy ROM bytes, no real game), one entry per case, checked by
 # check_entry.py: PBP structure, DATA.PSP == the launcher's, PARAM.SFO
 # byte-identical to the SDK's own mksfoex for the same title, art sizes,
-# launch.ini.  Needs launcher/EBOOT.PBP built (launcher/Makefile).
+# launch.ini; GBAdhoc and entries in Categories Lite category folders, and the
+# shared PSP/GAME rules (shared/tests/test_paths.c).  Needs launcher/EBOOT.PBP
+# built (launcher/Makefile).
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 TREE="$(cd "$HERE/.." && pwd)"
@@ -67,13 +69,59 @@ if "$W/xmbwrap" --template "$TPL" --root "$CARD" --rom "Test Game (USA).gba" --t
 echo "== a ROM outside an install is refused"
 if "$W/xmbwrap" --template "$TPL" --rom-file "$W/elsewhere.gba" 2>/dev/null; then echo "FAIL: accepted"; rc=1; else echo "ok"; fi
 
+# Categories Lite (GitHub issue #1): GBAdhoc in a category folder, prefix on (CAT_), off,
+# and sorted (CAT_01 / 01); the entry made in that category
+for CAT in CAT_Emulators Emulators CAT_01Emus 01Emus; do
+  CG="$CARD/PSP/GAME/$CAT/GBAdhoc"
+  mkdir -p "$CG/roms"; cp "$GB/roms/Test Game (USA).gba" "$CG/roms/"; cp "$TPL" "$CG/EBOOT.PBP"
+  run "GBAdhoc in $CAT, inferred; entry in $CAT" --rom-file "$CG/roms/Test Game (USA).gba" --no-art --folder "$CAT/XMB_Test"
+  check "$CARD/PSP/GAME/$CAT/XMB_Test" "Test Game (USA)" "Test Game (USA).gba" "PSP/GAME/$CAT/GBAdhoc" - -
+done
+echo "== a category folder with an entry's name: never written into (it would stop being a category)"
+run "an entry inside the category Test_Game_2" --root "$CARD" --rom "Test Game (USA).gba" --gbadhoc PSP/GAME/GBAdhoc \
+    --folder Test_Game_2/XMB_Inner --no-art
+check "$CARD/PSP/GAME/Test_Game_2/XMB_Inner" "Test Game (USA)" "Test Game (USA).gba" "PSP/GAME/GBAdhoc" - -
+if "$W/xmbwrap" --template "$TPL" --root "$CARD" --rom "Test Game (USA).gba" --folder Test_Game_2 --no-art 2>/dev/null; then
+  echo "FAIL: an entry was written into the category Test_Game_2"; rc=1
+else echo "ok: refused"; fi
+[ -e "$CARD/PSP/GAME/Test_Game_2/EBOOT.PBP" ] || [ -e "$CARD/PSP/GAME/Test_Game_2/launch.ini" ] && { echo "FAIL: Test_Game_2 written"; rc=1; }
+echo "== updating an entry in place still works"
+run "same folder again" --rom-file "$GB/roms/Test Game (USA).gba"
+check "$CARD/PSP/GAME/Test_Game_USA" "Test Game (USA)" "Test Game (USA).gba" "PSP/GAME/GBAdhoc" 144x80 480x272
+echo "== refused: a ROM two folders down, an install inside a game folder, bad --folder"
+mkdir -p "$CARD/PSP/GAME/A/B/GBAdhoc/roms"; cp "$GB/roms/Test Game (USA).gba" "$CARD/PSP/GAME/A/B/GBAdhoc/roms/"
+if "$W/xmbwrap" --template "$TPL" --rom-file "$CARD/PSP/GAME/A/B/GBAdhoc/roms/Test Game (USA).gba" 2>/dev/null; then
+  echo "FAIL: two folders down accepted"; rc=1; else echo "ok: two folders down refused"; fi
+mkdir -p "$CARD/PSP/GAME/SOMEGAME/GBAdhoc/roms"; cp "$TPL" "$CARD/PSP/GAME/SOMEGAME/EBOOT.PBP"
+cp "$GB/roms/Test Game (USA).gba" "$CARD/PSP/GAME/SOMEGAME/GBAdhoc/roms/"
+if "$W/xmbwrap" --template "$TPL" --rom-file "$CARD/PSP/GAME/SOMEGAME/GBAdhoc/roms/Test Game (USA).gba" 2>/dev/null; then
+  echo "FAIL: an install inside a game folder accepted"; rc=1; else echo "ok: an install inside a game folder refused"; fi
+# and an entry inside a game folder (SOMEGAME has an EBOOT.PBP): it would never be found
+if "$W/xmbwrap" --template "$TPL" --root "$CARD" --rom "Test Game (USA).gba" --folder SOMEGAME/XMB_In --no-art 2>/dev/null; then
+  echo "FAIL: an entry inside a game folder accepted"; rc=1; else echo "ok: an entry inside a game folder refused"; fi
+[ -e "$CARD/PSP/GAME/SOMEGAME/XMB_In" ] && { echo "FAIL: SOMEGAME/XMB_In written"; rc=1; }
+for f in "a/b/c" "../x" "CAT_x/.." "CAT_x/..." "x/" ".x" "CAT_x/y."; do
+  if "$W/xmbwrap" --template "$TPL" --root "$CARD" --rom "Test Game (USA).gba" --folder "$f" --no-art 2>/dev/null; then
+    echo "FAIL: --folder $f accepted"; rc=1; else echo "ok: --folder $f refused"; fi
+done
+[ -e "$CARD/PSP/x" ] && { echo "FAIL: ../x written"; rc=1; }
+echo "== xw_core's PSP/GAME rules (shared/tests/test_paths.c)"
+gcc -O2 -Wall -Wextra -I"$TREE/shared" -o "$W/test_paths" "$TREE/shared/tests/test_paths.c" "$TREE/shared/xw_core.c" -lm 2>/dev/null \
+  && mkdir -p "$W/paths" && "$W/test_paths" "$W/paths" || rc=1
+
 echo "== PARAM.SFO matches the SDK's mksfoex for the same titles"
 for t in "Test Game (USA)" "Wide"; do
   docker run --rm -v "$W":/w pspdev/pspdev mksfoex -d MEMSIZE=2 "$t" "/w/ref.sfo" >/dev/null 2>&1
   python3 "$HERE/check_entry.py" --sfo-ref "$W/ref.sfo" "$CARD/PSP/GAME/$( [ "$t" = Wide ] && echo MYGAME || echo Test_Game_USA )/EBOOT.PBP" || rc=1
 done
-echo "== every entry on the card (check_entry.py --card)"
-python3 "$HERE/check_entry.py" --card "$TPL" "$CARD" || rc=1
+echo "== every entry on the card, category folders included (check_entry.py --card)"
+cat > "$W/card-expect.json" <<'EOF'
+{"folders": ["Test_Game_USA", "MYGAME", "ASIS", "CAT_Emulators/XMB_Test", "Emulators/XMB_Test",
+             "CAT_01Emus/XMB_Test", "01Emus/XMB_Test", "Test_Game_2/XMB_Inner"],
+ "CAT_Emulators/XMB_Test": {"gbadhoc": "PSP/GAME/CAT_Emulators/GBAdhoc"},
+ "01Emus/XMB_Test": {"gbadhoc": "PSP/GAME/01Emus/GBAdhoc"}}
+EOF
+python3 "$HERE/check_entry.py" --card "$TPL" "$CARD" "$W/card-expect.json" || rc=1
 
 echo "== xw_match (No-Intro recognition) and the PSP build of xw_core/xw_match"
 gcc -O2 -Wall -Wextra -I"$TREE/shared" -o "$W/test_match" "$TREE/shared/tests/test_match.c" "$TREE/shared/xw_match.c" && "$W/test_match" || rc=1

@@ -145,66 +145,190 @@ static void storage_names(char letter, char *product, size_t pcap, char *serial,
    CloseHandle(h);
 }
 
-/* GBAdhoc's install on a storage: a PSP/GAME folder with EBOOT.PBP and
- * roms/ whose PARAM.SFO title starts "GBAdhoc" (and is not an entry). */
+/* ---- PSP/GAME and its category folders (shared/xw_core.h) ----------------
+ * Categories Lite shows the folders directly in PSP/GAME that are not games
+ * (or, with its prefix option, the CAT_<name> ones) as categories of the
+ * games inside them; those are real folders.  GBAdhoc and entries are looked
+ * for in PSP/GAME and one folder down, in every folder xw_is_container()
+ * accepts: every mode of the plugin, read from the stick alone.  `fn` gets
+ * the folder under PSP/GAME ("GBAdhoc", "CAT_Emu/GBAdhoc"), its full path and
+ * the depth; nonzero stops the walk. */
+typedef int (*game_dir_fn)(const char *rel, const char *dir, int depth, void *ctx);
+
+/* Categories Lite's own test: EBOOT.PBP, PARAM.PBP or PBOOT.PBP in it. */
+static int is_game_dir(const char *dir)
+{
+   static const char *pbp[] = { "EBOOT.PBP", "PARAM.PBP", "PBOOT.PBP" };
+   char p[1400];
+   int i;
+   for (i = 0; i < 3; i++)
+   {
+      wchar_t *w;
+      DWORD at;
+      u_join(p, sizeof(p), dir, pbp[i]);
+      w = u_wide(p);
+      at = w ? GetFileAttributesW(w) : INVALID_FILE_ATTRIBUTES;
+      free(w);
+      if (at != INVALID_FILE_ATTRIBUTES)
+         return 1;
+   }
+   return 0;
+}
+
+static int walk_game_dirs(const char *root, game_dir_fn fn, void *ctx)
+{
+   char game[1100], base[1300], pat[1400];
+   char **cats = NULL;
+   int ncat = 0, cap = 0, i, stop = 0;
+   u_join(game, sizeof(game), root, "PSP/GAME");
+   for (i = -1; i < ncat && !stop; i++)
+   {
+      wchar_t *w;
+      WIN32_FIND_DATAW fd;
+      HANDLE h;
+      if (i < 0)
+         snprintf(base, sizeof(base), "%s", game);
+      else
+         u_join(base, sizeof(base), game, cats[i]);
+      u_join(pat, sizeof(pat), base, "*");
+      w = u_wide(pat);
+      h = w ? FindFirstFileW(w, &fd) : INVALID_HANDLE_VALUE;
+      free(w);
+      if (h == INVALID_HANDLE_VALUE)
+         continue;
+      do
+      {
+         char *name, dir[1500], rel[1100];
+         if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.')
+            continue;
+         name = u_utf8(fd.cFileName);
+         if (!name)
+            continue;
+         u_join(dir, sizeof(dir), base, name);
+         if (i < 0)
+            snprintf(rel, sizeof(rel), "%s", name);
+         else
+            snprintf(rel, sizeof(rel), "%s/%s", cats[i], name);
+         stop = fn(rel, dir, i >= 0, ctx);
+         /* CAT_<name> needs no look inside; any other folder is one if it is not a game */
+         if (!stop && i < 0 && (xw_is_container(name, 1) || xw_is_container(name, is_game_dir(dir))))
+         {
+            if (ncat == cap)
+            {
+               int c = cap ? cap * 2 : 16;
+               char **nc = (char **)realloc(cats, (size_t)c * sizeof(*nc));
+               if (nc)
+               {
+                  cats = nc;
+                  cap = c;
+               }
+            }
+            if (ncat < cap)
+               cats[ncat++] = _strdup(name);
+         }
+         free(name);
+      } while (!stop && FindNextFileW(h, &fd));
+      FindClose(h);
+   }
+   for (i = 0; i < ncat; i++)
+      free(cats[i]);
+   free(cats);
+   return stop;
+}
+
+/* PARAM.SFO's TITLE of a PBP, read from its first sections only (a PSP
+ * game's EBOOT can be tens of MB). */
+static int pbp_title(const char *path, char *title, size_t cap)
+{
+   unsigned char head[0x2800];
+   size_t got = 0;
+   unsigned off0, off1;
+   title[0] = '\0';
+   if (u_read_head(path, head, sizeof(head), &got) != 0 || got < 40 || memcmp(head, "\0PBP", 4) != 0)
+      return -1;
+   off0 = head[8] | head[9] << 8 | head[10] << 16 | (unsigned)head[11] << 24;
+   off1 = head[12] | head[13] << 8 | head[14] << 16 | (unsigned)head[15] << 24;
+   if (off1 <= off0 || off1 > got)
+      return -1;
+   return xw_sfo_get_string(head + off0, off1 - off0, "TITLE", title, cap);
+}
+
+/* GBAdhoc's install on a storage: a folder with roms/ (and an EBOOT.PBP whose
+ * PARAM.SFO title starts "GBAdhoc", named GBAdhoc), not an entry; in PSP/GAME
+ * or a category folder.  The first best wins, the top of PSP/GAME first. */
+typedef struct
+{
+   char *install, *title;
+   size_t icap, tcap;
+   int best;
+} inst_find;
+
+static int install_cand(const char *rel, const char *dir, int depth, void *ctx)
+{
+   inst_find *f = (inst_find *)ctx;
+   const char *name = strrchr(rel, '/') ? strrchr(rel, '/') + 1 : rel;
+   char p[1600], t[128] = "";
+   int score = 0;
+   (void)depth;
+   u_join(p, sizeof(p), dir, "launch.ini");
+   if (u_is_file(p))
+      return 0;
+   u_join(p, sizeof(p), dir, "roms");
+   if (!u_is_dir(p))
+      return 0;
+   score = 1;
+   u_join(p, sizeof(p), dir, "EBOOT.PBP");
+   if (pbp_title(p, t, sizeof(t)) == 0 && u_istarts(t, "GBAdhoc"))
+      score += 2;
+   if (u_ieq(name, "GBAdhoc"))
+      score += 4;
+   if (score > f->best)
+   {
+      f->best = score;
+      snprintf(f->install, f->icap, "PSP/GAME/%s", rel);
+      snprintf(f->title, f->tcap, "%s", t);
+   }
+   return 0;
+}
+
+static void find_install_walk(const char *root, char *install, size_t icap, char *title, size_t tcap)
+{
+   inst_find f;
+   install[0] = title[0] = '\0';
+   f.install = install;
+   f.icap = icap;
+   f.title = title;
+   f.tcap = tcap;
+   f.best = 0;
+   walk_game_dirs(root, install_cand, &f);
+}
+
+/* psp_devices() runs on the UI thread every poll and for every image request,
+ * and the category-aware walk reads every top folder, so the install found on
+ * a storage is kept for a few seconds.  A scan, make or remove forgets it. */
+#define INSTALL_CACHE_MS 5000
+static struct { char root[260]; DWORD at; char install[256]; char title[128]; } g_icache[8];
+static void install_cache_clear(void) { memset(g_icache, 0, sizeof(g_icache)); }
 static void find_install(const char *root, char *install, size_t icap, char *title, size_t tcap)
 {
-   char game[1100], pat[1200];
-   wchar_t *w;
-   WIN32_FIND_DATAW fd;
-   HANDLE h;
-   int best = 0;
-   install[0] = title[0] = '\0';
-   u_join(game, sizeof(game), root, "PSP/GAME");
-   u_join(pat, sizeof(pat), game, "*");
-   w = u_wide(pat);
-   h = w ? FindFirstFileW(w, &fd) : INVALID_HANDLE_VALUE;
-   free(w);
-   if (h == INVALID_HANDLE_VALUE)
-      return;
-   do
+   DWORD now = GetTickCount();
+   int i, slot = 0;
+   for (i = 0; i < 8; i++)
    {
-      char *name, dir[1300], p[1400];
-      int score = 0;
-      xw_buf pbp;
-      char t[128] = "";
-      if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.')
-         continue;
-      name = u_utf8(fd.cFileName);
-      if (!name)
-         continue;
-      u_join(dir, sizeof(dir), game, name);
-      u_join(p, sizeof(p), dir, "launch.ini");
-      if (u_is_file(p))
+      if (g_icache[i].root[0] && !strcmp(g_icache[i].root, root) && now - g_icache[i].at < INSTALL_CACHE_MS)
       {
-         free(name);
-         continue;
+         snprintf(install, icap, "%s", g_icache[i].install);
+         snprintf(title, tcap, "%s", g_icache[i].title);
+         return;
       }
-      u_join(p, sizeof(p), dir, "roms");
-      if (u_is_dir(p))
-         score = 1;
-      u_join(p, sizeof(p), dir, "EBOOT.PBP");
-      if (score && xw_read_file(p, &pbp) == 0)
-      {
-         const unsigned char *s[XW_NSECT];
-         size_t l[XW_NSECT];
-         if (xw_pbp_split(&pbp, s, l) == 0)
-            xw_sfo_get_string(s[XW_SFO], l[XW_SFO], "TITLE", t, sizeof(t));
-         xw_buf_free(&pbp);
-         if (u_istarts(t, "GBAdhoc"))
-            score += 2;
-      }
-      if (score && u_ieq(name, "GBAdhoc"))
-         score += 4;
-      if (score > best)
-      {
-         best = score;
-         snprintf(install, icap, "PSP/GAME/%s", name);
-         snprintf(title, tcap, "%s", t);
-      }
-      free(name);
-   } while (FindNextFileW(h, &fd));
-   FindClose(h);
+      if (g_icache[i].at < g_icache[slot].at || !g_icache[i].root[0])
+         slot = i;
+   }
+   find_install_walk(root, install, icap, title, tcap);
+   snprintf(g_icache[slot].root, sizeof(g_icache[slot].root), "%s", root);
+   snprintf(g_icache[slot].install, sizeof(g_icache[slot].install), "%s", install);
+   snprintf(g_icache[slot].title, sizeof(g_icache[slot].title), "%s", title);
+   g_icache[slot].at = now;
 }
 
 static void fill_space(psp_dev *d)
@@ -357,21 +481,74 @@ void psp_devices_json(sb *b)
 
 /* ---- recovery: finish or undo what an unplug interrupted ---------------- */
 
-/* <install>/xmb/stage/<folder>/      an entry being written
- * <install>/xmb/stage/<folder>.ready all of it is written and flushed
- * <install>/xmb/trash/<folder>/      the entry it replaces, until the swap
- * PSP/GAME only ever sees a whole entry: the stage moves in by one rename. */
-static void recover(const psp_dev *d, sb *log)
+/* <xmb>/stage/<folder>/      an entry being written
+ * <xmb>/stage/<folder>.ready all of it is written and flushed
+ * <xmb>/trash/<folder>/      the entry it replaces, until the swap
+ * PSP/GAME only ever sees a whole entry: the stage moves in by one rename,
+ * so <xmb> is on the entry's own storage: <GBAdhoc>/xmb, or PSP/xmb on a
+ * storage with no GBAdhoc (a PSP Go's other one, where an entry is updated
+ * in place).  An entry in a category folder, PSP/GAME/<category>/<name>, is
+ * staged as "<category>~<name>" (a name never holds '~', so the last one
+ * splits it); a stage with no '~' goes to the top of PSP/GAME, as before. */
+static void work_dir(const psp_dev *d, int gbadhoc, char *out, size_t cap)
 {
-   char inst[1300], stage[1400], trash[1400], pat[1500];
+   char base[1300];
+   if (gbadhoc)
+      u_join(base, sizeof(base), d->root, d->install);
+   else
+      u_join(base, sizeof(base), d->root, "PSP");
+   u_join(out, cap, base, "xmb");
+}
+
+static void stage_writer(const psp_dev *d, char *out, size_t cap)
+{
+   work_dir(d, d->install[0] != '\0', out, cap);
+}
+
+static void stage_name(const char *folder, char *out, size_t cap)
+{
+   size_t i;
+   snprintf(out, cap, "%s", folder);
+   for (i = 0; out[i]; i++)
+      if (out[i] == '/')
+         out[i] = '~';
+}
+
+static void stage_folder(const char *name, char *out, size_t cap)
+{
+   char *t;
+   snprintf(out, cap, "%s", name);
+   t = strrchr(out, '~');
+   if (t)
+      *t = '/';
+}
+
+/* <root>/PSP/GAME/<folder>, its category folder made if it is missing */
+static void game_path(const psp_dev *d, const char *folder, char *out, size_t cap, int make_cat)
+{
+   char g[1100];
+   u_join(g, sizeof(g), d->root, "PSP/GAME");
+   u_join(out, cap, g, folder);
+   if (make_cat && strchr(folder, '/'))
+   {
+      char c[1500], *sl;
+      snprintf(c, sizeof(c), "%s", out);
+      sl = strrchr(c, '/');
+      *sl = '\0';
+      u_mkdirs(c);
+   }
+}
+
+static void recover_in(const psp_dev *d, const char *xmb, sb *log)
+{
+   char stage[1400], trash[1400], pat[1500];
    wchar_t *w;
    WIN32_FIND_DATAW fd;
    HANDLE h;
-   if (!d->install[0])
+   if (!u_is_dir(xmb))
       return;
-   u_join(inst, sizeof(inst), d->root, d->install);
-   u_join(stage, sizeof(stage), inst, "xmb/stage");
-   u_join(trash, sizeof(trash), inst, "xmb/trash");
+   u_join(stage, sizeof(stage), xmb, "stage");
+   u_join(trash, sizeof(trash), xmb, "trash");
    u_join(pat, sizeof(pat), stage, "*");
    w = u_wide(pat);
    h = w ? FindFirstFileW(w, &fd) : INVALID_HANDLE_VALUE;
@@ -380,7 +557,7 @@ static void recover(const psp_dev *d, sb *log)
    {
       do
       {
-         char *name, sdir[1600], mark[1700], fin[1600], tdir[1600];
+         char *name, sdir[1600], mark[1700], fin[1600], tdir[1600], folder[1100];
          if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.')
             continue;
          name = u_utf8(fd.cFileName);
@@ -388,15 +565,18 @@ static void recover(const psp_dev *d, sb *log)
             continue;
          u_join(sdir, sizeof(sdir), stage, name);
          snprintf(mark, sizeof(mark), "%s.ready", sdir);
-         u_join(fin, sizeof(fin), d->root, "PSP/GAME");
-         u_join(fin, sizeof(fin), fin, name);
+         stage_folder(name, folder, sizeof(folder));
+         game_path(d, folder, fin, sizeof(fin), u_is_file(mark));
          u_join(tdir, sizeof(tdir), trash, name);
          if (u_is_file(mark))
          {
-            /* written in full: put it in place */
+            /* written in full: put it in place (an update: the old entry aside
+             * first, into a trash folder that may not be there yet, as the
+             * unplug came before psp_make made it) */
             if (u_is_dir(fin))
             {
                u_rmtree(tdir);
+               u_mkdirs(trash);
                u_move(fin, tdir);
             }
             if (u_move(sdir, fin) == 0)
@@ -408,11 +588,11 @@ static void recover(const psp_dev *d, sb *log)
                {
                   if (log->n > 1) sb_add(log, ",");
                   sb_add(log, "{");
-                  sb_kv_str(log, "folder", name);
+                  sb_kv_str(log, "folder", folder);
                   sb_kv_str(log, "did", "finished");
                   sb_add(log, "}");
                }
-               u_log("recover: finished %s", name);
+               u_log("recover: finished %s", folder);
             }
          }
          else
@@ -423,11 +603,11 @@ static void recover(const psp_dev *d, sb *log)
             {
                if (log->n > 1) sb_add(log, ",");
                sb_add(log, "{");
-               sb_kv_str(log, "folder", name);
+               sb_kv_str(log, "folder", folder);
                sb_kv_str(log, "did", "discarded");
                sb_add(log, "}");
             }
-            u_log("recover: discarded half-written %s", name);
+            u_log("recover: discarded half-written %s", folder);
          }
          free(name);
       } while (FindNextFileW(h, &fd));
@@ -442,37 +622,51 @@ static void recover(const psp_dev *d, sb *log)
    {
       do
       {
-         char *name, tdir[1600], fin[1600];
+         char *name, tdir[1600], fin[1600], folder[1100];
          if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.')
             continue;
          name = u_utf8(fd.cFileName);
          if (!name)
             continue;
          u_join(tdir, sizeof(tdir), trash, name);
-         u_join(fin, sizeof(fin), d->root, "PSP/GAME");
-         u_join(fin, sizeof(fin), fin, name);
+         stage_folder(name, folder, sizeof(folder));
+         game_path(d, folder, fin, sizeof(fin), 0);
          if (u_is_dir(fin))
             u_rmtree(tdir);
-         else if (u_move(tdir, fin) == 0 && log)
+         else
          {
-            if (log->n > 1) sb_add(log, ",");
-            sb_add(log, "{");
-            sb_kv_str(log, "folder", name);
-            sb_kv_str(log, "did", "restored");
-            sb_add(log, "}");
+            game_path(d, folder, fin, sizeof(fin), 1);
+            if (u_move(tdir, fin) == 0 && log)
+            {
+               if (log->n > 1) sb_add(log, ",");
+               sb_add(log, "{");
+               sb_kv_str(log, "folder", folder);
+               sb_kv_str(log, "did", "restored");
+               sb_add(log, "}");
+            }
          }
          free(name);
       } while (FindNextFileW(h, &fd));
       FindClose(h);
    }
+   /* the working folders go once empty */
+   w = u_wide(trash); RemoveDirectoryW(w); free(w);
+   w = u_wide(stage); RemoveDirectoryW(w); free(w);
+   w = u_wide(xmb); RemoveDirectoryW(w); free(w);
+}
+
+/* Finish or undo what an unplug interrupted on storage `d`: in GBAdhoc's
+ * working folder and in PSP/xmb (writes to a storage with no GBAdhoc). */
+static void recover(const psp_dev *d, sb *log)
+{
+   char xmb[1400];
+   if (d->install[0])
    {
-      /* the working folders go once empty */
-      char xd[1400];
-      w = u_wide(trash); RemoveDirectoryW(w); free(w);
-      w = u_wide(stage); RemoveDirectoryW(w); free(w);
-      u_join(xd, sizeof(xd), inst, "xmb");
-      w = u_wide(xd); RemoveDirectoryW(w); free(w);
+      work_dir(d, 1, xmb, sizeof(xmb));
+      recover_in(d, xmb, log);
    }
+   work_dir(d, 0, xmb, sizeof(xmb));
+   recover_in(d, xmb, log);
 }
 
 /* ---- scanning ----------------------------------------------------------- */
@@ -655,81 +849,120 @@ static void launch_rom(const psp_dev *d, const char *path, char *out, size_t cap
 typedef struct
 {
    char dir[1100];
-   char folder[128];
+   char folder[1100];    /* under PSP/GAME: "XMB_x", or "CAT_GBA/XMB_x" in a category */
+   char dev[16];         /* the storage it is on (a PSP Go has two) */
    xw_entry_info info;
    char rom_abs[1300];
+   int gb_moved;         /* launch.ini's gbadhoc is gone: GBAdhoc moved */
    int matched;          /* a game has it */
 } entry_rec;
 
-static int scan_entries(const psp_dev *d, entry_rec **out)
+typedef struct
 {
-   char game[1100], pat[1200];
-   wchar_t *w;
-   WIN32_FIND_DATAW fd;
-   HANDLE h;
-   int n = 0, cap = 0;
-   *out = NULL;
-   u_join(game, sizeof(game), d->root, "PSP/GAME");
-   u_join(pat, sizeof(pat), game, "*");
-   w = u_wide(pat);
-   h = w ? FindFirstFileW(w, &fd) : INVALID_HANDLE_VALUE;
-   free(w);
-   if (h == INVALID_HANDLE_VALUE)
-      return 0;
-   do
+   const psp_dev *d, *main;
+   const psp_dev *other;   /* a PSP Go's other storage (NULL: none connected) */
+   entry_rec *list;
+   int n, cap;
+} entry_scan;
+
+/* launch.ini's gbadhoc, where the launcher looks first: on the entry's own
+ * storage, then (a PSP Go) the other one, whichever is shown.  "" = in neither. */
+static void entry_install(const entry_scan *es, const char *gb, char *out, size_t cap)
+{
+   const char *g = gb[0] ? gb : "PSP/GAME/GBAdhoc";
+   char p[1500];
+   out[0] = '\0';
+   u_join(p, sizeof(p), es->d->root, g);
+   u_join(p, sizeof(p), p, "EBOOT.PBP");
+   if (u_is_file(p))
    {
-      char *name;
-      entry_rec e;
-      if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.')
-         continue;
-      name = u_utf8(fd.cFileName);
-      if (!name)
-         continue;
-      memset(&e, 0, sizeof(e));
-      u_join(e.dir, sizeof(e.dir), game, name);
-      snprintf(e.folder, sizeof(e.folder), "%s", name);
-      free(name);
-      if (xw_read_entry(e.dir, xw_launcher_pbp, xw_launcher_pbp_len, &e.info) != 0)
-         continue;
-      /* where its ROM is */
-      if (strchr(e.info.rom, ':'))
+      u_join(out, cap, es->d->root, g);
+      return;
+   }
+   if (es->other)
+   {
+      u_join(p, sizeof(p), es->other->root, g);
+      u_join(p, sizeof(p), p, "EBOOT.PBP");
+      if (u_is_file(p))
+         u_join(out, cap, es->other->root, g);
+   }
+}
+
+static int entry_cand(const char *rel, const char *dir, int depth, void *ctx)
+{
+   entry_scan *es = (entry_scan *)ctx;
+   entry_rec e;
+   (void)depth;
+   memset(&e, 0, sizeof(e));
+   snprintf(e.dir, sizeof(e.dir), "%s", dir);
+   snprintf(e.folder, sizeof(e.folder), "%s", rel);
+   snprintf(e.dev, sizeof(e.dev), "%s", es->d->id);
+   if (xw_read_entry(e.dir, xw_launcher_pbp, xw_launcher_pbp_len, &e.info) != 0)
+      return 0;
+   /* where its ROM is */
+   if (strchr(e.info.rom, ':'))
+   {
+      const char *c = strchr(e.info.rom, ':');
+      snprintf(e.rom_abs, sizeof(e.rom_abs), "%s%s", es->d->root, c[1] == '/' ? c + 2 : c + 1);
+   }
+   else
+   {
+      char inst[1300];
+      entry_install(es, e.info.gbadhoc, inst, sizeof(inst));
+      if (!inst[0] && es->main->install[0] && !strchr(e.info.gbadhoc, ':'))
       {
-         const char *c = strchr(e.info.rom, ':');
-         snprintf(e.rom_abs, sizeof(e.rom_abs), "%s%s", d->root, c[1] == '/' ? c + 2 : c + 1);
+         /* GBAdhoc moved since the entry was made (into a category, out of
+          * one): this version's launcher still finds it, an older one does
+          * not.  Its ROM is where GBAdhoc is now; Update rewrites launch.ini. */
+         e.gb_moved = 1;
+         u_join(inst, sizeof(inst), es->main->root, es->main->install);
       }
-      else
-      {
-         char inst[1300];
-         u_join(inst, sizeof(inst), d->root, e.info.gbadhoc[0] ? e.info.gbadhoc : d->install);
-         u_join(inst, sizeof(inst), inst, "roms");
-         u_join(e.rom_abs, sizeof(e.rom_abs), inst, e.info.rom);
-      }
-      if (n == cap)
-      {
-         int c = cap ? cap * 2 : 16;
-         entry_rec *ne = (entry_rec *)realloc(*out, (size_t)c * sizeof(*ne));
-         if (!ne)
-            break;
-         *out = ne;
-         cap = c;
-      }
-      (*out)[n++] = e;
-   } while (FindNextFileW(h, &fd));
-   FindClose(h);
-   return n;
+      else if (!inst[0])
+         u_join(inst, sizeof(inst), es->d->root, e.info.gbadhoc[0] ? e.info.gbadhoc : es->d->install);
+      u_join(inst, sizeof(inst), inst, "roms");
+      u_join(e.rom_abs, sizeof(e.rom_abs), inst, e.info.rom);
+   }
+   if (es->n == es->cap)
+   {
+      int c = es->cap ? es->cap * 2 : 16;
+      entry_rec *ne = (entry_rec *)realloc(es->list, (size_t)c * sizeof(*ne));
+      if (!ne)
+         return 1;
+      es->list = ne;
+      es->cap = c;
+   }
+   es->list[es->n++] = e;
+   return 0;
+}
+
+/* The entries on storage `d`, in PSP/GAME and its category folders; `main`
+ * is the storage being shown (GBAdhoc's), the same or a Go's other one;
+ * `other` is the Go's storage that is not `d` (NULL: not a Go, or not there). */
+static int scan_entries(const psp_dev *d, const psp_dev *main, const psp_dev *other, entry_rec **out)
+{
+   entry_scan es;
+   es.d = d;
+   es.main = main;
+   es.other = other;
+   es.list = NULL;
+   es.n = es.cap = 0;
+   walk_game_dirs(d->root, entry_cand, &es);
+   *out = es.list;
+   return es.n;
 }
 
 static void entry_json(sb *b, const entry_rec *e, const char *dev_id)
 {
    char url[2600], enc[2400], eboot[1200];
    sb_add(b, "{");
-   sb_kv_str(b, "dev", dev_id);
+   sb_kv_str(b, "dev", e->dev[0] ? e->dev : dev_id);
    sb_kv_str(b, "folder", e->folder);
    sb_kv_str(b, "dir", e->dir);
    sb_kv_str(b, "title", e->info.title);
    sb_kv_str(b, "rom", e->info.rom);
    sb_kv_str(b, "gbadhoc", e->info.gbadhoc);
    sb_kv_bool(b, "launcher", e->info.launcher == 1);
+   sb_kv_bool(b, "gbMoved", e->gb_moved);
    sb_kv_bool(b, "romOk", u_is_file(e->rom_abs));
    sb_kv_str(b, "romAbs", e->rom_abs);
    sb_kv_num(b, "kb", (double)(e->info.pbp_len / 1024));
@@ -769,6 +1002,7 @@ static void file_url(const char *path, char *out, size_t cap)
 
 int psp_scan(const jv *args, psp_prog cb, void *ctx, sb *out, char *err, size_t cap)
 {
+   install_cache_clear();   /* GBAdhoc may have moved: walk again */
    psp_dev d, all[8];
    rom_list roms = { 0, 0, 0 };
    entry_rec *ent = NULL;
@@ -823,14 +1057,23 @@ int psp_scan(const jv *args, psp_prog cb, void *ctx, sb *out, char *err, size_t 
    prog_kv(cb, ctx, "msg", "Getting the No-Intro lists ready…", "file", "libretro-database", 40);
    art_prepare_dats(ngba > 0, ngbc > 0 || ngb > 0, ngb > 0 || ngbc > 0, cb, ctx);
 
-   nent = scan_entries(&d, &ent);
-   /* a PSP Go: entries on its other storage too */
+   /* a PSP Go: its other storage, where the launcher also looks for GBAdhoc */
    nall = psp_devices(all, 8);
+   {
+      const psp_dev *other = NULL;
+      for (k = 0; k < nall && !other; k++)
+         if (d.go && all[k].go && strcmp(all[k].id, d.id) && !strcmp(all[k].serial, d.serial))
+            other = &all[k];
+      nent = scan_entries(&d, &d, other, &ent);
+   }
+   /* and the entries there too */
    for (k = 0; k < nall; k++)
       if (d.go && all[k].go && strcmp(all[k].id, d.id) && !strcmp(all[k].serial, d.serial))
       {
          entry_rec *more = NULL;
-         int nm = scan_entries(&all[k], &more), j;
+         int nm, j;
+         recover(&all[k], &rec);     /* an update there, interrupted */
+         nm = scan_entries(&all[k], &d, &d, &more);
          entry_rec *ne = (entry_rec *)realloc(ent, (size_t)(nent + nm + 1) * sizeof(*ne));
          if (ne)
          {
@@ -1002,9 +1245,24 @@ static void step(psp_prog cb, void *ctx, const char *msg, int ok, int warn)
    sb_free(&b);
 }
 
+/* An entry's folder under PSP/GAME: "<name>", or "<category>/<name>" in a
+ * Categories Lite category.  The name: letters, digits, - and _, at most 40.
+ * The category: any folder name FAT allows (spaces, CAT_, UTF-8, '~'; the
+ * stage name splits at the last '~', and entry names never hold one). */
 static int valid_folder(const char *f)
 {
+   const char *n = strrchr(f, '/');
    size_t i;
+   if (n)
+   {
+      size_t cl = (size_t)(n - f);
+      if (!cl || cl > 200 || f[0] == '.' || f[cl - 1] == '.' || f[cl - 1] == ' ' || f[0] == ' ')
+         return 0;
+      for (i = 0; i < cl; i++)
+         if ((unsigned char)f[i] < 0x20 || strchr("\\/:*?\"<>|", f[i]))
+            return 0;
+      f = n + 1;
+   }
    if (!f[0] || strlen(f) > 40)
       return 0;
    for (i = 0; f[i]; i++)
@@ -1012,6 +1270,37 @@ static int valid_folder(const char *f)
             (f[i] >= '0' && f[i] <= '9') || f[i] == '_' || f[i] == '-'))
          return 0;
    return 1;
+}
+
+/* launch.ini's gbadhoc as the PSP opens it: a folder whose name is not ASCII
+ * (a category "Émulateurs") in its FAT 8.3 form, as ROMs are (issue #19). */
+static void gbadhoc_for_psp(const psp_dev *d, const char *gb, char *out, size_t cap)
+{
+   const unsigned char *c;
+   snprintf(out, cap, "%s", gb);
+   for (c = (const unsigned char *)gb; *c && *c < 0x80; c++)
+      ;
+   if (*c)
+   {
+      char full[1300];
+      wchar_t *w, sp[1024];
+      DWORD n;
+      u_join(full, sizeof(full), d->root, gb);
+      w = u_wide(full);
+      n = w ? GetShortPathNameW(w, sp, 1024) : 0;
+      free(w);
+      if (n > 0 && n < 1024)
+      {
+         char *s8 = u_utf8(sp);
+         if (s8)
+         {
+            u_slashes(s8);
+            if (strlen(s8) > strlen(d->root))
+               snprintf(out, cap, "%s", s8 + strlen(d->root));
+         }
+         free(s8);
+      }
+   }
 }
 
 static int copy_if_missing(const char *src, const char *dst)
@@ -1036,18 +1325,34 @@ static int copy_if_missing(const char *src, const char *dst)
    }
 }
 
+/* xw_folder_unique's test: anything at <root>/PSP/GAME/<folder> (a folder, or
+ * a file of that name) */
+static int folder_taken(const char *folder, void *ctx)
+{
+   char p[1500];
+   game_path((const psp_dev *)ctx, folder, p, sizeof(p), 0);
+   return u_is_dir(p) || u_is_file(p);
+}
+
+/* `dev` is the storage the entry is written on: GBAdhoc's for a new entry,
+ * the entry's own for an update (a PSP Go's other storage too, so the entry
+ * is updated where it is, not copied).  `gbDev` is GBAdhoc's storage when it
+ * is not `dev`: the same PSP Go.  `replace` = an update of the entry in
+ * `folder`; without it (a new entry) `folder` is the name wanted, and the
+ * first free of it, <name>_2 ... _99 is made (the result's "folder"). */
 int psp_make(const jv *args, psp_prog cb, void *ctx, sb *out, char *code,
              char *err, size_t cap)
 {
-   psp_dev d;
+   install_cache_clear();   /* GBAdhoc may have moved: walk again */
+   psp_dev d, gd;
    const char *folder = jv_str(args, "folder", ""), *title = jv_str(args, "title", "");
    const char *rom = jv_str(args, "rom", ""), *gb = jv_str(args, "gbadhoc", "");
-   const char *old = jv_str(args, "oldFolder", "");
+   const char *old = jv_str(args, "oldFolder", ""), *gbdev = jv_str(args, "gbDev", "");
    int replace = jv_bool(args, "replace", 0);
    xw_buf icon = { 0, 0 }, pic = { 0, 0 }, pbp = { 0, 0 }, back = { 0, 0 };
    xw_entry e;
-   char inst[1300], stage[1400], sdir[1500], mark[1600], fin[1500], tdir[1500], p[1700];
-   char ini[2000], msg[1400];
+   char inst[1300], xmb[1400], stage[1400], sdir[1500], mark[1600], fin[1500], tdir[1500], p[1700];
+   char ini[2000], msg[1400], sname[1200], gbp[1300], uniq[300];
    DWORD we;
    int rc = -1;
 
@@ -1058,13 +1363,22 @@ int psp_make(const jv *args, psp_prog cb, void *ctx, sb *out, char *code,
       if (GetEnvironmentVariableA("XMB_SLOW", sl, sizeof(sl)))
          Sleep((DWORD)atoi(sl));
    }
-   if (psp_find(jv_str(args, "dev", ""), &d) != 0)
+   if (psp_find(jv_str(args, "dev", ""), &d) != 0 ||
+       (gbdev[0] && strcmp(gbdev, d.id) && psp_find(gbdev, &gd) != 0))
    {
       strcpy(code, "disconnected");
       snprintf(err, cap, "The PSP was disconnected. Reconnect it in USB mode and run the queue again; nothing was half-written.");
       return -1;
    }
-   if (!d.install[0])
+   if (!gbdev[0] || !strcmp(gbdev, d.id))
+      gd = d;
+   else if (!d.go || !gd.go || !d.serial[0] || strcmp(d.serial, gd.serial))
+   {
+      strcpy(code, "bad");
+      snprintf(err, cap, "An entry is written on GBAdhoc's PSP: this storage is another one.");
+      return -1;
+   }
+   if (!gd.install[0])
    {
       strcpy(code, "bad");
       snprintf(err, cap, "GBAdhoc is not installed on this storage, so an entry would have nothing to open.");
@@ -1076,13 +1390,41 @@ int psp_make(const jv *args, psp_prog cb, void *ctx, sb *out, char *code,
       snprintf(err, cap, "An entry needs a title, a ROM and a folder name of letters, digits, - and _.");
       return -1;
    }
-   /* the launcher and GBAdhoc hold these in 320-byte buffers (PATH_CAP,
+   if (!replace)
+   {
+      /* a new entry never goes into a folder that is there (another game's entry -- names
+       * cut for a category collide often --, another program, a category): the first free
+       * of <name>, <name>_2 ... _99, cut as the PSP app cuts them (shared/xw_core.h
+       * xw_folder_unique): to the category's length, at the top to valid_folder's 40 */
+      char cat[256];
+      const char *sl = strrchr(folder, '/');
+      snprintf(cat, sizeof(cat), "%.*s", sl ? (int)(sl - folder) : 0, folder);
+      if (xw_folder_unique(cat, sl ? sl + 1 : folder, sl ? xw_folder_cap_n(strlen(cat)) : 40,
+                           folder_taken, &d, uniq, sizeof(uniq)) != 0)
+      {
+         strcpy(code, "exists");
+         snprintf(err, cap, "Every folder name for this entry is taken (PSP/GAME/%s and _2 to _%d). "
+                            "Give the entry another title.", folder, XW_FOLDER_SUFFIX_MAX);
+         return -1;
+      }
+      folder = uniq;
+   }
+   /* the launcher and GBAdhoc hold the ROM in 320-byte buffers (PATH_CAP,
     * PSP_ROM_REL_PATH_CAP) with GBAdhoc's own path in front: keep clear */
-   if (strlen(rom) > 255 || strlen(gb[0] ? gb : d.install) > 200)
+   if (strlen(rom) > 255)
    {
       strcpy(code, "bad");
       snprintf(err, cap, "The ROM's path is too long for the PSP (%u characters; 255 at most). "
                          "Move it to a shorter folder or rename it, then rescan.", (unsigned)strlen(rom));
+      return -1;
+   }
+   gbadhoc_for_psp(&gd, gb[0] ? gb : gd.install, gbp, sizeof(gbp));
+   /* GBAdhoc keeps its own folder in 128 bytes (shared/xw_core.h) */
+   if (!xw_gbadhoc_path_ok(gbp))
+   {
+      strcpy(code, "bad");
+      snprintf(err, cap, "GBAdhoc's folder path is too long for GBAdhoc itself (%u characters with %s:/, %d at most). "
+                         "Move GBAdhoc to a shorter folder, then rescan.", (unsigned)(strlen(gbp) + 5), gd.kind, XW_GBADHOC_DIR_MAX);
       return -1;
    }
    if (jv_str(args, "icon", NULL) && u_b64dec(jv_str(args, "icon", ""), &icon) != 0)
@@ -1095,7 +1437,7 @@ int psp_make(const jv *args, psp_prog cb, void *ctx, sb *out, char *code,
    e.template_len = xw_launcher_pbp_len;
    e.title = title;
    e.rom = rom;
-   e.gbadhoc = gb[0] ? gb : d.install;
+   e.gbadhoc = gbp;
    e.root = d.root;
    e.folder = folder;
    if (xw_build_pbp(&e, icon.len ? &icon : NULL, pic.len ? &pic : NULL, &pbp, err, cap) != 0)
@@ -1105,8 +1447,7 @@ int psp_make(const jv *args, psp_prog cb, void *ctx, sb *out, char *code,
    }
    xw_launch_ini(&e, ini, sizeof(ini));
 
-   u_join(fin, sizeof(fin), d.root, "PSP/GAME");
-   u_join(fin, sizeof(fin), fin, folder);
+   game_path(&d, folder, fin, sizeof(fin), 0);
    if (u_is_dir(fin) && !replace)
    {
       strcpy(code, "exists");
@@ -1132,12 +1473,14 @@ int psp_make(const jv *args, psp_prog cb, void *ctx, sb *out, char *code,
       goto out;
    }
 
-   u_join(inst, sizeof(inst), d.root, d.install);
-   u_join(stage, sizeof(stage), inst, "xmb/stage");
-   u_join(sdir, sizeof(sdir), stage, folder);
+   u_join(inst, sizeof(inst), gd.root, gd.install);
+   stage_writer(&d, xmb, sizeof(xmb));
+   u_join(stage, sizeof(stage), xmb, "stage");
+   stage_name(folder, sname, sizeof(sname));
+   u_join(sdir, sizeof(sdir), stage, sname);
    snprintf(mark, sizeof(mark), "%s.ready", sdir);
-   u_join(tdir, sizeof(tdir), inst, "xmb/trash");
-   u_join(tdir, sizeof(tdir), tdir, folder);
+   u_join(tdir, sizeof(tdir), xmb, "trash");
+   u_join(tdir, sizeof(tdir), tdir, sname);
 
    snprintf(msg, sizeof(msg), "Making PSP/GAME/%s/", folder);
    step(cb, ctx, msg, -1, 0);
@@ -1204,6 +1547,7 @@ int psp_make(const jv *args, psp_prog cb, void *ctx, sb *out, char *code,
       if ((we = (DWORD)u_move(fin, tdir)) != 0)
          goto ioerr;
    }
+   game_path(&d, folder, fin, sizeof(fin), 1);
    if ((we = (DWORD)u_move(sdir, fin)) != 0)
       goto ioerr;
    {
@@ -1216,18 +1560,16 @@ int psp_make(const jv *args, psp_prog cb, void *ctx, sb *out, char *code,
       /* leave no empty working folders behind (these only go if empty) */
       char xd[1400];
       wchar_t *w;
-      u_join(xd, sizeof(xd), inst, "xmb/trash");
+      u_join(xd, sizeof(xd), xmb, "trash");
       w = u_wide(xd); RemoveDirectoryW(w); free(w);
       w = u_wide(stage); RemoveDirectoryW(w); free(w);
-      u_join(xd, sizeof(xd), inst, "xmb");
-      w = u_wide(xd); RemoveDirectoryW(w); free(w);
+      w = u_wide(xmb); RemoveDirectoryW(w); free(w);
    }
    /* an update under a new folder name: the old entry goes */
    if (old[0] && strcmp(old, folder) && valid_folder(old))
    {
       char of[1500], oi[1600];
-      u_join(of, sizeof(of), d.root, "PSP/GAME");
-      u_join(of, sizeof(of), of, old);
+      game_path(&d, old, of, sizeof(of), 0);
       u_join(oi, sizeof(oi), of, "launch.ini");
       if (u_is_file(oi))
          u_rmtree(of);
@@ -1254,8 +1596,10 @@ int psp_make(const jv *args, psp_prog cb, void *ctx, sb *out, char *code,
       }
    }
    sb_add(out, "{");
+   sb_kv_str(out, "dev", d.id);
    sb_kv_str(out, "folder", folder);
    sb_kv_str(out, "dir", fin);
+   sb_kv_str(out, "gbadhoc", gbp);
    sb_kv_num(out, "kb", (double)(pbp.len / 1024));
    sb_add(out, "}");
    u_log("made %s (%u bytes) rom=%s", fin, (unsigned)pbp.len, rom);
@@ -1284,9 +1628,10 @@ out:
 
 int psp_remove(const jv *args, sb *out, char *code, char *err, size_t cap)
 {
+   install_cache_clear();   /* GBAdhoc may have moved: walk again */
    psp_dev d;
    const char *folder = jv_str(args, "folder", "");
-   char fin[1500], ini[1600], inst[1300], tdir[1500];
+   char fin[1500], ini[1600], xmb[1400], tdir[1500], sname[1200];
    code[0] = '\0';
    if (psp_find(jv_str(args, "dev", ""), &d) != 0)
    {
@@ -1300,8 +1645,7 @@ int psp_remove(const jv *args, sb *out, char *code, char *err, size_t cap)
       snprintf(err, cap, "That is not an entry's folder.");
       return -1;
    }
-   u_join(fin, sizeof(fin), d.root, "PSP/GAME");
-   u_join(fin, sizeof(fin), fin, folder);
+   game_path(&d, folder, fin, sizeof(fin), 0);
    u_join(ini, sizeof(ini), fin, "launch.ini");
    if (!u_is_file(ini))
    {
@@ -1309,19 +1653,29 @@ int psp_remove(const jv *args, sb *out, char *code, char *err, size_t cap)
       snprintf(err, cap, "PSP/GAME/%s is not a GBAdhoc entry, so it was left alone.", folder);
       return -1;
    }
-   /* out of PSP/GAME in one rename, then deleted */
-   u_join(inst, sizeof(inst), d.root, d.install[0] ? d.install : "PSP/GAME/GBAdhoc");
-   u_join(tdir, sizeof(tdir), inst, "xmb/trash");
+   /* out of PSP/GAME in one rename, then deleted, through the trash on the
+    * entry's own storage (GBAdhoc's working folder, or PSP/xmb) */
+   stage_writer(&d, xmb, sizeof(xmb));
+   u_join(tdir, sizeof(tdir), xmb, "trash");
    u_mkdirs(tdir);
-   u_join(tdir, sizeof(tdir), tdir, folder);
+   stage_name(folder, sname, sizeof(sname));
+   u_join(tdir, sizeof(tdir), tdir, sname);
    u_rmtree(tdir);
-   if (d.install[0] && u_move(fin, tdir) == 0)
+   if (u_move(fin, tdir) == 0)
       u_rmtree(tdir);
    else if (u_rmtree(fin) != 0)
    {
       strcpy(code, root_gone(&d) ? "disconnected" : "io");
       snprintf(err, cap, "The entry could not be removed.");
       return -1;
+   }
+   {
+      /* the working folders go once empty */
+      char xd[1400];
+      wchar_t *w;
+      u_join(xd, sizeof(xd), xmb, "trash");
+      w = u_wide(xd); RemoveDirectoryW(w); free(w);
+      w = u_wide(xmb); RemoveDirectoryW(w); free(w);
    }
    sb_add(out, "{");
    sb_kv_str(out, "folder", folder);
@@ -1387,18 +1741,58 @@ void psp_pictures(const jv *args, sb *out)
    sb_add(out, "]");
 }
 
-/* The owner's pictures in the PSP app's folder, PSP/GAME/GBAdhocXMB/custom:
+/* The PSP app's folder: PSP/GAME/GBAdhocXMB, or wherever it is now (a
+ * category folder): named GBAdhocXMB, else titled "GBAdhoc XMB" with a
+ * custom/ folder; the top of PSP/GAME first. */
+typedef struct
+{
+   char dir[1500];
+   int best;
+} app_find;
+
+static int app_cand(const char *rel, const char *dir, int depth, void *ctx)
+{
+   app_find *f = (app_find *)ctx;
+   const char *name = strrchr(rel, '/') ? strrchr(rel, '/') + 1 : rel;
+   char p[1600], t[128];
+   int score = 0;
+   (void)depth;
+   u_join(p, sizeof(p), dir, "EBOOT.PBP");
+   if (!u_is_file(p))
+      return 0;
+   if (u_ieq(name, "GBAdhocXMB"))
+      score = 2;
+   else
+   {
+      char c[1600];
+      u_join(c, sizeof(c), dir, "custom");
+      if (u_is_dir(c) && pbp_title(p, t, sizeof(t)) == 0 && u_istarts(t, "GBAdhoc XMB"))
+         score = 1;
+   }
+   if (score > f->best)
+   {
+      f->best = score;
+      snprintf(f->dir, sizeof(f->dir), "%s", dir);
+   }
+   return 0;
+}
+
+/* The owner's pictures in the PSP app's folder, <app>/custom:
  * <ROM stem>.png is a game's icon, <ROM stem>.bg.png its background (the
  * PSP app reads the same folder, so either side makes the same entry). */
 void psp_custom(const jv *args, sb *out)
 {
    psp_dev d;
-   char p[1200];
+   char p[1600];
    int n = 0;
    sb_add(out, "[");
    if (psp_find(jv_str(args, "dev", ""), &d) == 0)
    {
-      u_join(p, sizeof(p), d.root, "PSP/GAME/GBAdhocXMB/custom");
+      app_find f;
+      f.best = 0;
+      u_join(f.dir, sizeof(f.dir), d.root, "PSP/GAME/GBAdhocXMB");
+      walk_game_dirs(d.root, app_cand, &f);
+      u_join(p, sizeof(p), f.dir, "custom");
       list_images(p, out, &n, 256);
    }
    sb_add(out, "]");

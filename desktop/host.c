@@ -14,6 +14,8 @@
  *   GBAdhoc-XMB.exe [--fake-psp DIR[,ef0][,go]]... [--ui-dir DIR] [--dev]
  *                   [--open QUERY] [--script FILE.js] [--shot OUT.png]
  *                   [--wait MS] [--result FILE]
+ *   XMB_TEST_OFFSCREEN=1 (tests): the window off every monitor, never on the taskbar or
+ *   activated (g_offscreen).
  */
 #include "wv2.h"
 #include "json.h"
@@ -58,6 +60,13 @@ static int g_dev, g_wait = 3000, g_ready;
  * on any monitor */
 static int g_size_w, g_size_h, g_max;
 static double g_scale;
+/* XMB_TEST_OFFSCREEN=1, for the tests only (desktop/test_app.sh, tests/online): the window
+ * is made beyond the right edge of every monitor, with no taskbar button (WS_EX_TOOLWINDOW),
+ * is never activated (WS_EX_NOACTIVATE, SW_SHOWNOACTIVATE) and opens no dialog and no
+ * browser, so a test run leaves the desktop as it was.  WebView2 is told not to count the
+ * window as covered: Chromium's occlusion check would, and would then treat the page as
+ * hidden (slow timers, no animation frames). */
+static int g_offscreen;
 static volatile LONG g_writing;
 static sb g_last_devices;
 static wchar_t g_runtime[64];
@@ -307,8 +316,8 @@ static void dark_titlebar(int dark)
    BOOL d = dark ? TRUE : FALSE;
    if (FAILED(DwmSetWindowAttribute(g_hwnd, 20, &d, sizeof(d))))
       DwmSetWindowAttribute(g_hwnd, 19, &d, sizeof(d));
-   /* repaint the frame */
-   SetWindowPos(g_hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+   /* repaint the frame (without SWP_NOACTIVATE this also activated the window) */
+   SetWindowPos(g_hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 }
 
 static void pick_image(double id)
@@ -323,7 +332,9 @@ static void pick_image(double id)
    of.nMaxFile = 1024;
    of.lpstrTitle = L"Choose a picture";
    of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
-   if (GetOpenFileNameW(&of))
+   if (g_offscreen)
+      u_log("test (XMB_TEST_OFFSCREEN): no file dialog; nothing picked");
+   else if (GetOpenFileNameW(&of))
    {
       char *p = u_utf8(file), enc[2400], url[2600];
       sb b;
@@ -420,8 +431,10 @@ static void on_message(const char *text)
    else if (!strcmp(cmd, "openUrl"))
    {
       const char *u = jv_str(args, "url", "");
-      if (u_istarts(u, "https://github.com/") || u_istarts(u, "https://go.microsoft.com/") ||
-          u_istarts(u, "https://thumbnails.libretro.com/"))
+      if (g_offscreen)
+         u_log("test (XMB_TEST_OFFSCREEN): not opening %s", u);
+      else if (u_istarts(u, "https://github.com/") || u_istarts(u, "https://go.microsoft.com/") ||
+               u_istarts(u, "https://thumbnails.libretro.com/"))
       {
          wchar_t *w = u_wide(u);
          ShellExecuteW(g_hwnd, L"open", w, NULL, NULL, SW_SHOWNORMAL);
@@ -728,9 +741,10 @@ static HRESULT STDMETHODCALLTYPE on_controller(ICoreWebView2CreateCoreWebView2Co
    if (FAILED(hr) || !c)
    {
       u_log("controller failed %08lx", hr);
-      MessageBoxW(g_hwnd, L"GBAdhoc XMB could not start its window (WebView2 failed to load).\n\n"
-                          L"Restart the PC, or repair the Microsoft Edge WebView2 Runtime from "
-                          L"Settings > Apps, then try again.", L"GBAdhoc XMB", MB_ICONERROR);
+      if (!g_offscreen)
+         MessageBoxW(g_hwnd, L"GBAdhoc XMB could not start its window (WebView2 failed to load).\n\n"
+                             L"Restart the PC, or repair the Microsoft Edge WebView2 Runtime from "
+                             L"Settings > Apps, then try again.", L"GBAdhoc XMB", MB_ICONERROR);
       PostMessageW(g_hwnd, WM_CLOSE, 0, 0);
       return S_OK;
    }
@@ -788,10 +802,11 @@ static HRESULT STDMETHODCALLTYPE on_environment(ICoreWebView2CreateCoreWebView2E
    if (FAILED(hr) || !e)
    {
       u_log("environment failed %08lx", hr);
-      MessageBoxW(g_hwnd, L"GBAdhoc XMB could not start the WebView2 runtime.\n\n"
-                          L"Repair \"Microsoft Edge WebView2 Runtime\" in Settings > Apps, or "
-                          L"reinstall it from go.microsoft.com/fwlink/p/?LinkId=2124703.",
-                  L"GBAdhoc XMB", MB_ICONERROR);
+      if (!g_offscreen)
+         MessageBoxW(g_hwnd, L"GBAdhoc XMB could not start the WebView2 runtime.\n\n"
+                             L"Repair \"Microsoft Edge WebView2 Runtime\" in Settings > Apps, or "
+                             L"reinstall it from go.microsoft.com/fwlink/p/?LinkId=2124703.",
+                     L"GBAdhoc XMB", MB_ICONERROR);
       PostMessageW(g_hwnd, WM_CLOSE, 0, 0);
       return S_OK;
    }
@@ -850,10 +865,15 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
    case WM_DPICHANGED:
    {
       RECT *r = (RECT *)l;
+      /* off-screen (tests): the new size, where it is */
       SetWindowPos(h, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top,
-                   SWP_NOZORDER | SWP_NOACTIVATE);
+                   SWP_NOZORDER | SWP_NOACTIVATE | (g_offscreen ? SWP_NOMOVE : 0));
       return 0;
    }
+   case WM_MOUSEACTIVATE:
+      if (g_offscreen)
+         return MA_NOACTIVATE;
+      break;
    case WM_DEVICECHANGE:
       /* a volume came or went: look again shortly (letters settle late) */
       SetTimer(h, T_DEVICES, 800, NULL);
@@ -889,13 +909,13 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
       return 0;
    }
    case WM_CLOSE:
-      if (g_writing > 0 && !g_shot[0] && !g_result[0] &&
+      if (g_writing > 0 && !g_shot[0] && !g_result[0] && !g_offscreen &&
           MessageBoxW(h, L"GBAdhoc XMB is writing to the PSP.\n\nClose anyway? The entry being "
                          L"written is finished or undone the next time the PSP is connected; "
                          L"nothing is left half-written.",
                       L"GBAdhoc XMB", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
          return 0;
-      if (online_running() && !g_shot[0] && !g_result[0] &&
+      if (online_running() && !g_shot[0] && !g_result[0] && !g_offscreen &&
           MessageBoxW(h, L"GBAdhoc XMB is hosting online play.\n\nClose anyway? The PSPs using this PC "
                          L"lose their session, and the router's port mapping is removed.",
                       L"GBAdhoc XMB", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
@@ -914,6 +934,8 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
 
 static void no_runtime(void)
 {
+   if (g_offscreen)
+      return;
    if (MessageBoxW(NULL,
                    L"GBAdhoc XMB needs the Microsoft Edge WebView2 Runtime, which is part of "
                    L"Windows 10 and 11 but is missing or was removed on this PC.\n\n"
@@ -962,6 +984,11 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show)
       else if (!wcscmp(argv[i], L"--scale") && i + 1 < argc) { g_scale = atof(v); i++; }
    }
    LocalFree(argv);
+   {
+      wchar_t v[8];
+      DWORD n = GetEnvironmentVariableW(L"XMB_TEST_OFFSCREEN", v, 8);
+      g_offscreen = n > 0 && n < 8 && !wcscmp(v, L"1");
+   }
 
    /* one copy at a time on the real PSP: two would write the same card */
    if (!psp_fake_mode())
@@ -970,7 +997,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show)
       if (mutex && GetLastError() == ERROR_ALREADY_EXISTS)
       {
          HWND other = FindWindowW(L"GBAdhocXMB", NULL);
-         if (other)
+         if (other && !g_offscreen)
          {
             ShowWindow(other, SW_RESTORE);
             SetForegroundWindow(other);
@@ -1008,7 +1035,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show)
    dpi = GetDpiForSystem();
    {
       RECT r = { 0, 0, MulDiv(g_size_w > 0 ? g_size_w : 1280, dpi, 96), MulDiv(g_size_h > 0 ? g_size_h : 800, dpi, 96) };
-      AdjustWindowRectExForDpi(&r, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
+      AdjustWindowRectExForDpi(&r, WS_OVERLAPPEDWINDOW, FALSE, g_offscreen ? WS_EX_TOOLWINDOW : 0, dpi);
       w = r.right - r.left;
       h = r.bottom - r.top;
    }
@@ -1019,11 +1046,23 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show)
       if (h > wa.bottom - wa.top && !g_size_h) h = wa.bottom - wa.top;
       x = wa.left + (wa.right - wa.left - w) / 2;
       y = wa.top + (wa.bottom - wa.top - h) / 2;
+      if (g_offscreen)
+      {
+         /* tests: 4000 px past the right edge of the desktop (all monitors), the top of it */
+         if (g_max)
+         {
+            w = wa.right - wa.left;
+            h = wa.bottom - wa.top;
+         }
+         x = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) + 4000;
+         y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+         u_log("test (XMB_TEST_OFFSCREEN): window at %d,%d, %dx%d, no taskbar button, never activated", x, y, w, h);
+      }
    }
-   g_hwnd = CreateWindowExW(0, L"GBAdhocXMB", L"GBAdhoc XMB", WS_OVERLAPPEDWINDOW, x, y, w, h,
-                            NULL, NULL, hi, NULL);
+   g_hwnd = CreateWindowExW(g_offscreen ? WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE : 0, L"GBAdhocXMB", L"GBAdhoc XMB",
+                            WS_OVERLAPPEDWINDOW, x, y, w, h, NULL, NULL, hi, NULL);
    dark_titlebar(1);
-   ShowWindow(g_hwnd, g_max ? SW_SHOWMAXIMIZED : g_shot[0] || g_result[0] ? SW_SHOWNOACTIVATE : show);
+   ShowWindow(g_hwnd, g_offscreen ? SW_SHOWNOACTIVATE : g_max ? SW_SHOWMAXIMIZED : g_shot[0] || g_result[0] ? SW_SHOWNOACTIVATE : show);
    UpdateWindow(g_hwnd);
    SetTimer(g_hwnd, T_POLL, 2500, NULL);
 
@@ -1032,6 +1071,18 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show)
       wchar_t *wa = u_wide(ad);
       swprintf(udf, 1100, L"%ls", wa ? wa : L"");
       free(wa);
+   }
+   if (g_offscreen)
+   {
+      /* off every monitor Chromium counts the window as covered and the page as hidden:
+       * not in a test run (the runtime reads this variable, as for the recordings' DevTools
+       * port; a value already set is kept after these) */
+      static const wchar_t add[] = L"--disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows "
+                                   L"--disable-background-timer-throttling --disable-renderer-backgrounding";
+      wchar_t cur[1024], all[1400];
+      DWORD n = GetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", cur, 1024);
+      swprintf(all, 1400, L"%ls%ls%ls", add, n > 0 && n < 1024 ? L" " : L"", n > 0 && n < 1024 ? cur : L"");
+      SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", all);
    }
    hr = wv2_create_environment(dll, udf, &on_environment_h);
    if (FAILED(hr))

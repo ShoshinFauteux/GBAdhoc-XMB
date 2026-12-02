@@ -11,7 +11,8 @@
 #   6. loopback: the desktop relay and two simulated consoles (relay_client.exe, GBAdhoc's
 #      test client): create, join, relay, then the direct path
 #   7. the real app (GBAdhoc-XMB.exe, WebView2): host, a room with two players, network
-#      check, stop; and the CGNAT and no-UPnP messages
+#      check, stop; and the CGNAT and no-UPnP messages.  Its window is never seen
+#      (XMB_TEST_OFFSCREEN=1: off every monitor, no taskbar button, never activated)
 # Needs docker (gcc:13, gbadhoc-xmb-mingw), python, node, and desktop/dist/GBAdhoc-XMB.exe.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -105,7 +106,7 @@ app() {   # app CASE TEST MODE [clients]
       wait ) &
     CL=$!
   fi
-  XMB_NET=offline XMB_APPDATA="$(win "$OUT/appdata-$case")" XMB_ONLINE_BIND=127.0.0.1 \
+  XMB_TEST_OFFSCREEN=1 XMB_NET=offline XMB_APPDATA="$(win "$OUT/appdata-$case")" XMB_ONLINE_BIND=127.0.0.1 \
     XMB_UPNP_SSDP="127.0.0.1:$SSDP" XMB_SHARED_RELAY=off \
     timeout 150 "$EXE" --fake-psp "$(win "$OUT/no-such-psp")" --ui-dir "$(win "$DESK/ui")" \
       --script "$(win "$DESK/tests/e2e.js")" --open "?test=$test&port=37440" --result "$(win "$OUT/$case.json")"

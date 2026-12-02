@@ -10,6 +10,11 @@ CFLAGS = -O2 -G0 -Wall -Wextra
 ifeq ($(XMB_DEMO),1)
 CFLAGS += -DXMB_DEMO
 endif
+# make XMB_DEMO=1 XMB_GO_SIM=1: tests only, a PSP Go in PPSSPP (shared/tests/psp_go_sim.h)
+ifeq ($(XMB_GO_SIM),1)
+GO_SIM_H ?= ../shared/tests/psp_go_sim.h
+CFLAGS += -DXMB_GO_SIM -include $(GO_SIM_H)
+endif
 ASFLAGS = $(CFLAGS)
 LIBS   = -lpspsystemctrl_user
 EXTRA_TARGETS   = EBOOT.PBP
