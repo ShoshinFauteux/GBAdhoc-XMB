@@ -13,6 +13,8 @@
  *
  * launch.ini (key = value, # comments):
  *   rom      the ROM, relative to GBAdhoc's roms/ (or an absolute dev:/ path)
+ *   rom8     the same path in FAT 8.3 names, written when a part of `rom` is
+ *            not ASCII (optional)
  *   gbadhoc  GBAdhoc's folder, default PSP/GAME/GBAdhoc; a bare folder is
  *            looked for on this entry's own device first (ms0: or ef0:), then
  *            on the other one, so an entry on a PSP Go's internal storage can
@@ -27,6 +29,13 @@
  * another, keeps every entry working; the entry makers rewrite the path when
  * the entry is next updated.
  *
+ * The ROM's name (shared/rom_resolve.h): GBAdhoc keys a game's save, states
+ * and art on the path its own list opens the ROM by, which for a name that is
+ * not ASCII is the long name or the 8.3 one, as this PSP's firmware allows.
+ * No entry maker can know which.  So each part of `rom` (or `rom8`) is found
+ * in its folder's listing here, and argv[2] is the path the list would use:
+ * the game an entry starts is the game the list starts, with the same save.
+ *
  * Launching: the firmware has a different launch call per device, and on CFW
  * an EBOOT must be started the way the firmware starts it (GBAdhoc's own
  * relaunch_eboot does the same): Ms2 for the Memory Stick, Ef2 for ef0:. */
@@ -37,6 +46,7 @@
 #include <systemctrl.h>
 #include <stdio.h>
 #include <string.h>
+#include "rom_resolve.h"
 
 PSP_MODULE_INFO("GBAdhocLauncher", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
@@ -108,6 +118,59 @@ static int search(const char *dev, const char *name, char *eboot, size_t cap)
    }
    sceIoDclose(d);
    return found;
+}
+
+/* ---- a folder's listing for rom_resolve: each entry's d_name, and the long
+ * and 8.3 names the FAT driver reports in d_private (as GBAdhoc's own scan
+ * reads them, in either of the block's two layouts: text_fold.h) ---- */
+static union
+{
+   SceIoFatDirentPrivate fat;
+   unsigned char raw[FAT_PRIV_BYTES + 3];
+} s_fat;
+static int s_fat_layout;
+static SceUID s_ls = -1;
+static SceIoDirent s_ent;
+static char s_long[1024], s_short[13];
+
+static int ls_open(void *c, const char *dir)
+{
+   (void)c;
+   s_ls = sceIoDopen(dir);
+   return s_ls >= 0 ? 0 : -1;
+}
+
+static int ls_next(void *c, rr_ent *e)
+{
+   (void)c;
+   memset(&s_ent, 0, sizeof(s_ent));
+   memset(&s_fat, 0, sizeof(s_fat));
+   s_fat.fat.size = sizeof(s_fat.fat);
+   s_ent.d_private = &s_fat.fat;
+   if (sceIoDread(s_ls, &s_ent) <= 0)
+      return 0;
+   s_fat.raw[FAT_PRIV_BYTES - 1] = '\0';
+   fat_private_names(s_fat.raw, s_ent.d_name, &s_fat_layout, s_long, sizeof(s_long), s_short, sizeof(s_short));
+   e->d_name = s_ent.d_name;
+   e->long_name = s_long;
+   e->short_name = s_short;
+   /* a folder shows in st_mode on some firmwares and only in st_attr on others */
+   e->is_dir = (s_ent.d_stat.st_mode & 0x1000) != 0 || (s_ent.d_stat.st_attr & 0x0010) != 0;
+   return 1;
+}
+
+static void ls_close(void *c)
+{
+   (void)c;
+   sceIoDclose(s_ls);
+   s_ls = -1;
+}
+
+static int ls_exists(void *c, const char *path)
+{
+   SceIoStat st;
+   (void)c;
+   return sceIoGetstat(path, &st) >= 0;
 }
 
 /* `key = value` from an ini held in memory; trims spaces and a trailing \r. */
@@ -184,6 +247,7 @@ static void fail(const char *what, const char *detail)
 int main(int argc, char *argv[])
 {
    static char ini[2048], dir[PATH_CAP], dev[8], rom[PATH_CAP], gb[PATH_CAP];
+   static char rom8[PATH_CAP], named[PATH_CAP], base[PATH_CAP], found_as[PATH_CAP];
    static char eboot[PATH_CAP], romcheck[PATH_CAP * 2], args[PATH_CAP * 3];
    static char leaf[PATH_CAP], first_dev[8];
    struct SceKernelLoadExecVSHParam param;
@@ -213,6 +277,8 @@ int main(int argc, char *argv[])
    ini[n > 0 ? n : 0] = '\0';
    if (ini_get(ini, "rom", rom, sizeof(rom)) != 0 || !rom[0])
       fail("launch.ini does not name a ROM.", path);
+   if (ini_get(ini, "rom8", rom8, sizeof(rom8)) != 0)
+      rom8[0] = '\0';
    if (ini_get(ini, "gbadhoc", gb, sizeof(gb)) != 0 || !gb[0])
       snprintf(gb, sizeof(gb), "PSP/GAME/GBAdhoc");
 
@@ -270,14 +336,39 @@ int main(int argc, char *argv[])
       }
    }
 
+   /* The ROM under the name GBAdhoc's own list opens it by (see the top of
+    * this file): each part of launch.ini's path, found in its folder.  A path
+    * that is not found that way is passed on as launch.ini has it. */
+   snprintf(named, sizeof(named), "%s", rom);
+   {
+      static const rr_fs fs = { NULL, ls_open, ls_next, ls_close, ls_exists };
+      const char *c = strchr(rom, ':'), *c8 = strchr(rom8, ':'), *s = strrchr(eboot, '/');
+      const char *rel = rom, *rel8 = rom8;
+      if (c)
+      {
+         /* "ms0:/ROMS/x.gba": from the device's root */
+         snprintf(base, sizeof(base), "%.*s", (int)(c - rom + 1), rom);
+         rel = c[1] == '/' ? c + 2 : c + 1;
+         rel8 = c8 ? (c8[1] == '/' ? c8 + 2 : c8 + 1) : "";
+      }
+      else
+         snprintf(base, sizeof(base), "%.*s/roms", s ? (int)(s - eboot) : 0, eboot);
+      if (rom_resolve(&fs, base, rel, rel8, found_as, sizeof(found_as)) == 0)
+      {
+         if (!c)
+            snprintf(named, sizeof(named), "%s", found_as);
+         else if (snprintf(named, sizeof(named), "%s/%s", base, found_as) >= (int)sizeof(named))
+            snprintf(named, sizeof(named), "%s", rom);
+      }
+   }
    /* The ROM, checked here so a missing one is named on screen. */
-   if (strchr(rom, ':'))
-      snprintf(romcheck, sizeof(romcheck), "%s", rom);
+   if (strchr(named, ':'))
+      snprintf(romcheck, sizeof(romcheck), "%s", named);
    else
    {
       const char *s = strrchr(eboot, '/');
       snprintf(romcheck, sizeof(romcheck), "%.*s/roms/%s",
-               s ? (int)(s - eboot) : 0, eboot, rom);
+               s ? (int)(s - eboot) : 0, eboot, named);
    }
    if (!file_exists(romcheck))
       fail("The game's ROM is not in GBAdhoc's roms folder.", romcheck);
@@ -286,9 +377,9 @@ int main(int argc, char *argv[])
    a = 0;
    n = snprintf(args + a, sizeof(args) - a, "%s", eboot);    a += (size_t)n + 1;
    n = snprintf(args + a, sizeof(args) - a, "launch");       a += (size_t)n + 1;
-   n = snprintf(args + a, sizeof(args) - a, "%s", rom);      a += (size_t)n + 1;
+   n = snprintf(args + a, sizeof(args) - a, "%s", named);    a += (size_t)n + 1;
    if (a > sizeof(args))
-      fail("The paths in launch.ini are too long.", rom);
+      fail("The paths in launch.ini are too long.", named);
 
    memset(&param, 0, sizeof(param));
    param.size = sizeof(param);

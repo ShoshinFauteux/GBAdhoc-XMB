@@ -24,7 +24,7 @@ SECS="${SECS:-20}"
 [ -f "$ZIP" ] || { echo "no zip at $ZIP"; exit 2; }
 [ -x "$PPSSPP" ] || { echo "no PPSSPP at $PPSSPP"; exit 2; }
 rm -rf "$W"; mkdir -p "$W/demo" "$W/x"
-cp "$TREE/launcher/main.c" "$TREE/launcher/Makefile" "$W/demo/"
+cp "$TREE/launcher/main.c" "$TREE/launcher/Makefile" "$TREE/shared/rom_resolve.h" "$TREE/shared/text_fold.h" "$W/demo/"
 docker run --rm -v "$W/demo":/d pspdev/pspdev sh -c 'cd /d && make XMB_DEMO=1 >/dev/null 2>&1' && [ -f "$W/demo/EBOOT.PBP" ] \
   || { echo "FAIL: building the DEMO launcher"; exit 2; }
 gcc -O2 -Wall -I"$TREE/shared" -o "$W/xmbwrap" "$TREE/tools/xw_cli.c" "$TREE/shared/xw_core.c" -lm || exit 2

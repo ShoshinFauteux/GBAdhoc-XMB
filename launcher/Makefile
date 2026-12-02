@@ -5,7 +5,8 @@
 # take DATA.PSP from; each entry gets its own PARAM.SFO, ICON0 and PIC1.
 TARGET = launcher
 OBJS   = main.o
-CFLAGS = -O2 -G0 -Wall -Wextra
+# rom_resolve.h and text_fold.h: ../shared here; beside main.c in the tests' copies
+CFLAGS = -O2 -G0 -Wall -Wextra -I../shared -I.
 # make XMB_DEMO=1: the README recording's launcher (main.c); never a release, never embedded
 ifeq ($(XMB_DEMO),1)
 CFLAGS += -DXMB_DEMO

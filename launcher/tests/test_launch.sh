@@ -12,6 +12,10 @@
 # (shared/tests/psp_go_sim.h): ms0:/EF0 plays a PSP Go's internal storage.
 # Checked: the probe's argv[0] (which GBAdhoc was started), argv[1] "launch", argv[2] the
 # ROM; for a refusal, that the launcher said GBAdhoc was not found and started nothing.
+# The ROM's name (shared/rom_resolve.h; the rule itself is tested on model firmwares by
+# shared/tests/test_resolve.c): argv[2] is the path as the folders list it, whatever
+# spelling launch.ini has; a name that is not ASCII with its rom8; a ROM that is gone.
+# PPSSPP opens every long name and reports no 8.3 names, so the 8.3 side needs a PSP.
 #
 #   bash launcher/tests/test_launch.sh [work dir]
 # PPSSPP=path (default $HOME/ppsspp/build/PPSSPPSDL).  LAUNCHER_SRC=dir builds the launcher
@@ -29,7 +33,7 @@ rm -rf "$W"; mkdir -p "$W/bin" "$W/demo"
 [ -x "$PPSSPP" ] || { echo "no PPSSPP at $PPSSPP"; exit 2; }
 
 # the DEMO launcher (built from a copy, so launcher/EBOOT.PBP is untouched) and the probe
-cp "$SRC/main.c" "$SRC/Makefile" "$TREE/shared/tests/psp_go_sim.h" "$W/demo/"
+cp "$SRC/main.c" "$SRC/Makefile" "$TREE/shared/tests/psp_go_sim.h" "$TREE/shared/rom_resolve.h" "$TREE/shared/text_fold.h" "$W/demo/"
 docker run --rm -v "$TREE/launcher/tests/probe":/p -v "$W/demo":/d pspdev/pspdev sh -c \
   'cd /p && make >/dev/null 2>&1 && cp EBOOT.PBP /d/probe.PBP && make clean >/dev/null 2>&1; cd /d && make XMB_DEMO=1 XMB_GO_SIM=1 GO_SIM_H=psp_go_sim.h >/dev/null 2>&1' \
   || { echo "FAIL: building the probe / DEMO launcher"; exit 2; }
@@ -53,10 +57,18 @@ entry() {     # entry FOLDER GBADHOC [CARD] -- an entry at PSP/GAME/FOLDER whose
   "$W/bin/xmbwrap" --template "$DEMO" --root "${3:-$MS}" --rom "Test Game.gba" --gbadhoc "$2" \
      --title "Test Game" --folder "$1" --no-art >/dev/null || { echo "FAIL: xmbwrap $1"; rc=1; }
 }
+romfile() {   # romfile GBADHOC_REL ROM_REL -- a ROM at PSP/GAME/GBADHOC_REL/roms/ROM_REL
+  mkdir -p "$(dirname "$MS/PSP/GAME/$1/roms/$2")"; head -c 4096 /dev/zero > "$MS/PSP/GAME/$1/roms/$2"
+}
+entry_rom() { # entry_rom FOLDER GBADHOC ROM [ROM8] -- an entry whose launch.ini has rom = ROM (and rom8)
+  "$W/bin/xmbwrap" --template "$DEMO" --root "$MS" --rom "$3" ${4:+--rom8 "$4"} --gbadhoc "$2" \
+     --title "Test Game" --folder "$1" --no-art >/dev/null || { echo "FAIL: xmbwrap $1"; rc=1; }
+}
 fresh() { rm -rf "$SB"; mkdir -p "$MS/PSP/SYSTEM" "$MS/PSP/GAME"; }
 go() { mkdir -p "$EF/PSP/GAME"; }    # this card is a PSP Go's: ms0:/EF0 is ef0:
-run() {       # run CASE ENTRY WANT_ARGV0 [CARD] (WANT "none": the launcher must refuse)
-  local name="$1" ent="$2" want="$3" card="${4:-$MS}" PID PGID i
+run() {       # run CASE ENTRY WANT_ARGV0 [CARD] [WANT_ROM] (WANT "none": the launcher must refuse;
+              # "norom": it must say the ROM is not there)
+  local name="$1" ent="$2" want="$3" card="${4:-$MS}" wantrom="${5:-Test Game.gba}" PID PGID i
   echo "== $name"
   rm -f "$MS/probe.txt" "$MS/launcher_fail.txt"
   if [ "$card" = "$EF" ]; then
@@ -89,6 +101,13 @@ EOF
   PGID=$(ps -o pgid= -p $PID 2>/dev/null | tr -d ' ')
   [ -n "$PGID" ] && kill -- -"$PGID" 2>/dev/null
   wait $PID 2>/dev/null
+  if [ "$want" = norom ]; then
+    if [ -s "$MS/probe.txt" ]; then echo "FAIL: $name: GBAdhoc was started: $(sed -n 's/^argv2=//p' "$MS/probe.txt")"; rc=1
+    elif ! grep -q "^The game's ROM is not in GBAdhoc's roms folder" "$MS/launcher_fail.txt" 2>/dev/null; then
+      echo "FAIL: $name: the launcher did not say the ROM is missing ($(head -1 "$MS/launcher_fail.txt" 2>/dev/null || echo "nothing said"))"; rc=1
+    else echo "  ok   nothing started; the launcher said: $(head -1 "$MS/launcher_fail.txt")"; fi
+    return
+  fi
   if [ "$want" = none ]; then
     if [ -s "$MS/probe.txt" ]; then echo "FAIL: $name: GBAdhoc was started: $(head -1 "$MS/probe.txt")"; rc=1
     elif ! grep -q "^GBAdhoc was not found" "$MS/launcher_fail.txt" 2>/dev/null; then
@@ -100,10 +119,10 @@ EOF
   a0=$(sed -n 's/^argv0=//p' "$MS/probe.txt" 2>/dev/null)
   a1=$(sed -n 's/^argv1=//p' "$MS/probe.txt" 2>/dev/null)
   a2=$(sed -n 's/^argv2=//p' "$MS/probe.txt" 2>/dev/null)
-  if [ "$a0" = "$want" ] && [ "$a1" = launch ] && [ "$a2" = "Test Game.gba" ]; then
+  if [ "$a0" = "$want" ] && [ "$a1" = launch ] && [ "$a2" = "$wantrom" ]; then
     echo "  ok   started $a0 launch \"$a2\""
   else
-    echo "FAIL: $name: argv0=\"$a0\" argv1=\"$a1\" argv2=\"$a2\", want argv0=\"$want\"$( [ -s "$MS/launcher_fail.txt" ] && echo "; the launcher said: $(head -1 "$MS/launcher_fail.txt")")"; rc=1
+    echo "FAIL: $name: argv0=\"$a0\" argv1=\"$a1\" argv2=\"$a2\", want argv0=\"$want\" argv2=\"$wantrom\"$( [ -s "$MS/launcher_fail.txt" ] && echo "; the launcher said: $(head -1 "$MS/launcher_fail.txt")")"; rc=1
   fi
 }
 
@@ -152,6 +171,28 @@ run go-own-first CAT_GBA/XMB_Test "ef0:/PSP/GAME/CAT_Emu/GBAdhoc/EBOOT.PBP" "$EF
 # 14. the same entry on the internal storage, GBAdhoc moved into a category on the Memory Stick
 fresh; go; gbadhoc Emus/GBAdhoc; entry CAT_GBA/XMB_Test PSP/GAME/GBAdhoc "$EF"
 run go-ef0-to-ms0 CAT_GBA/XMB_Test "ms0:/PSP/GAME/Emus/GBAdhoc/EBOOT.PBP" "$EF"
+
+# 15-19. the ROM's name
+# 15. a name that is not ASCII, in a folder; launch.ini has the long path and rom8: the long
+#     names as the folders list them (the ASCII folder is never shortened)
+N15="Game Boy Advance/Pokémon - Edición Esmeralda (Spain).gba"
+fresh; gbadhoc GBAdhoc; romfile GBAdhoc "$N15"; entry_rom XMB_Test PSP/GAME/GBAdhoc "$N15" "GAMEBO~1/POKMON~1.GBA"
+run rom-long-rom8 XMB_Test "ms0:/PSP/GAME/GBAdhoc/EBOOT.PBP" "$MS" "$N15"
+# 16. launch.ini spells folders and file in another case: the listing's own spelling is passed
+#     (long folder names: PPSSPP lists a short one such as "hacks" in capitals, as FAT stores it)
+fresh; gbadhoc GBAdhoc; romfile GBAdhoc "Rom Hacks Folder/Deep Sub Folder/Other Game (USA).gbc"
+entry_rom XMB_Test PSP/GAME/GBAdhoc "ROM HACKS FOLDER/deep sub folder/other game (usa).GBC"
+run rom-case XMB_Test "ms0:/PSP/GAME/GBAdhoc/EBOOT.PBP" "$MS" "Rom Hacks Folder/Deep Sub Folder/Other Game (USA).gbc"
+# 17. GBAdhoc in a category, the ROM named with rom8 only where the long name is right too
+fresh; gbadhoc CAT_Emu/GBAdhoc; romfile CAT_Emu/GBAdhoc "Pokémon Rojo.gba"; entry_rom CAT_Emu/XMB_Test PSP/GAME/CAT_Emu/GBAdhoc "Pokémon Rojo.gba" "POKMON~1.GBA"
+run rom-cat CAT_Emu/XMB_Test "ms0:/PSP/GAME/CAT_Emu/GBAdhoc/EBOOT.PBP" "$MS" "Pokémon Rojo.gba"
+# 18. a ROM outside roms/, by its whole path
+fresh; gbadhoc GBAdhoc; mkdir -p "$MS/ROMS/GBA"; head -c 4096 /dev/zero > "$MS/ROMS/GBA/Pokémon Azul.gba"
+entry_rom XMB_Test PSP/GAME/GBAdhoc "ms0:/roms/gba/Pokémon Azul.gba" "ms0:/ROMS/GBA/POKMON~1.GBA"
+run rom-absolute XMB_Test "ms0:/PSP/GAME/GBAdhoc/EBOOT.PBP" "$MS" "ms0:/ROMS/GBA/Pokémon Azul.gba"
+# 19. the ROM is gone: said on screen, nothing started
+fresh; gbadhoc GBAdhoc; entry_rom XMB_Test PSP/GAME/GBAdhoc "Gone Game (USA).gba"
+run rom-gone XMB_Test norom
 
 [ $rc = 0 ] && echo "ALL PASS" || echo "FAILED"
 exit $rc
