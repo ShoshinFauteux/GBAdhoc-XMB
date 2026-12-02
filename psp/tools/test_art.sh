@@ -7,6 +7,7 @@
 # psp/EBOOT.PBP is untouched.  Cases (the scenario names are artserver.py's):
 #   pack       the ready-made .565 pack: nothing but .565 is downloaded, and the files
 #              land in GBAdhoc's hero/ and boxart/ as <ROM stem>.565, byte for byte
+#   packpng    the pack as published today (480x272 hero PNGs): no master, no resize
 #   ok         no pack: the picture and the master as before; the PSP makes the .565
 #              itself (a hero 480x272, box art inside 128x128)
 #   own        GBAdhoc already has art for the game (the owner's): never replaced
@@ -82,6 +83,14 @@ is "the hero is the pack's file, byte for byte" "$(cmp -s "$GB/hero/$GS.565" "$X
 has "the steps say where it went" "Put in GBAdhoc's boxart and hero folders"
 has "the art is on the card (the entry's icon)" "step* 1 Hero art found"
 notmp pack
+
+echo "== packpng: the pack as published today (480x272 hero PNGs): no master, nothing resized"
+PRE= run packpng packpng "$FETCH"
+srv "the .565 was asked first" 'GET phero '
+srv "then the 480x272 PNG" 'GET ppng .*psp/Golden%20Sun'
+srvnot "the 1.3 MB master was not downloaded" 'GET hero '
+hasnt "nothing was resized on the PSP" "hero resize+png"
+file565 "hero/$GS.565, made from the PNG" hero "$GB/hero/$GS.565"
 
 echo "== ok: no pack; the PSP makes the .565 from the picture and the master"
 PRE= run ok ok "$FETCH"

@@ -11,11 +11,12 @@ files).  A .png request is served a generated PNG (box 256x256, hero
 pack.  Nothing here is a game's art: the pictures are gradients.
 
 Kinds: box1 = /libretro, box2 = /raw/libretro-thumbnails, hero = the masters,
-pbox / phero = the pack's box art and heroes.
+pbox / phero = the pack's .565 box art and heroes, ppng = its 480x272 hero PNGs.
 
 Scenarios:
   ok         everything 200; no pack (every title is looked up the old way)
   pack       the pack has every title: .565 heroes (480x272) and boxes (128x128)
+  packpng    the pack as it is published today: 480x272 hero PNGs (psp/<name>.png), no .565
   packtall   as pack, with a box .565 taller than 128 (never GBAdhoc's: refused)
   packbad    the pack answers 200 with a web page
   login      /libretro answers every request 200 with a sign-in page (a hotel
@@ -71,6 +72,7 @@ HERO = png(1376, 768, 90)        # bigger than one TCP window, so a cut is mid-b
 PBOX = r565(128, 128, 128, 40)
 PBOX_TALL = r565(126, 176, 128, 40)
 PHERO = r565(480, 272, 512, 90)
+PHERO_PNG = png(480, 272, 90)
 log = lambda *a: LOG.write('%.3f %s\n' % (time.time(), ' '.join(str(x) for x in a)))
 
 
@@ -88,6 +90,8 @@ class H(BaseHTTPRequestHandler):
             return 'pbox'
         if '/psp/hero/' in p:
             return 'phero'
+        if '/psp/' in p:
+            return 'ppng'
         if 'GBAdhoc-heroart' in p:
             return 'hero'
         return 'box2'
@@ -109,6 +113,12 @@ class H(BaseHTTPRequestHandler):
                 return self.send_simple(404, b'404: Not Found')
             body = PHERO if k == 'phero' else PBOX_TALL if s == 'packtall' else PBOX
             return self.send_simple(200, body, 'application/octet-stream')
+        if k == 'ppng':
+            if s == 'dead':
+                return self.send_simple(503, b'busy')
+            if s != 'packpng':
+                return self.send_simple(404, b'404: Not Found')
+            return self.send_simple(200, PHERO_PNG, 'image/png')
         if s == 'login' and k == 'box1':
             return self.send_simple(200, PAGE, 'text/html')
         body = HERO if k == 'hero' else BOX

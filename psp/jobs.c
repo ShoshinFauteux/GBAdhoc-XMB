@@ -650,16 +650,19 @@ static const char *test_url(const char *url, char *buf, size_t cap)
 }
 #endif
 
-/* `want`: 0 any picture, 1 a hero .565 (480x272), 2 a box-art .565 (inside
- * 128x128).  Anything else an HTTP 200 carries -- a sign-in page, an error
- * page -- is not written: it is a failure of the network, not the art. */
-enum { WANT_IMAGE = 0, WANT_HERO565, WANT_BOX565 };
+/* `want`: any picture, a hero .565 (480x272), a box-art .565 (inside
+ * 128x128), or a 480x272 PNG.  Anything else an HTTP 200 carries -- a sign-in
+ * page, an error page -- is not written: it is a failure of the network, not
+ * the art. */
+enum { WANT_IMAGE = 0, WANT_HERO565, WANT_BOX565, WANT_HERO_PNG };
 
 static int body_ok(const unsigned char *d, size_t n, int want)
 {
    int w, h, st;
    if (want == WANT_IMAGE)
       return xw_is_image(d, n);
+   if (want == WANT_HERO_PNG)          /* a PNG already 480x272: kept as it is */
+      return xw_png_size(d, n, &w, &h) == 0 && w == XW_565_HERO_W && h == XW_565_HERO_H;
    if (xw_565_info(d, n, &w, &h, &st) != 0)
       return 0;
    return want == WANT_HERO565 ? w == XW_565_HERO_W && h == XW_565_HERO_H && st == XW_565_HERO_STRIDE
@@ -823,9 +826,11 @@ static void fill_cands(game *g)
    g->ncand = i;
 }
 
-/* The hero into the cache: the pack's 480x272 .565, or for a title that is
- * not in the pack the master, resized here to a 480x272 PNG.  1 found, 0
- * none, -1 rate, -2 network failed, -3 decode/resize failed (fail says why) */
+/* The hero into the cache: the pack's 480x272 .565; else the pack's 480x272
+ * PNG (psp/<name>.png, published since 2026-11: a seventh of the master's
+ * bytes and nothing to resize); else, for a title in neither, the master,
+ * resized here to a 480x272 PNG.  1 found, 0 none, -1 rate, -2 network
+ * failed, -3 decode/resize failed (fail says why) */
 static int fetch_hero(game *g, dl_err *fail)
 {
    const char *name = g->m.hero ? g->m.hero : g->m.nointro;
@@ -857,6 +862,15 @@ static int fetch_hero(game *g, dl_err *fail)
       return fail->status == 429 || fail->status == 403 ? -1 : -2;
    }
    snprintf(g->hero_cache, sizeof(g->hero_cache), "%s/cache/h%08x.png", g_st.app_dir, fnv(name));
+   snprintf(url, sizeof(url), PACK_BASE "/%s.png", enc);
+   rc = http_to_file(url, g->hero_cache, fail, DL_TRIES, WANT_HERO_PNG);
+   if (rc == NET_OK)
+      return 1;
+   if (fail->status != 404 && fail->rc != -101)
+   {
+      g->hero_cache[0] = 0;
+      return fail->status == 429 || fail->status == 403 ? -1 : -2;
+   }
    snprintf(url, sizeof(url), "https://raw.githubusercontent.com/ShoshinFauteux/GBAdhoc-heroart/main/masters/%s.png", enc);
    snprintf(raw, sizeof(raw), "%s/cache/hero.tmp", g_st.app_dir);
    rc = http_to_file(url, raw, fail, DL_TRIES, WANT_IMAGE);
