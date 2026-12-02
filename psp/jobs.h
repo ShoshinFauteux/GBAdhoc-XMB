@@ -80,6 +80,8 @@ int jobs_net_attempts(void);
 int jobs_net_busy(void);
 /* why the last attempt failed, with the firmware code ("" when online) */
 void jobs_net_error(char *out, int cap);
+/* the saved connection being tried right now ("" when none) */
+void jobs_net_trying(char *out, int cap);
 
 /* lock around reading g_task text from the UI */
 void task_lock(void);

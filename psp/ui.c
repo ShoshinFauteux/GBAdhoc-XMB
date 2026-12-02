@@ -1014,6 +1014,15 @@ static void act_netconf(int a)
    ui_network_connect();
 }
 
+static void act_fetch_again(int a)
+{
+   int gi = g_o.game;
+   (void)a;
+   close_overlay();
+   jobs_ack();
+   fetch_flow(gi);
+}
+
 static void act_close_task(int a)
 {
    (void)a;
@@ -1848,9 +1857,14 @@ static int settings_rows(srow *r)
    if (on == 1) snprintf(r[6].small, 160, "Wi-Fi \"%s\" \xC2\xB7 connected", ssid);
    else
    {
-      char ne[96];
+      char ne[200];
       jobs_net_error(ne, sizeof(ne));
-      if (on < 0) snprintf(r[6].small, 160, "connecting\xE2\x80\xA6");
+      if (on < 0)
+      {
+         char tn[40];
+         jobs_net_trying(tn, sizeof(tn));
+         snprintf(r[6].small, 160, "connecting%s%s%s\xE2\x80\xA6", tn[0] ? " to \"" : "", tn, tn[0] ? "\"" : "");
+      }
       else snprintf(r[6].small, 160, "not connected%s%s", ne[0] ? " \xC2\xB7 " : "", ne);
    }
    r[6].st = 1;
@@ -2197,6 +2211,11 @@ static void fill_fetch_buttons(void)
       add_btn("Network settings", act_netconf, 0, 0);
       add_btn("Make without art", act_make_after, 0, 0);
    }
+   if (g_task.result == RES_FAIL)
+   {
+      add_btn("Try again", act_fetch_again, 0, 0);
+      add_btn("Make with what was found", act_make_after, 0, 0);
+   }
    if (g_task.result == RES_RATE)
       add_btn("Make with what was found", act_make_after, 0, 0);
    add_btn(g_task.result == RES_OK ? "Close" : "Later", act_close_task, 0, 0);
@@ -2314,7 +2333,7 @@ static void draw_overlay(void)
       if (g_o.kind == O_FETCH)
       {
          title = !done ? "Getting art" : g_task.result == RES_OK ? "Art found" : g_task.result == RES_OFFLINE ? "Offline" :
-                 g_task.result == RES_RATE ? "Rate-limited by GitHub" : "No art found";
+                 g_task.result == RES_RATE ? "Rate-limited by GitHub" : g_task.result == RES_FAIL ? "Download failed" : "No art found";
          snprintf(sub, sizeof(sub), "%s", done ? "libretro-thumbnails \xC2\xB7 GBAdhoc-heroart" : "Asking libretro-thumbnails and GBAdhoc-heroart\xE2\x80\xA6");
          if (done)
             for (i = 0; i < g->ncand; i++) thumbs += g->cand[i].cache[0] != 0;

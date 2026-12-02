@@ -3,6 +3,7 @@
 #include "theme.h"
 
 #include <pspkernel.h>
+#include <malloc.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -337,7 +338,39 @@ static void run_request(const req_t *r)
 static int g_net_slot;            /* the slot that last worked, 0 = none */
 static volatile int g_net_attempts;
 static volatile int g_net_busy = 1;   /* an attempt is running or about to (set before the retry flag drops) */
-static char g_net_err[96];
+static char g_net_err[200];
+static char g_net_trying[40];         /* the connection being tried now, "" = none */
+
+/* <app>/net.ini: "slot = N", the connection that worked last */
+static int net_slot_load(void)
+{
+   char p[PATHCAP], v[16];
+   unsigned char *d;
+   size_t n;
+   int s = 0;
+   snprintf(p, sizeof(p), "%s/net.ini", g_st.app_dir);
+   if (read_all(p, &d, &n) == 0)
+   {
+      d[n] = 0;
+      if (ini_get((const char *)d, "slot", v, sizeof(v)) == 0)
+         s = atoi(v);
+      free(d);
+   }
+   return s > 0 && s <= 10 ? s : 0;
+}
+
+static void net_slot_save(int slot)
+{
+   char p[PATHCAP], b[32];
+   int n = snprintf(b, sizeof(b), "slot = %d\n", slot);
+   snprintf(p, sizeof(p), "%s/net.ini", g_st.app_dir);
+   write_all(p, b, (size_t)n);
+}
+
+static void net_trace_log(const char *msg)
+{
+   LOG("net| %s", msg);
+}
 
 static void net_attempt(void)
 {
@@ -358,6 +391,7 @@ static void net_attempt(void)
    if (!net_wlan_switch())
    {
       snprintf(g_net_err, sizeof(g_net_err), "the Wi-Fi switch is off");
+      LOG("net: the Wi-Fi switch is off");
       return;
    }
    n = net_profiles(slots, 10);
@@ -367,37 +401,60 @@ static void net_attempt(void)
       snprintf(g_net_err, sizeof(g_net_err), "no saved connection in the XMB's Network Settings");
       return;
    }
-   /* the last good one to the front */
+   /* The last good one to the front.  It used to live in memory only, so
+    * every launch tried the XMB's slots in order: with home Wi-Fi in slot 1
+    * and the phone hotspot after it, a session away from home spent the
+    * whole home budget first, while the hotspot (which sleeps when no one
+    * joins) was left waiting.  Now it is kept in net.ini. */
+   if (!g_net_slot)
+      g_net_slot = net_slot_load();
    for (i = 1; i < n; i++)
       if (slots[i] == g_net_slot)
       {
-         int t = slots[0];
-         slots[0] = slots[i];
-         slots[i] = t;
+         memmove(slots + 1, slots, sizeof(int) * (size_t)i);
+         slots[0] = g_net_slot;
+         break;
       }
    g_net_err[0] = 0;
    for (i = 0; i < n; i++)
    {
+      unsigned t0 = now_ms(), ap;
       net_profile_name(slots[i], name, sizeof(name));
       g_net_state = NET_CONNECTING;
+      snprintf(g_net_trying, sizeof(g_net_trying), "%s", name);
+      LOG("net: trying connection %d \"%s\" (%d of %d)", slots[i], name, i + 1, n);
       rc = net_connect(slots[i], NULL);
       if (rc == NET_OK)
       {
+         if (g_net_slot != slots[i])
+            net_slot_save(slots[i]);
          g_net_slot = slots[i];
          net_info(g_ssid, sizeof(g_ssid), ip, sizeof(ip));
          if (!g_ssid[0])
             snprintf(g_ssid, sizeof(g_ssid), "%s", name);
          g_net_state = NET_ONLINE;
          g_net_err[0] = 0;
-         LOG("net online: connection %d \"%s\" ssid %s ip %s", slots[i], name, g_ssid, ip);
+         g_net_trying[0] = 0;
+         LOG("net online: connection %d \"%s\" ssid %s ip %s in %u ms", slots[i], name, g_ssid, ip, now_ms() - t0);
          return;
       }
       step = net_last_error(&code);
-      LOG("net: connection %d \"%s\": %s 0x%08X", slots[i], name, step, code);
-      /* report the first connection's failure (usually the one meant) */
-      if (!g_net_err[0] || slots[i] == g_net_slot)
-         snprintf(g_net_err, sizeof(g_net_err), "\"%.24s\": %s 0x%08X", name, step, code);
+      ap = net_apctl_error();
+      LOG("net: connection %d \"%s\": %s 0x%08X%s%s after %u ms (apctl error event 0x%08X)", slots[i], name, step, code,
+          net_apctl_err_name(code)[0] ? " = " : "", net_apctl_err_name(code), now_ms() - t0, ap);
+      /* every connection's reason, the one used last time first */
+      {
+         size_t l = strlen(g_net_err);
+         if (l < sizeof(g_net_err) - 1)
+            snprintf(g_net_err + l, sizeof(g_net_err) - l, "%s\"%.20s\": %s (0x%08X)", l ? "; " : "", name,
+                     net_apctl_err_name(code)[0] ? net_apctl_err_name(code) : step, code);
+      }
+      /* the next connection starts from a fresh apctl (GBAdhoc tears the
+       * whole stack down after a failed bring-up) */
+      if (rc != NET_E_CANCEL)
+         net_apctl_reset();
    }
+   g_net_trying[0] = 0;
    g_net_state = NET_OFF;
 }
 
@@ -479,29 +536,124 @@ static unsigned fnv(const char *s)
    return h;
 }
 
-static int http_to_file(const char *url, const char *file, int *status, char *err, size_t errcap)
+/* Why one download failed, for the screen and log/xmbapp.log: the step
+ * (DNS, connect, TLS, HTTP status, read, decode, memory) and its code. */
+typedef struct
+{
+   int rc, status, tries, code;
+   char step[12];
+   char err[160];
+} dl_err;
+
+#define DL_TRIES 4          /* 1 + 3 retries: 1 s, 2 s, 4 s apart */
+
+/* "TLS -0x7280", "DNS 0x80410408", "HTTP 503", "decode", ... */
+static void dl_code(const dl_err *e, char *out, size_t cap)
+{
+   const char *s = e->step;
+   if (!strcmp(s, "dns"))
+      snprintf(out, cap, e->code == 60 ? "DNS timeout" : "DNS 0x%08X", (unsigned)e->code);
+   else if (!strcmp(s, "tls"))
+      snprintf(out, cap, "TLS -0x%04X", (unsigned)-e->code);
+   else if (!strcmp(s, "http"))
+      snprintf(out, cap, "HTTP %d", e->code ? e->code : e->status);
+   else if (!strcmp(s, "connect") || !strcmp(s, "send") || !strcmp(s, "read"))
+      snprintf(out, cap, "%s%s errno %d", s[0] == 'c' ? "connect" : s[0] == 's' ? "send" : "read",
+               e->code == 60 ? " timeout," : "", e->code);
+   else if (!strcmp(s, "memory"))
+      snprintf(out, cap, "memory, %d KB", e->code);
+   else if (!strcmp(s, "decode"))
+      snprintf(out, cap, "decode %d", e->code);
+   else if (s[0])
+      snprintf(out, cap, "%s %d", s, e->code);
+   else
+      snprintf(out, cap, "rc %d", e->rc);
+}
+
+/* one line for the steps list: "Hero art: TLS -0x7280 after 4 tries (...)" */
+static void dl_msg(const char *what, const dl_err *e, char *out, size_t cap)
+{
+   char c[48];
+   dl_code(e, c, sizeof(c));
+   snprintf(out, cap, "%s failed: %s%s%s. %s", what, c,
+            e->tries > 1 ? " after " : "", e->tries > 1 ? (e->tries == 2 ? "2 tries" : e->tries == 3 ? "3 tries" : "4 tries") : "",
+            e->err);
+}
+
+#ifdef XMB_NETTEST
+/* test builds only: thumbnails.libretro.com -> <art_base>/libretro,
+ * raw.githubusercontent.com -> <art_base>/raw (a local server that delays,
+ * drops or rate-limits on purpose) */
+char g_art_base[128];
+static const char *test_url(const char *url, char *buf, size_t cap)
+{
+   static const char *const from[2] = { "http://thumbnails.libretro.com", "https://raw.githubusercontent.com" };
+   static const char *const to[2] = { "/libretro", "/raw" };
+   int i;
+   if (!g_art_base[0])
+      return url;
+   for (i = 0; i < 2; i++)
+      if (strncmp(url, from[i], strlen(from[i])) == 0)
+      {
+         snprintf(buf, cap, "%s%s%s", g_art_base, to[i], url + strlen(from[i]));
+         return buf;
+      }
+   return url;
+}
+#endif
+
+static int http_to_file(const char *url, const char *file, dl_err *e, int tries)
 {
    net_resp r;
-   int rc = net_get(url, &r, 6 * 1024 * 1024, &g_task.cancel, NULL, NULL);
-   *status = r.status;
-   if (err) snprintf(err, errcap, "%s", r.err);
-   LOG("GET %s -> rc %d status %d %u B %u ms (tls %u)", url, rc, r.status, (unsigned)r.len, r.ms_total, r.ms_tls);
+   int rc;
+#ifdef XMB_NETTEST
+   char tb[800];
+   url = test_url(url, tb, sizeof(tb));
+#endif
+   rc = net_get_robust(url, &r, 6 * 1024 * 1024, &g_task.cancel, NULL, NULL, tries);
+   memset(e, 0, sizeof(*e));
+   e->status = r.status;
+   e->tries = r.tries;
+   e->code = r.code;
+   snprintf(e->step, sizeof(e->step), "%s", r.step);
+   snprintf(e->err, sizeof(e->err), "%s", r.err);
+   LOG("GET %s -> rc %d status %d %u B %u ms (tls %u, dns %u) tries %d%s%s step %s code %d%s%s", url, rc, r.status,
+       (unsigned)r.len, r.ms_total, r.ms_tls, r.ms_dns, r.tries, r.resumed ? " resumed" : "", "",
+       r.step[0] ? r.step : "-", r.code, r.err[0] ? " : " : "", r.err);
    if (rc == NET_OK && r.status == 200 && r.len)
    {
       if (write_all(file, r.data, r.len) != 0)
+      {
          rc = -100;
+         snprintf(e->step, sizeof(e->step), "write");
+         snprintf(e->err, sizeof(e->err), "Could not write the file to the %s.", g_st.label);
+      }
    }
    else if (rc == NET_OK)
       rc = -r.status;
+   e->rc = rc;
    net_resp_free(&r);
    return rc;
 }
 
+/* a failure that says nothing about whether the art exists */
+static int dl_transient(const dl_err *e)
+{
+   if (e->rc == NET_OK || e->rc == NET_E_OFFLINE || e->rc == NET_E_CANCEL)
+      return 0;
+   if (e->rc < 0 && e->rc > -100)          /* NET_E_* */
+      return 1;
+   return e->rc == -100 || e->status >= 500 || e->status == 429;
+}
+
 /* get one box-art candidate into the cache; 1 = have it */
-static int fetch_box(box_cand *c, int *rate, int *offline)
+static int g_box1_down;      /* thumbnails.libretro.com failed in this lookup */
+
+static int fetch_box(box_cand *c, int *rate, int *offline, dl_err *fail)
 {
    char url[700];
-   int status = 0, rc;
+   int rc;
+   dl_err e;
    if (c->cache[0] && file_exists(c->cache))
       return 1;
    snprintf(c->cache, sizeof(c->cache), "%s/cache/b%08x.png", g_st.app_dir, fnv(c->name));
@@ -513,23 +665,44 @@ static int fetch_box(box_cand *c, int *rate, int *offline)
       net_urlencode_path(sys_dir(sysc), e1, sizeof(e1));
       net_urlencode_path(c->name, e2, sizeof(e2));
       snprintf(url, sizeof(url), "http://thumbnails.libretro.com/%s/Named_Boxarts/%s.png", e1, e2);
-      rc = http_to_file(url, c->cache, &status, NULL, 0);
-      if (rc == NET_E_DNS || rc == NET_E_CONNECT || rc == NET_E_TIMEOUT || (rc < 0 && rc != -404 && status >= 500))
+      /* the plain-HTTP host first, with a short budget when a mirror
+       * exists; once it has failed for a transient reason the rest of this
+       * lookup goes straight to the mirror */
+      int skipped = g_box1_down;
+      if (!skipped)
+         rc = http_to_file(url, c->cache, &e, 2);
+      else
+      {
+         memset(&e, 0, sizeof(e));
+         e.rc = rc = NET_E_CONNECT;
+      }
+      if (!skipped && dl_transient(&e))
+      {
+         g_box1_down = 1;
+         LOG("thumbnails.libretro.com failed (%s %d): the HTTPS mirror for the rest of this lookup", e.step, e.code);
+      }
+      if (dl_transient(&e) || (rc < 0 && rc != -404 && e.status >= 400 && e.status != 404))
       {
          /* the HTTPS mirror */
          char sd[96], *p;
+         dl_err first = e;
          snprintf(sd, sizeof(sd), "%s", sys_dir(sysc));
          for (p = sd; *p; p++)
             if (*p == ' ') *p = '_';
          snprintf(url, sizeof(url), "https://raw.githubusercontent.com/libretro-thumbnails/%s/master/Named_Boxarts/%s.png", sd, e2);
-         rc = http_to_file(url, c->cache, &status, NULL, 0);
+         rc = http_to_file(url, c->cache, &e, DL_TRIES);
+         /* both failed: report the mirror's reason unless it was a plain 404 */
+         if (rc != NET_OK && e.status == 404 && !skipped && dl_transient(&first))
+            e = first;
       }
    }
    if (rc == NET_OK)
       return 1;
    c->cache[0] = 0;
-   if (status == 429 || status == 403) *rate = 1;
+   if (e.status == 429 || e.status == 403) *rate = 1;
    if (rc == NET_E_OFFLINE) *offline = 1;
+   if (dl_transient(&e) && fail && !fail->rc)
+      *fail = e;
    return 0;
 }
 
@@ -551,13 +724,15 @@ static void fill_cands(game *g)
    g->ncand = i;
 }
 
-/* the hero master -> 480x272 PNG in the cache.  1 found, 0 none, -1 rate, -2 offline/failed */
-static int fetch_hero(game *g)
+/* the hero master -> 480x272 PNG in the cache.  1 found, 0 none, -1 rate,
+ * -2 network failed, -3 decode/resize failed (fail says why) */
+static int fetch_hero(game *g, dl_err *fail)
 {
    const char *name = g->m.hero ? g->m.hero : g->m.nointro;
    char enc[400], url[600], raw[PATHCAP];
-   int status = 0, rc;
+   int rc;
    image src = { 0 }, out = { 0 };
+   memset(fail, 0, sizeof(*fail));
    if (!name)
       return 0;
    snprintf(g->hero_cache, sizeof(g->hero_cache), "%s/cache/h%08x.png", g_st.app_dir, fnv(name));
@@ -574,32 +749,45 @@ static int fetch_hero(game *g)
    }
    snprintf(url, sizeof(url), "https://raw.githubusercontent.com/ShoshinFauteux/GBAdhoc-heroart/main/masters/%s.png", enc);
    snprintf(raw, sizeof(raw), "%s/cache/hero.tmp", g_st.app_dir);
-   rc = http_to_file(url, raw, &status, NULL, 0);
+   rc = http_to_file(url, raw, fail, DL_TRIES);
    if (rc != NET_OK)
    {
       g->hero_cache[0] = 0;
-      if (status == 404) return 0;
-      if (status == 429 || status == 403) return -1;
+      if (fail->status == 404) return 0;
+      if (fail->status == 429 || fail->status == 403) return -1;
       return -2;
    }
    {
       unsigned t0 = now_ms();
       unsigned char *png;
       size_t len;
-      int ok = 0;
-      if (img_load(raw, &src, 0) == 0 && img_fit(&src, 480, 272, 1, &out) == 0 && img_png(&out, &png, &len) == 0)
+      int ok = 0, lr = 0, fr = 0, pr = 0;
+      unsigned kb0 = (unsigned)(mallinfo().uordblks / 1024);   /* heap in use */
+      if ((lr = img_load(raw, &src, 0)) == 0 && (fr = img_fit(&src, 480, 272, 1, &out)) == 0 &&
+          (pr = img_png(&out, &png, &len)) == 0)
       {
          ok = write_all(g->hero_cache, png, len) == 0;
          free(png);
       }
-      LOG("hero resize+png %ux%u -> 480x272 in %ums", src.w, src.h, now_ms() - t0);
+      LOG("hero resize+png %ux%u -> 480x272 in %ums (load %d fit %d png %d write %d, heap in use before %u KB)", src.w, src.h,
+          now_ms() - t0, lr, fr, pr, ok, kb0);
       img_free(&src);
       img_free(&out);
       sceIoRemove(raw);
       if (!ok)
       {
          g->hero_cache[0] = 0;
-         return -2;
+         snprintf(fail->step, sizeof(fail->step), lr || fr || pr ? "decode" : "write");
+         fail->code = lr ? lr : fr ? fr : pr;
+         fail->rc = -200;
+         if (lr)
+            snprintf(fail->err, sizeof(fail->err), "The hero image could not be decoded (out of memory? heap in use %u KB).", kb0);
+         else if (fr || pr)
+            snprintf(fail->err, sizeof(fail->err), "Not enough memory to resize the hero image (heap in use %u KB).", kb0);
+         else
+            snprintf(fail->err, sizeof(fail->err), "Could not write the hero image to the cache.");
+         LOG("hero: %s", fail->err);
+         return -3;
       }
    }
    return 1;
@@ -629,11 +817,16 @@ static void apply_fetch(game *g)
 }
 
 /* one game's lookup.  quiet = a batch (best candidate only, no steps) */
+static char g_fetch_why[48];      /* the last failed lookup's step + code, for a batch row */
+
 static int do_fetch(int gi, int quiet, int *nbox, int *hero)
 {
    game *g = &g_games[gi];
    int i, good = 0, rate = 0, offline = 0, want, hr = 0;
-   char cachedir[PATHCAP];
+   char cachedir[PATHCAP], m[160];
+   dl_err box_fail, hero_fail;
+   memset(&box_fail, 0, sizeof(box_fail));
+   memset(&hero_fail, 0, sizeof(hero_fail));
    *nbox = 0;
    *hero = 0;
    g->fetching = 1;
@@ -659,6 +852,7 @@ static int do_fetch(int gi, int quiet, int *nbox, int *hero)
       g->fetching = 0;
       return RES_NOTFOUND;
    }
+   g_box1_down = 0;
    fill_cands(g);
    if (!quiet) step(STEP_PEND, "Asking libretro-thumbnails\xE2\x80\xA6");
    want = quiet ? 1 : 3;
@@ -669,11 +863,13 @@ static int do_fetch(int gi, int quiet, int *nbox, int *hero)
          continue;
       if (good >= want && !c->below)
          continue;
-      if (fetch_box(c, &rate, &offline))
+      if (fetch_box(c, &rate, &offline, &box_fail))
       {
          if (!c->below) good++;
       }
-      if (rate || offline)
+      /* a network failure (both hosts, all tries) will not be different
+       * for the next candidate: stop here and say why */
+      if (rate || offline || box_fail.rc)
          break;
    }
    if (rate)
@@ -697,21 +893,38 @@ static int do_fetch(int gi, int quiet, int *nbox, int *hero)
          nearest |= g->cand[i].below && g->cand[i].cache[0];
       if (good)
          step_end(STEP_OK, "%d box art %s found", good, good == 1 ? "match" : "matches");
+      else if (box_fail.rc)
+      {
+         /* a network failure is not "no art": say which step and code */
+         dl_msg("Box art", &box_fail, m, sizeof(m));
+         step_end(STEP_BAD, "%s", m);
+      }
       else
          step_end(STEP_BAD, nearest ? "No box art above the match line (nearest shown)" : "No box art found for this title");
+   }
+   if (box_fail.rc)
+   {
+      dl_msg("Box art", &box_fail, m, sizeof(m));
+      LOG("fetch %s: %s", g->stem, m);
    }
    *nbox = good;
    if (g_prefs.heroes && !g_task.cancel)
    {
       if (!quiet) step(STEP_PEND, "Asking GBAdhoc-heroart\xE2\x80\xA6");
-      hr = fetch_hero(g);
+      hr = fetch_hero(g, &hero_fail);
       g->hero_found = hr == 1;
+      if (hr == -2 || hr == -3)
+      {
+         dl_msg("Hero art", &hero_fail, m, sizeof(m));
+         LOG("fetch %s: %s", g->stem, m);
+      }
       if (!quiet)
       {
          if (hr == 1) step_end(STEP_OK, "Hero art found (480\xC3\x97" "272)");
          else if (hr == 0) step_end(STEP_BAD, "No hero art in the repository for this ROM");
-         else if (hr == -1) step_end(STEP_BAD, "GitHub is rate-limiting us (HTTP 429). Box art was kept; hero art will need another try later.");
-         else step_end(STEP_BAD, "Could not reach GitHub for hero art. Box art was kept.");
+         else if (hr == -1) step_end(STEP_BAD, "GitHub is rate-limiting us (HTTP %d). Box art was kept; hero art will need another try later.",
+                                     hero_fail.status);
+         else step_end(STEP_BAD, "%s", m);
       }
       *hero = hr == 1;
    }
@@ -721,6 +934,14 @@ static int do_fetch(int gi, int quiet, int *nbox, int *hero)
    {
       g->fetch = FETCH_RATE;
       return RES_RATE;
+   }
+   if (!good && !*hero && (box_fail.rc || hr == -2 || hr == -3))
+   {
+      /* nothing came because the network (or memory) failed: not "not
+       * found", so a later Make or batch looks it up again */
+      dl_code(box_fail.rc ? &box_fail : &hero_fail, g_fetch_why, sizeof(g_fetch_why));
+      g->fetch = FETCH_NONE;
+      return g_net_state != NET_ONLINE || net_state() != NET_ONLINE ? RES_OFFLINE : RES_FAIL;
    }
    g->fetch = (good || *hero) ? FETCH_OK : FETCH_NOTFOUND;
    return g->fetch == FETCH_OK ? RES_OK : RES_NOTFOUND;
@@ -996,7 +1217,8 @@ static void run_task(void)
          else if (r == RES_NOTFOUND)
             step_end(STEP_WARN, "No art found: a title card is used");
          else
-            step_end(STEP_WARN, "Art lookup failed (%s): a title card is used", r == RES_RATE ? "rate-limited" : "offline");
+            step_end(STEP_WARN, "Art lookup failed (%s): a title card is used", r == RES_RATE ? "rate-limited" :
+                     r == RES_FAIL ? g_fetch_why : "offline");
       }
       g_task.result = do_make(g_task.game, 0, why, sizeof(why));
       break;
@@ -1032,13 +1254,17 @@ static void run_task(void)
                if (r == RES_OK)
                   snprintf(it->msg, sizeof(it->msg), "%d box art \xC2\xB7 %s", nb, he ? "hero" : "no hero");
                else
+                  if (r == RES_FAIL)
+                  snprintf(it->msg, sizeof(it->msg), "Failed: %s", g_fetch_why);
+               else
                   snprintf(it->msg, sizeof(it->msg), "%s", r == RES_OFFLINE ? "Offline" : r == RES_RATE ? "Rate-limited" :
                            g->m.recognised ? "Nothing found" : "Not recognised");
                if (r == RES_RATE || r == RES_OFFLINE)
                   g_task.cancel = 1;
                continue;
             }
-            note = r == RES_OFFLINE ? "offline" : r == RES_RATE ? "rate-limited" : r == RES_NOTFOUND ? "no art found" : "";
+            note = r == RES_OFFLINE ? "offline" : r == RES_RATE ? "rate-limited" : r == RES_NOTFOUND ? "no art found" :
+                   r == RES_FAIL ? "download failed" : "";
          }
          it->st = BI_PEND;
          snprintf(it->msg, sizeof(it->msg), "Writing\xE2\x80\xA6");
@@ -1122,6 +1348,7 @@ void jobs_start(void)
    }
    t = sceKernelCreateThread("xmbworker", worker, 0x30, 256 * 1024, PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU, NULL);
    sceKernelStartThread(t, 0, NULL);
+   net_trace = net_trace_log;      /* DNS / connect / TLS / retry steps into log/xmbapp.log */
    t = sceKernelCreateThread("xmbnet", net_thread, 0x34, 64 * 1024, PSP_THREAD_ATTR_USER, NULL);
    sceKernelStartThread(t, 0, NULL);
 }
@@ -1177,4 +1404,9 @@ void jobs_ack(void)
 {
    if (!jobs_busy())
       g_task.kind = TASK_NONE;
+}
+
+void jobs_net_trying(char *out, int cap)
+{
+   snprintf(out, (size_t)cap, "%s", g_net_trying);
 }

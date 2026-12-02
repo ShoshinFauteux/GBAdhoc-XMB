@@ -37,10 +37,15 @@
 #define NET_STACK       4096
 #define APCTL_STACK     0x1400
 #define APCTL_PRIO      0x30
-#define CONNECT_WAIT_US (20u * 1000000u)
+/* GBAdhoc's own Wi-Fi budget (online_psp.c: mgnet_wifi_up(.., 30 s)); was
+ * 20 s here, short for a phone hotspot that has to wake up first */
+#define CONNECT_WAIT_US (30u * 1000000u)
+/* apctl may give up by itself before then (its scan missed the hotspot):
+ * connect again while at least this much budget is left */
+#define RECONNECT_MIN_LEFT_US (8u * 1000000u)
 
-#define TCP_CONNECT_MS  10000u   /* SYN to established */
-#define IO_IDLE_MS      15000u   /* no byte for this long = timeout */
+#define TCP_CONNECT_MS  10000u   /* SYN to established (first try) */
+#define IO_IDLE_MS      15000u   /* no byte for this long = timeout (first try) */
 #define SLICE_MS        250u     /* cancel is polled this often */
 #define DNS_TIMEOUT_S   5
 #define DNS_RETRY       2
@@ -81,6 +86,66 @@ const char *net_last_error(unsigned *code)
 int net_wlan_switch(void)
 {
    return sceWlanGetSwitchState() != 0;
+}
+
+/* ---- the apctl handler ----
+ * It runs on apctl's own thread, so it only stores numbers (GBAdhoc's rule
+ * for library-thread callbacks).  Polling the state alone never sees the
+ * firmware's error code: a failed join reads as "back to DISCONNECTED", and
+ * the code the network dialog shows (0x80410A0B) was invisible to us. */
+static volatile unsigned g_ap_err;      /* last EVENT_ERROR code since connect */
+static volatile int g_ap_err_state;     /* the state it failed from */
+static volatile int g_ap_events;        /* events seen since connect (any) */
+static int g_ap_handler = -1;
+
+static void apctl_handler(int old_st, int new_st, int event, int error, void *arg)
+{
+   (void)new_st; (void)arg;
+   g_ap_events++;
+   if (event == PSP_NET_APCTL_EVENT_ERROR && error)
+   {
+      g_ap_err = (unsigned)error;
+      g_ap_err_state = old_st;
+   }
+}
+
+static int apctl_up(void)
+{
+   int rc = sceNetApctlInit(APCTL_STACK, APCTL_PRIO);
+   if (rc < 0)
+      return rc;
+   g_ap_handler = sceNetApctlAddHandler(apctl_handler, NULL);
+   return 0;
+}
+
+static void apctl_down(void)
+{
+   if (g_ap_handler >= 0)
+      sceNetApctlDelHandler(g_ap_handler);
+   g_ap_handler = -1;
+   sceNetApctlTerm();
+}
+
+unsigned net_apctl_error(void)
+{
+   return g_ap_err;
+}
+
+/* SCE_NET_APCTL_ERROR_* (the codes the firmware's network dialog prints) */
+const char *net_apctl_err_name(unsigned code)
+{
+   switch (code)
+   {
+   case 0x80410A04: return "previous connection still up";
+   case 0x80410A05: return "not joined to the access point";
+   case 0x80410A06: return "Wi-Fi switch off";
+   case 0x80410A07: return "access point stopped answering (beacon lost)";
+   case 0x80410A08: return "access point dropped the PSP";
+   case 0x80410A09: return "bad connection number";
+   case 0x80410A0A: return "Wi-Fi suspended";
+   case 0x80410A0B: return "timed out: no answer from the access point";
+   default: return "";
+   }
 }
 
 /* sceUtilityLoadNetModule on a module that is already in: tolerated */
@@ -128,7 +193,7 @@ int net_init(void)
    }
    if (g_progress < ST_APCTL)
    {
-      if ((rc = sceNetApctlInit(APCTL_STACK, APCTL_PRIO)) < 0)
+      if ((rc = apctl_up()) < 0)
          return fail(NET_E_INIT, "sceNetApctlInit", (unsigned)rc);
       g_progress = ST_APCTL;
    }
@@ -178,41 +243,87 @@ int net_profile_name(int slot, char *out, size_t cap)
 /* leave the AP and wait until apctl says so: terminating, connecting again
  * or opening the network dialog under a live association wedges the next
  * bring-up (mgift_net.c) */
-static void wait_disconnected(void)
+/* 1 = apctl is DISCONNECTED (or not running), 0 = it would not settle in
+ * ~5 s.  The old version returned silently either way, so after a hotspot
+ * dropped (apctl busy re-joining: EVENT_RECONNECT) the next
+ * sceNetApctlConnect -- or the network dialog -- could start on top of a
+ * live attempt. */
+static int wait_disconnected(void)
 {
    int i;
    for (i = 0; i < 100; i++)
    {
       int st = 0;
       if (sceNetApctlGetState(&st) < 0 || st == PSP_NET_APCTL_STATE_DISCONNECTED)
-         return;
-      if (i == 0)
+         return 1;
+      if (i == 0 || i == 40)
          sceNetApctlDisconnect();
       sceKernelDelayThread(50000);
    }
+   return 0;
+}
+
+/* Term + Init apctl: what GBAdhoc's mgnet_wifi_down does after every failed
+ * bring-up (there the whole stack goes; the modules and sceNet stay up here
+ * because the HTTP client and the dialog need them).  A failed join can
+ * leave the WLAN driver mid-scan; a fresh apctl starts clean. */
+int net_apctl_reset(void)
+{
+   int rc;
+   if (g_progress < ST_APCTL)
+      return 0;
+   wait_disconnected();
+   apctl_down();
+   g_progress = ST_RESOLVER;
+   sceKernelDelayThread(200 * 1000);
+   if ((rc = apctl_up()) < 0)
+   {
+      fail(NET_E_INIT, "sceNetApctlInit (reset)", (unsigned)rc);
+      return 0;
+   }
+   g_progress = ST_APCTL;
+   return 1;
+}
+
+/* make apctl idle, resetting it when it will not settle */
+static int ensure_idle(void)
+{
+   if (wait_disconnected())
+      return 1;
+   return net_apctl_reset() && wait_disconnected();
 }
 
 int net_connect(int config, volatile int *cancel)
 {
-   unsigned t0;
-   int rc, seen = 0, last = 0;
+   unsigned t0, el;
+   int rc, seen = 0, last = 0, issued = 0;
    if (!net_wlan_switch())
       return fail(NET_E_OFFLINE, "Wi-Fi switch off", 0);
    if ((rc = net_init()) != NET_OK)
       return rc;
    if (net_state() == NET_ONLINE)
       return NET_OK;
-   wait_disconnected();
-   if ((rc = sceNetApctlConnect(config < 1 ? 1 : config)) < 0)
-      return fail(NET_E_OFFLINE, "sceNetApctlConnect", (unsigned)rc);
+   if (!ensure_idle())
+      return fail(NET_E_OFFLINE, "apctl would not disconnect", 0);
    t0 = (unsigned)sceKernelGetSystemTimeLow();
    for (;;)
    {
       int st = 0;
+      if (!issued)
+      {
+         g_ap_err = 0;
+         g_ap_err_state = 0;
+         g_ap_events = 0;
+         if ((rc = sceNetApctlConnect(config < 1 ? 1 : config)) < 0)
+            return fail(NET_E_OFFLINE, "sceNetApctlConnect", (unsigned)rc);
+         issued++;
+         seen = 0;
+      }
       if ((rc = sceNetApctlGetState(&st)) < 0)
          return fail(NET_E_OFFLINE, "sceNetApctlGetState", (unsigned)rc);
       if (st == PSP_NET_APCTL_STATE_GOT_IP)
          return NET_OK;
+      el = (unsigned)sceKernelGetSystemTimeLow() - t0;
       if (st != PSP_NET_APCTL_STATE_DISCONNECTED)
       {
          seen = 1;
@@ -220,18 +331,44 @@ int net_connect(int config, volatile int *cancel)
       }
       else if (seen)
       {
-         /* apctl gave up on its own (AP not found, auth, DHCP): the code is
-          * the last state it reached (1 scan, 2 join, 3 DHCP, 5/6 auth) */
+         /* apctl gave up on its own.  A sleeping phone hotspot often misses
+          * the first scan and answers the next: connect again while there
+          * is time (GBAdhoc's loop just keeps waiting the full 30 s). */
+         if (issued < 3 && el < CONNECT_WAIT_US && CONNECT_WAIT_US - el > RECONNECT_MIN_LEFT_US &&
+             !(cancel && *cancel))
+         {
+            if (net_trace)
+            {
+               char b[96];
+               snprintf(b, sizeof(b), "apctl gave up (state %d, error 0x%08X) after %u ms: connecting again",
+                        last, g_ap_err, el / 1000);
+               net_trace(b);
+            }
+            sceKernelDelayThread(500 * 1000);
+            g_ap_err = 0;
+            if ((rc = sceNetApctlConnect(config < 1 ? 1 : config)) < 0)
+               return fail(NET_E_OFFLINE, "sceNetApctlConnect (again)", (unsigned)rc);
+            issued++;
+            seen = 0;
+            continue;
+         }
+         /* the code is the firmware's error event when one came (0x80410A0B
+          * ...), else the last state reached (1 scan, 2 join, 3 DHCP, 5/6 auth) */
+         if (g_ap_err)
+            return fail(NET_E_OFFLINE, "apctl_connect", g_ap_err);
          return fail(NET_E_OFFLINE, "connection dropped at apctl state", (unsigned)last);
       }
       if (cancel && *cancel)
       {
-         wait_disconnected();
+         ensure_idle();
          return fail(NET_E_CANCEL, "cancelled", 0);
       }
-      if ((unsigned)sceKernelGetSystemTimeLow() - t0 > CONNECT_WAIT_US)
+      if (el > CONNECT_WAIT_US)
       {
-         wait_disconnected();
+         unsigned e = g_ap_err;
+         ensure_idle();
+         if (e)
+            return fail(NET_E_TIMEOUT, "apctl_connect", e);
          return fail(NET_E_TIMEOUT, "timed out at apctl state", (unsigned)last);
       }
       sceKernelDelayThread(50000);
@@ -257,7 +394,7 @@ void net_disconnect(void)
 {
    if (g_progress < ST_APCTL)
       return;
-   wait_disconnected();
+   ensure_idle();
 }
 
 void net_term(void)
@@ -265,7 +402,7 @@ void net_term(void)
    if (g_progress == ST_DOWN)
       return;
    net_disconnect();
-   if (g_progress >= ST_APCTL) sceNetApctlTerm();
+   if (g_progress >= ST_APCTL) apctl_down();
    if (g_progress >= ST_RESOLVER) sceNetResolverTerm();
    if (g_progress >= ST_INET) sceNetInetTerm();
    if (g_progress >= ST_NET) sceNetTerm();
@@ -351,6 +488,12 @@ typedef struct
    int fd;
    volatile int *cancel;
    int why;                 /* NET_E_TIMEOUT / NET_E_CANCEL / NET_E_CONNECT */
+   int err_no;              /* the socket errno behind NET_E_CONNECT */
+   unsigned idle_ms;        /* no byte for this long = timeout */
+   unsigned conn_ms;        /* SYN to established */
+   int dns_s, dns_retry;    /* resolver timeout (s) and its own retries */
+   unsigned deadline;       /* now_ms() by which the whole attempt must be over, 0 = none */
+   int past_deadline;       /* the timeout was the attempt's deadline, not idle */
 } conn_t;
 
 static int cancelled(conn_t *c)
@@ -390,6 +533,12 @@ static int wait_fd(conn_t *c, int want_write, unsigned idle_ms)
          c->why = NET_E_CONNECT;
          return -1;
       }
+      if (c->deadline && (int)(now_ms() - c->deadline) >= 0)
+      {
+         c->why = NET_E_TIMEOUT;
+         c->past_deadline = 1;
+         return 0;
+      }
       if (now_ms() - t0 >= idle_ms)
       {
          c->why = NET_E_TIMEOUT;
@@ -403,15 +552,17 @@ static int sock_recv(conn_t *c, unsigned char *buf, size_t len)
 {
    for (;;)
    {
-      int w = wait_fd(c, 0, IO_IDLE_MS), n;
+      int w = wait_fd(c, 0, c->idle_ms), n;
       if (w <= 0)
          return -1;
       n = (int)sceNetInetRecv(c->fd, buf, len, 0);
       if (n >= 0)
          return n;
-      if (sceNetInetGetErrno() != PERR_EAGAIN)
+      n = sceNetInetGetErrno();
+      if (n != PERR_EAGAIN)
       {
          c->why = NET_E_CONNECT;
+         c->err_no = n;
          return -1;
       }
    }
@@ -422,15 +573,17 @@ static int sock_send_all(conn_t *c, const unsigned char *buf, size_t len)
    size_t off = 0;
    while (off < len)
    {
-      int w = wait_fd(c, 1, IO_IDLE_MS), n;
+      int w = wait_fd(c, 1, c->idle_ms), n;
       if (w <= 0)
          return -1;
       n = (int)sceNetInetSend(c->fd, buf + off, len - off, 0);
       if (n < 0)
       {
-         if (sceNetInetGetErrno() == PERR_EAGAIN)
+         n = sceNetInetGetErrno();
+         if (n == PERR_EAGAIN)
             continue;
          c->why = NET_E_CONNECT;
+         c->err_no = n;
          return -1;
       }
       off += (size_t)n;
@@ -452,27 +605,419 @@ static void tr(const char *fmt, ...)
    net_trace(b);
 }
 
-static int resolve(const char *host, struct in_addr *addr, char *err, size_t errcap)
+static void set_step(net_resp *r, const char *step, int code)
 {
-   char buf[1024];
-   int rid, rc;
-   tr("dns %s", host);
+   snprintf(r->step, sizeof(r->step), "%s", step);
+   r->code = code;
+}
+
+/* ---- name lookup ----------------------------------------------------------
+ *
+ * WHY NOT A PLAIN sceNetResolverStartNtoA.  On the PSP-3000 rig (XMB suite
+ * batch 1, make_all) one call with timeout 5 s x 2 retries never returned:
+ * the worker sat in it for 600 s and the whole batch hung.  The firmware's
+ * own timeout cannot be trusted, so:
+ *   1. a session cache: one lookup per host, not one per entry;
+ *   2. the firmware resolver runs on a helper thread and the caller waits
+ *      with a hard deadline (polling cancel); past it, sceNetResolverStop
+ *      and the helper is abandoned (it frees itself if it ever returns);
+ *   3. then our own DNS query over UDP to apctl's DNS servers, every wait
+ *      a select() with a deadline.
+ * The caller never blocks longer than the deadline plus a few seconds. */
+
+#define DNS_CACHE 8
+static struct { char host[64]; struct in_addr a; } g_dns[DNS_CACHE];
+static int g_ndns;
+static SceUID g_dns_sema = -1;    /* the cache and the helper hand-off */
+
+static void dns_lock(int on)
+{
+   if (g_dns_sema < 0)
+      g_dns_sema = sceKernelCreateSema("xmbnet_dns", 0, 1, 1, NULL);
+   if (on) sceKernelWaitSema(g_dns_sema, 1, NULL);
+   else sceKernelSignalSema(g_dns_sema, 1);
+}
+
+static int dns_cache_get(const char *host, struct in_addr *a)
+{
+   int i, hit = 0;
+   dns_lock(1);
+   for (i = 0; i < g_ndns; i++)
+      if (strcmp(g_dns[i].host, host) == 0)
+      {
+         *a = g_dns[i].a;
+         hit = 1;
+         break;
+      }
+   dns_lock(0);
+   return hit;
+}
+
+static void dns_cache_put(const char *host, struct in_addr a)
+{
+   int i;
+   if (strlen(host) >= sizeof(g_dns[0].host))
+      return;
+   dns_lock(1);
+   for (i = 0; i < g_ndns; i++)
+      if (strcmp(g_dns[i].host, host) == 0)
+         break;
+   if (i == g_ndns)
+   {
+      if (g_ndns < DNS_CACHE)
+         g_ndns++;
+      else
+         i = 0;                       /* full (never with this app's few hosts) */
+   }
+   snprintf(g_dns[i].host, sizeof(g_dns[i].host), "%s", host);
+   g_dns[i].a = a;
+   dns_lock(0);
+}
+
+/* a cached address that would not connect: look it up again next time */
+static void dns_cache_drop(const char *host)
+{
+   int i;
+   dns_lock(1);
+   for (i = 0; i < g_ndns; i++)
+      if (strcmp(g_dns[i].host, host) == 0)
+      {
+         g_dns[i] = g_dns[--g_ndns];
+         break;
+      }
+   dns_lock(0);
+}
+
+/* the firmware lookup, on its own thread; refs = 2 (caller + helper), the
+ * last one out deletes the resolver and frees the block */
+typedef struct
+{
+   char host[128];
+   char buf[1024];          /* the resolver's work buffer (must outlive it) */
+   int rid, rc, done, refs;
+   unsigned tmo;
+   int retry;
+   struct in_addr a;
+   SceUID sema;
+} fwdns_t;
+
+static void fwdns_release(fwdns_t *j)
+{
+   int last;
+   dns_lock(1);
+   last = --j->refs == 0;
+   dns_lock(0);
+   if (last)
+   {
+      sceNetResolverDelete(j->rid);
+      sceKernelDeleteSema(j->sema);
+      free(j);
+   }
+}
+
+#ifdef XMB_NETTEST
+int g_nettest_dns_hang;     /* test builds: the firmware lookup "hangs" this many s */
+char g_nettest_dns_server[16];   /* test builds: the DNS server our own query asks */
+#endif
+
+static int fwdns_thread(SceSize args, void *argp)
+{
+   fwdns_t *j = *(fwdns_t **)argp;
+   (void)args;
+#ifdef XMB_NETTEST
+   if (g_nettest_dns_hang)
+      sceKernelDelayThread((SceUInt)g_nettest_dns_hang * 1000000u);
+#endif
+   j->rc = sceNetResolverStartNtoA(j->rid, j->host, &j->a, j->tmo, j->retry);
+   j->done = 1;
+   sceKernelSignalSema(j->sema, 1);
+   fwdns_release(j);
+   sceKernelExitDeleteThread(0);
+   return 0;
+}
+
+/* NET_OK / NET_E_DNS (rc set) / NET_E_TIMEOUT / NET_E_CANCEL */
+static int fw_resolve(conn_t *c, const char *host, struct in_addr *a, unsigned deadline_ms, int *rc_out)
+{
+   fwdns_t *j = (fwdns_t *)calloc(1, sizeof(*j));
+   unsigned t0 = now_ms();
+   int rc, th, out = NET_E_TIMEOUT;
+   *rc_out = 0;
+   if (!j)
+      return NET_E_NOMEM;
+   snprintf(j->host, sizeof(j->host), "%s", host);
+   /* the firmware's own budget sits inside ours */
+   j->tmo = deadline_ms >= 4000 ? (deadline_ms / 1000) / 2 : 2;
+   j->retry = 1;
+   if ((rc = sceNetResolverCreate(&j->rid, j->buf, sizeof(j->buf))) < 0)
+   {
+      free(j);
+      *rc_out = rc;
+      return NET_E_DNS;
+   }
+   j->sema = sceKernelCreateSema("xmbnet_dnsw", 0, 0, 1, NULL);
+   j->refs = 2;
+   th = sceKernelCreateThread("xmbnet_dns", fwdns_thread, 0x30, 16 * 1024, PSP_THREAD_ATTR_USER, NULL);
+   if (j->sema < 0 || th < 0 || sceKernelStartThread(th, sizeof(j), &j) < 0)
+   {
+      if (th >= 0) sceKernelDeleteThread(th);
+      if (j->sema >= 0) sceKernelDeleteSema(j->sema);
+      sceNetResolverDelete(j->rid);
+      free(j);
+      *rc_out = th < 0 ? th : -1;
+      return NET_E_DNS;
+   }
+   for (;;)
+   {
+      SceUInt slice = SLICE_MS * 1000;
+      if (sceKernelWaitSema(j->sema, 1, &slice) >= 0 || j->done)
+      {
+         out = j->rc >= 0 ? NET_OK : NET_E_DNS;
+         *rc_out = j->rc;
+         if (out == NET_OK)
+            *a = j->a;
+         break;
+      }
+      if (cancelled(c))
+      {
+         out = NET_E_CANCEL;
+         break;
+      }
+      if (now_ms() - t0 >= deadline_ms)
+         break;
+   }
+   if (!j->done)
+   {
+      /* past the deadline (or cancelled): ask the firmware to give up, and
+       * leave the helper to clean up after itself if it ever returns */
+      tr("dns %s: firmware resolver still busy after %u ms, stopping it", host, now_ms() - t0);
+      sceNetResolverStop(j->rid);
+   }
+   fwdns_release(j);
+   return out;
+}
+
+/* ---- our own DNS query (UDP, A record) ---- */
+
+static int dns_name(unsigned char *q, size_t cap, const char *host)
+{
+   size_t n = 0;
+   const char *p = host;
+   while (*p)
+   {
+      const char *dot = strchr(p, '.');
+      size_t l = dot ? (size_t)(dot - p) : strlen(p);
+      if (!l || l > 63 || n + l + 2 > cap)
+         return -1;
+      q[n++] = (unsigned char)l;
+      memcpy(q + n, p, l);
+      n += l;
+      p += l;
+      if (*p == '.')
+         p++;
+   }
+   if (n + 1 > cap)
+      return -1;
+   q[n++] = 0;
+   return (int)n;
+}
+
+/* skip a (possibly compressed) name; -1 when malformed */
+static int dns_skip(const unsigned char *m, int len, int o)
+{
+   while (o < len)
+   {
+      unsigned l = m[o];
+      if ((l & 0xC0) == 0xC0)
+         return o + 2 <= len ? o + 2 : -1;
+      if (l == 0)
+         return o + 1;
+      o += 1 + (int)l;
+   }
+   return -1;
+}
+
+/* 1 = got an address, 0 = no answer / bad reply, -1 = cancelled */
+static int udp_query(conn_t *c, const char *server, const char *host, struct in_addr *a, unsigned wait_ms)
+{
+   unsigned char q[300], m[512];
+   struct sockaddr_in sa;
+   int fd, n, qn, one = 1, got = 0, w;
+   unsigned short id = (unsigned short)(now_ms() ^ 0x5A5A);
+   conn_t uc;
+   memset(&sa, 0, sizeof(sa));
+   sa.sin_len = sizeof(sa);
+   sa.sin_family = AF_INET;
+   sa.sin_port = htons(53);
+   if (!server[0] || sceNetInetInetAton(server, &sa.sin_addr) == 0 || sa.sin_addr.s_addr == 0 ||
+       sa.sin_addr.s_addr == 0xFFFFFFFFu)        /* 0.0.0.0 (PPSSPP): never send there */
+      return 0;
+   memset(q, 0, 12);
+   q[0] = (unsigned char)(id >> 8); q[1] = (unsigned char)id;
+   q[2] = 0x01;                      /* RD */
+   q[5] = 1;                         /* QDCOUNT */
+   if ((qn = dns_name(q + 12, sizeof(q) - 16, host)) < 0)
+      return 0;
+   qn += 12;
+   q[qn++] = 0; q[qn++] = 1;         /* A */
+   q[qn++] = 0; q[qn++] = 1;         /* IN */
+   fd = sceNetInetSocket(AF_INET, SOCK_DGRAM, 0);
+   if (fd < 0)
+      return 0;
+   sceNetInetSetsockopt(fd, PSO_SOL_SOCKET, PSO_NBIO, &one, sizeof(one));
+   memset(&uc, 0, sizeof(uc));
+   uc.fd = fd;
+   uc.cancel = c->cancel;
+   if ((int)sceNetInetSendto(fd, q, (size_t)qn, 0, (struct sockaddr *)&sa, sizeof(sa)) == qn)
+   {
+      unsigned t0 = now_ms();
+      while (!got && now_ms() - t0 < wait_ms)
+      {
+         unsigned el = now_ms() - t0;
+         w = wait_fd(&uc, 0, el < wait_ms ? wait_ms - el : 1);
+         if (w < 0 && uc.why == NET_E_CANCEL)
+         {
+            got = -1;
+            break;
+         }
+         if (w <= 0)
+            break;
+         {
+            struct sockaddr_in from;
+            socklen_t fl = sizeof(from);
+            /* a real address buffer: PPSSPP fails a NULL one, and a failed
+             * read on a readable socket would spin this (high-priority)
+             * thread and starve the UI */
+            n = (int)sceNetInetRecvfrom(fd, m, sizeof(m), 0, (struct sockaddr *)&from, &fl);
+         }
+         if (n < 0)
+            break;
+         if (n < 12 || m[0] != q[0] || m[1] != q[1] || !(m[2] & 0x80))
+         {
+            sceKernelDelayThread(10 * 1000);
+            continue;                 /* not our answer */
+         }
+         if (m[3] & 0x0F)
+            break;                    /* NXDOMAIN, SERVFAIL ... */
+         {
+            int qd = (m[4] << 8) | m[5], an = (m[6] << 8) | m[7], o = 12, i;
+            for (i = 0; i < qd && o > 0; i++)
+            {
+               o = dns_skip(m, n, o);
+               if (o < 0)
+                  break;
+               o += 4;
+            }
+            for (i = 0; i < an && o > 0 && o < n; i++)
+            {
+               int type, rdl;
+               o = dns_skip(m, n, o);
+               if (o < 0 || o + 10 > n)
+                  break;
+               type = (m[o] << 8) | m[o + 1];
+               rdl = (m[o + 8] << 8) | m[o + 9];
+               o += 10;
+               if (o + rdl > n)
+                  break;
+               if (type == 1 && rdl == 4)
+               {
+                  memcpy(a, m + o, 4);
+                  got = 1;
+                  break;
+               }
+               o += rdl;
+            }
+         }
+         if (!got)
+            break;                    /* an answer without an A record */
+      }
+   }
+   sceNetInetClose(fd);
+   return got;
+}
+
+static int udp_resolve(conn_t *c, const char *host, struct in_addr *a, unsigned wait_ms)
+{
+   union SceNetApctlInfo in;
+   char dns[2][16];
+   int i, k;
+   memset(dns, 0, sizeof(dns));
+   memset(&in, 0, sizeof(in));
+   if (sceNetApctlGetInfo(PSP_NET_APCTL_INFO_PRIMDNS, &in) >= 0)
+      snprintf(dns[0], sizeof(dns[0]), "%.15s", in.primaryDns);
+   memset(&in, 0, sizeof(in));
+   if (sceNetApctlGetInfo(PSP_NET_APCTL_INFO_SECDNS, &in) >= 0)
+      snprintf(dns[1], sizeof(dns[1]), "%.15s", in.secondaryDns);
+#ifdef XMB_NETTEST
+   if (g_nettest_dns_server[0])
+      snprintf(dns[0], sizeof(dns[0]), "%.15s", g_nettest_dns_server);
+#endif
+   for (k = 0; k < 2; k++)            /* each server twice */
+      for (i = 0; i < 2; i++)
+      {
+         int g;
+         if (!dns[i][0] || (i == 1 && strcmp(dns[0], dns[1]) == 0))
+            continue;
+         tr("dns %s: asking %s directly (udp)", host, dns[i]);
+         g = udp_query(c, dns[i], host, a, wait_ms);
+         if (g)
+            return g;
+      }
+   return 0;
+}
+
+static int resolve(conn_t *c, const char *host, struct in_addr *addr, net_resp *r)
+{
+   int rc, fwrc = 0, g;
+   unsigned t0 = now_ms(), hard;
    if (sceNetInetInetAton(host, addr) != 0)
       return NET_OK;
-   if (sceNetResolverCreate(&rid, buf, sizeof(buf)) < 0)
+   if (dns_cache_get(host, addr))
    {
-      snprintf(err, errcap, "Could not start the name lookup.");
-      return NET_E_DNS;
+      tr("dns %s (cached)", host);
+      return NET_OK;
    }
-   rc = sceNetResolverStartNtoA(rid, host, addr, DNS_TIMEOUT_S, DNS_RETRY);
-   sceNetResolverDelete(rid);
-   tr("dns rc=%08X", (unsigned)rc);
-   if (rc < 0)
+   /* 5 s, then 8, 10 s on the retry layer's later attempts */
+   hard = c->dns_s <= 5 ? 5000u : c->dns_s <= 10 ? 8000u : 10000u;
+   tr("dns %s (deadline %u ms)", host, hard);
+   rc = fw_resolve(c, host, addr, hard, &fwrc);
+   tr("dns %s: firmware rc=%d (%08X) in %u ms", host, rc, (unsigned)fwrc, now_ms() - t0);
+   if (rc == NET_OK)
    {
-      snprintf(err, errcap, "Could not find %s (DNS error %08X).", host, (unsigned)rc);
-      return NET_E_DNS;
+      dns_cache_put(host, *addr);
+      return NET_OK;
    }
-   return NET_OK;
+   if (rc == NET_E_CANCEL)
+   {
+      set_step(r, "cancel", 0);
+      return NET_E_CANCEL;
+   }
+   /* the firmware hung or failed: our own query */
+   g = udp_resolve(c, host, addr, 2000u);
+   if (g < 0)
+   {
+      set_step(r, "cancel", 0);
+      return NET_E_CANCEL;
+   }
+   if (g > 0)
+   {
+      const unsigned char *ip = (const unsigned char *)addr;
+      tr("dns %s -> %u.%u.%u.%u (udp) in %u ms", host, ip[0], ip[1], ip[2], ip[3], now_ms() - t0);
+      dns_cache_put(host, *addr);
+      return NET_OK;
+   }
+   if (rc == NET_E_TIMEOUT)
+   {
+      snprintf(r->err, sizeof(r->err), "Could not find %s: the name lookup did not answer in %u s.", host,
+               (now_ms() - t0 + 500) / 1000);
+      set_step(r, "dns", 60);
+   }
+   else
+   {
+      snprintf(r->err, sizeof(r->err), "Could not find %s (DNS error %08X).", host, (unsigned)fwrc);
+      set_step(r, "dns", fwrc);
+   }
+   return NET_E_DNS;
 }
 
 static int tcp_open(conn_t *c, const url_t *u, net_resp *r)
@@ -482,14 +1027,16 @@ static int tcp_open(conn_t *c, const url_t *u, net_resp *r)
    int one = 1, rc, soerr = 0;
    socklen_t sl = sizeof(soerr);
    unsigned t0 = now_ms();
-   rc = resolve(u->host, &a, r->err, sizeof(r->err));
+   rc = resolve(c, u->host, &a, r);
    r->ms_dns += now_ms() - t0;
    if (rc != NET_OK)
       return rc;
    c->fd = sceNetInetSocket(AF_INET, SOCK_STREAM, 0);
    if (c->fd < 0)
    {
-      snprintf(r->err, sizeof(r->err), "Could not open a socket (%d).", sceNetInetGetErrno());
+      int e = sceNetInetGetErrno();
+      snprintf(r->err, sizeof(r->err), "Could not open a socket (%d).", e);
+      set_step(r, "connect", e);
       return NET_E_CONNECT;
    }
    sceNetInetSetsockopt(c->fd, PSO_SOL_SOCKET, PSO_NBIO, &one, sizeof(one));
@@ -508,20 +1055,25 @@ static int tcp_open(conn_t *c, const url_t *u, net_resp *r)
       if (e != PERR_EINPROGRESS && e != PERR_EAGAIN && e != 0)
       {
          snprintf(r->err, sizeof(r->err), "Could not connect to %s (errno %d).", u->host, e);
+         set_step(r, "connect", e);
          return NET_E_CONNECT;
       }
-      rc = wait_fd(c, 1, TCP_CONNECT_MS);
+      rc = wait_fd(c, 1, c->conn_ms);
       tr("connect wait=%d why=%d", rc, c->why);
       if (rc <= 0)
       {
          if (c->why == NET_E_CANCEL)
             return NET_E_CANCEL;
-         snprintf(r->err, sizeof(r->err), "%s did not answer.", u->host);
+         snprintf(r->err, sizeof(r->err), "%s did not answer in %u s.", u->host, c->conn_ms / 1000);
+         set_step(r, "connect", c->why == NET_E_TIMEOUT ? 60 /* ETIMEDOUT */ : 0);
+         dns_cache_drop(u->host);     /* maybe a stale address: look it up again */
          return c->why == NET_E_TIMEOUT ? NET_E_TIMEOUT : NET_E_CONNECT;
       }
       if (sceNetInetGetsockopt(c->fd, PSO_SOL_SOCKET, PSO_ERROR, &soerr, &sl) >= 0 && soerr)
       {
          snprintf(r->err, sizeof(r->err), "Could not connect to %s (error %d).", u->host, soerr);
+         set_step(r, "connect", soerr);
+         dns_cache_drop(u->host);
          return NET_E_CONNECT;
       }
    }
@@ -626,7 +1178,7 @@ static int verify_cb(void *p, mbedtls_x509_crt *crt, int depth, uint32_t *flags)
 static int bio_send(void *p, const unsigned char *buf, size_t len)
 {
    conn_t *c = (conn_t *)p;
-   int w = wait_fd(c, 1, IO_IDLE_MS), n;
+   int w = wait_fd(c, 1, c->idle_ms), n;
    if (w <= 0)
       return MBEDTLS_ERR_SSL_TIMEOUT;
    n = (int)sceNetInetSend(c->fd, buf, len, 0);
@@ -780,6 +1332,8 @@ static int tls_open(tls_t *t, conn_t *c, const char *host, int rsa_only, net_res
    if (!ca_ready())
    {
       snprintf(r->err, sizeof(r->err), "The built-in certificates could not be read.");
+      set_step(r, "tls", 0);
+      r->fatal = 1;
       return NET_E_TLS;
    }
    memset(t, 0, sizeof(*t));
@@ -793,8 +1347,9 @@ static int tls_open(tls_t *t, conn_t *c, const char *host, int rsa_only, net_res
                                    MBEDTLS_SSL_TRANSPORT_STREAM,
                                    MBEDTLS_SSL_PRESET_DEFAULT) != 0)
    {
-      snprintf(r->err, sizeof(r->err), "Could not set up TLS.");
-      return NET_E_TLS;
+      snprintf(r->err, sizeof(r->err), "Could not set up TLS (out of memory?).");
+      set_step(r, "memory", 0);
+      return NET_E_NOMEM;
    }
    mbedtls_ssl_conf_min_version(&t->conf, MBEDTLS_SSL_MAJOR_VERSION_3,
                                 MBEDTLS_SSL_MINOR_VERSION_3);     /* TLS 1.2 */
@@ -807,8 +1362,9 @@ static int tls_open(tls_t *t, conn_t *c, const char *host, int rsa_only, net_res
    if (mbedtls_ssl_setup(&t->ssl, &t->conf) != 0 ||
        mbedtls_ssl_set_hostname(&t->ssl, host) != 0)
    {
-      snprintf(r->err, sizeof(r->err), "Could not set up TLS.");
-      return NET_E_TLS;
+      snprintf(r->err, sizeof(r->err), "Could not set up TLS (out of memory?).");
+      set_step(r, "memory", 0);
+      return NET_E_NOMEM;
    }
    mbedtls_ssl_set_bio(&t->ssl, c, bio_send, bio_recv, NULL);
    sess_load(&t->ssl, host);
@@ -819,13 +1375,17 @@ static int tls_open(tls_t *t, conn_t *c, const char *host, int rsa_only, net_res
          continue;
       if (c->why == NET_E_CANCEL)
          return NET_E_CANCEL;
+      set_step(r, "tls", rc);
       if (rc == MBEDTLS_ERR_SSL_TIMEOUT)
       {
-         snprintf(r->err, sizeof(r->err), "%s stopped answering during the secure handshake.", host);
+         snprintf(r->err, sizeof(r->err), "%s stopped answering during the secure handshake (%u s).", host,
+                  c->idle_ms / 1000);
+         sess_drop(host);
          return NET_E_TIMEOUT;
       }
       if (rc == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED)
       {
+         r->fatal = 1;     /* the same certificate will be refused again */
          char vi[96];
          uint32_t fl = mbedtls_ssl_get_verify_result(&t->ssl);
          mbedtls_x509_crt_verify_info(vi, sizeof(vi), "", fl);
@@ -1004,22 +1564,54 @@ static int body_reserve(net_resp *r, size_t *cap, size_t need)
    return 0;
 }
 
+/* per-attempt knobs: a retry gives a slow link longer to answer */
+typedef struct
+{
+   unsigned idle_ms, conn_ms;
+   int dns_s, dns_retry;
+   size_t resume;          /* >0: r->data holds this many bytes; ask for the rest */
+   unsigned attempt_ms;    /* hard limit for the whole attempt (connect, TLS, body) */
+} opts_t;
+
+/* "bytes 1234-5678/9999" -> 1234, -1 when unreadable */
+static long content_range_start(const char *v)
+{
+   if (strncasecmp(v, "bytes", 5) != 0)
+      return -1;
+   v += 5;
+   while (*v == ' ')
+      v++;
+   if (!isdigit((unsigned char)*v))
+      return -1;
+   return strtol(v, NULL, 10);
+}
+
 static int http_once(const url_t *u, net_resp *r, size_t max_bytes, volatile int *cancel,
                      void (*progress)(void *, size_t, size_t), void *ctx,
-                     char *location, size_t loc_cap)
+                     char *location, size_t loc_cap, const opts_t *o)
 {
    stream_t *s;
-   char line[1024], req[1400];
+   char line[1024], req[1460], range[48];
    int rc, chunked = 0, have_len = 0, n;
-   size_t clen = 0, cap = 0;
+   long cr_start = -1;
+   size_t clen = 0, cap = 0, total = 0, base = o->resume;
 
    s = (stream_t *)calloc(1, sizeof(*s));
    if (!s)
+   {
+      set_step(r, "memory", 0);
       return NET_E_NOMEM;
+   }
    s->c.fd = -1;
    s->c.cancel = cancel;
+   s->c.idle_ms = o->idle_ms;
+   s->c.conn_ms = o->conn_ms;
+   s->c.dns_s = o->dns_s;
+   s->c.dns_retry = o->dns_retry;
+   s->c.deadline = o->attempt_ms ? now_ms() + o->attempt_ms : 0;
    s->tls = u->tls;
    location[0] = '\0';
+   r->retry_after = 0;
    rc = tcp_open(&s->c, u, r);
    if (rc == NET_OK && u->tls)
    {
@@ -1037,14 +1629,18 @@ static int http_once(const url_t *u, net_resp *r, size_t max_bytes, volatile int
    if (rc != NET_OK)
       goto out;
 
+   range[0] = '\0';
+   if (base)
+      snprintf(range, sizeof(range), "Range: bytes=%lu-\r\n", (unsigned long)base);
    n = snprintf(req, sizeof(req),
                 "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: GBAdhoc-XMB/0.2.0-beta.1\r\n"
-                "Accept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
-                u->path, u->host);
+                "Accept: */*\r\nAccept-Encoding: identity\r\n%sConnection: close\r\n\r\n",
+                u->path, u->host, range);
    if (n <= 0 || (size_t)n >= sizeof(req) || st_write(s, req, (size_t)n) != 0)
    {
-      rc = s->c.why == NET_E_CANCEL ? NET_E_CANCEL : NET_E_CONNECT;
+      rc = s->c.why == NET_E_CANCEL ? NET_E_CANCEL : s->c.why == NET_E_TIMEOUT ? NET_E_TIMEOUT : NET_E_CONNECT;
       snprintf(r->err, sizeof(r->err), "Could not send the request to %s.", u->host);
+      set_step(r, "send", s->c.err_no);
       goto out;
    }
    /* status line */
@@ -1052,16 +1648,23 @@ static int http_once(const url_t *u, net_resp *r, size_t max_bytes, volatile int
    {
       if (rc == 0 || rc == NET_E_PROTO)
          snprintf(r->err, sizeof(r->err), "%s sent no HTTP answer.", u->host);
+      else if (rc == NET_E_TIMEOUT)
+         snprintf(r->err, sizeof(r->err), "%s did not answer the request in %u s.", u->host, o->idle_ms / 1000);
+      set_step(r, "http", rc == NET_E_TIMEOUT ? 60 : s->c.err_no);
       rc = rc ? rc : NET_E_PROTO;
       goto out;
    }
    r->status = atoi(line + 9);
-   tr("status %d", r->status);
+   tr("status %d%s", r->status, base ? " (resume asked)" : "");
    /* headers */
    for (;;)
    {
       if ((rc = st_line(s, line, sizeof(line))) != 0)
+      {
+         snprintf(r->err, sizeof(r->err), "%s stopped in the middle of its headers.", u->host);
+         set_step(r, "read", rc == NET_E_TIMEOUT ? 60 : s->c.err_no);
          goto out;
+      }
       if (!line[0])
          break;
       if (hdr_is(line, "Content-Length"))
@@ -1073,30 +1676,82 @@ static int http_once(const url_t *u, net_resp *r, size_t max_bytes, volatile int
          chunked = 1;
       else if (hdr_is(line, "Location"))
          snprintf(location, loc_cap, "%s", hdr_val(line));
+      else if (hdr_is(line, "Content-Range"))
+         cr_start = content_range_start(hdr_val(line));
+      else if (hdr_is(line, "Retry-After"))
+         r->retry_after = atoi(hdr_val(line));
       else if (hdr_is(line, "X-RateLimit-Remaining"))
          r->rl_remaining = atoi(hdr_val(line));
       else if (hdr_is(line, "X-RateLimit-Reset"))
          r->rl_reset = atol(hdr_val(line));
    }
+   /* a resume the server honoured carries on from `base`; anything else
+    * (200 = it sent the whole file, a range it did not start where asked)
+    * starts the body again */
+   if (base && !(r->status == 206 && cr_start >= 0 && (size_t)cr_start == base))
+   {
+      tr("resume refused (status %d, range start %ld): whole file again", r->status, cr_start);
+      if (r->status == 206)
+      {
+         snprintf(r->err, sizeof(r->err), "%s resumed at the wrong place.", u->host);
+         set_step(r, "http", r->status);
+         free(r->data);
+         r->data = NULL;
+         r->len = 0;
+         r->expect = 0;
+         rc = NET_E_PROTO;
+         goto out;
+      }
+      free(r->data);
+      r->data = NULL;
+      r->len = 0;
+      base = 0;
+   }
+   if (base)
+      r->resumed = base;
+   r->expect = 0;
    if (chunked)
       have_len = 0;
-   if (have_len && clen > max_bytes)
+   total = base + clen;
+   if (have_len && total > max_bytes)
    {
-      snprintf(r->err, sizeof(r->err), "The file is too large (%u KB).", (unsigned)(clen / 1024));
+      snprintf(r->err, sizeof(r->err), "The file is too large (%u KB).", (unsigned)(total / 1024));
+      set_step(r, "size", (int)(total / 1024));
       rc = NET_E_TOOBIG;
       goto out;
    }
    if (have_len)
    {
       /* exact: doubling would hold 2 MB for a 1.1 MB hero master */
-      free(r->data);
-      r->data = (unsigned char *)malloc(clen + 1);
-      cap = r->data ? clen + 1 : 0;
+      unsigned char *nd = (unsigned char *)realloc(base ? r->data : NULL, total + 1);
+      if (!base)
+         free(r->data);
+      if (!nd)
+      {
+         if (base)
+         {
+            free(r->data);
+            r->len = 0;
+         }
+         r->data = NULL;
+         snprintf(r->err, sizeof(r->err), "Not enough memory for %u KB from %s.", (unsigned)(total / 1024), u->host);
+         set_step(r, "memory", (int)(total / 1024));
+         rc = NET_E_NOMEM;
+         goto out;
+      }
+      r->data = nd;
+      cap = total + 1;
+      /* resumable if it is cut short (a 200 or a 206 we asked for) */
+      if (r->status == 200 || r->status == 206)
+         r->expect = total;
    }
-   if (have_len && !r->data)
+   else if (base)
    {
-      rc = NET_E_NOMEM;
-      goto out;
+      /* a 206 without a length: cannot tell where it ends, start over */
+      free(r->data);
+      r->data = NULL;
+      r->len = 0;
+      base = 0;
    }
    /* body */
    for (;;)
@@ -1106,18 +1761,25 @@ static int http_once(const url_t *u, net_resp *r, size_t max_bytes, volatile int
       {
          size_t chunk;
          if ((rc = st_line(s, line, sizeof(line))) != 0)
+         {
+            snprintf(r->err, sizeof(r->err), "The download from %s was cut short.", u->host);
+            set_step(r, "read", rc == NET_E_TIMEOUT ? 60 : s->c.err_no);
             goto out;
+         }
          chunk = (size_t)strtoul(line, NULL, 16);
          if (!chunk)
             break;
          if (r->len + chunk > max_bytes)
          {
             snprintf(r->err, sizeof(r->err), "The file is too large.");
+            set_step(r, "size", (int)((r->len + chunk) / 1024));
             rc = NET_E_TOOBIG;
             goto out;
          }
          if (body_reserve(r, &cap, r->len + chunk) != 0)
          {
+            snprintf(r->err, sizeof(r->err), "Not enough memory for the download from %s.", u->host);
+            set_step(r, "memory", (int)((r->len + chunk) / 1024));
             rc = NET_E_NOMEM;
             goto out;
          }
@@ -1127,6 +1789,8 @@ static int http_once(const url_t *u, net_resp *r, size_t max_bytes, volatile int
             if (n <= 0)
             {
                rc = n < 0 ? n : NET_E_PROTO;
+               snprintf(r->err, sizeof(r->err), "The download from %s was cut short.", u->host);
+               set_step(r, "read", rc == NET_E_TIMEOUT ? 60 : s->c.err_no);
                goto out;
             }
             r->len += (size_t)n;
@@ -1135,12 +1799,15 @@ static int http_once(const url_t *u, net_resp *r, size_t max_bytes, volatile int
                progress(ctx, r->len, 0);
          }
          if ((rc = st_line(s, line, sizeof(line))) != 0)   /* CRLF after chunk */
+         {
+            set_step(r, "read", rc == NET_E_TIMEOUT ? 60 : s->c.err_no);
             goto out;
+         }
          continue;
       }
-      if (have_len && r->len >= clen)
+      if (have_len && r->len >= total)
          break;
-      want = have_len ? clen - r->len : 16384;
+      want = have_len ? total - r->len : 16384;
       if (!have_len)
       {
          if (r->len + want > max_bytes)
@@ -1151,6 +1818,7 @@ static int http_once(const url_t *u, net_resp *r, size_t max_bytes, volatile int
             if (st_read(s, &probe, 1) > 0)
             {
                snprintf(r->err, sizeof(r->err), "The file is too large.");
+               set_step(r, "size", (int)(r->len / 1024));
                rc = NET_E_TOOBIG;
                goto out;
             }
@@ -1158,6 +1826,8 @@ static int http_once(const url_t *u, net_resp *r, size_t max_bytes, volatile int
          }
          if (body_reserve(r, &cap, r->len + want) != 0)
          {
+            snprintf(r->err, sizeof(r->err), "Not enough memory for the download from %s.", u->host);
+            set_step(r, "memory", (int)((r->len + want) / 1024));
             rc = NET_E_NOMEM;
             goto out;
          }
@@ -1167,14 +1837,21 @@ static int http_once(const url_t *u, net_resp *r, size_t max_bytes, volatile int
       {
          rc = n;
          if (rc == NET_E_TIMEOUT)
-            snprintf(r->err, sizeof(r->err), "%s stopped sending.", u->host);
+            snprintf(r->err, sizeof(r->err), "%s stopped sending (%u of %u KB, %u s idle).", u->host,
+                     (unsigned)(r->len / 1024), (unsigned)(total / 1024), o->idle_ms / 1000);
+         else
+            snprintf(r->err, sizeof(r->err), "The download from %s broke off (%u of %u KB).", u->host,
+                     (unsigned)(r->len / 1024), (unsigned)(total / 1024));
+         set_step(r, "read", rc == NET_E_TIMEOUT ? 60 : s->c.err_no);
          goto out;
       }
       if (n == 0)
       {
          if (have_len)
          {
-            snprintf(r->err, sizeof(r->err), "The download from %s was cut short.", u->host);
+            snprintf(r->err, sizeof(r->err), "The download from %s was cut short (%u of %u KB).", u->host,
+                     (unsigned)(r->len / 1024), (unsigned)(total / 1024));
+            set_step(r, "read", 0);
             rc = NET_E_PROTO;
             goto out;
          }
@@ -1182,11 +1859,14 @@ static int http_once(const url_t *u, net_resp *r, size_t max_bytes, volatile int
       }
       r->len += (size_t)n;
       if (progress)
-         progress(ctx, r->len, have_len ? clen : 0);
+         progress(ctx, r->len, have_len ? total : 0);
    }
    if (r->data)
       r->data[r->len] = '\0';
+   r->expect = 0;
    rc = NET_OK;
+   if (r->status >= 400)
+      set_step(r, "http", r->status);
    if (r->status == 403 || r->status == 429)
    {
       if (r->rl_reset)
@@ -1195,72 +1875,210 @@ static int http_once(const url_t *u, net_resp *r, size_t max_bytes, volatile int
       else
          snprintf(r->err, sizeof(r->err), "Rate-limited by %s (HTTP %d).", u->host, r->status);
    }
+   else if (r->status >= 400)
+      snprintf(r->err, sizeof(r->err), "%s answered HTTP %d.", u->host, r->status);
 out:
    if (rc == NET_E_CANCEL)
+   {
       snprintf(r->err, sizeof(r->err), "Stopped.");
+      set_step(r, "cancel", 0);
+   }
+   if (rc == NET_E_TIMEOUT && s->c.past_deadline)
+      snprintf(r->err, sizeof(r->err), "%s took longer than %u s (%u KB so far); stopped.", u->host,
+               o->attempt_ms / 1000, (unsigned)(r->len / 1024));
    st_close(s);
    free(s);
    return rc;
 }
 
-int net_get(const char *url, net_resp *r, size_t max_bytes, volatile int *cancel,
-            void (*progress)(void *ctx, size_t got, size_t total), void *ctx)
+static void url_string(const url_t *u, char *out, size_t cap)
+{
+   int def = u->port == (u->tls ? 443 : 80);
+   if (def)
+      snprintf(out, cap, "%s://%s%s", u->tls ? "https" : "http", u->host, u->path);
+   else
+      snprintf(out, cap, "%s://%s:%d%s", u->tls ? "https" : "http", u->host, u->port, u->path);
+}
+
+/* One attempt, following up to 3 redirects.  `url` is updated to where the
+ * body finally came from (a retry resumes there).  The body is left in r
+ * on failure (a resumable partial); the caller frees it. */
+static int get_core(char *url, size_t url_cap, net_resp *r, size_t max_bytes, volatile int *cancel,
+                    void (*progress)(void *ctx, size_t got, size_t total), void *ctx, opts_t *o)
 {
    url_t *u;
    char loc[1024];
    int hop, rc = NET_E_PROTO;
-   unsigned t0 = now_ms();
-   memset(r, 0, sizeof(*r));
-   r->rl_remaining = -1;
-   if (net_state() != NET_ONLINE)
-   {
-      snprintf(r->err, sizeof(r->err), "No connection. Connect to a wireless network and try again.");
-      return NET_E_OFFLINE;
-   }
    u = (url_t *)malloc(sizeof(*u));
    if (!u)
+   {
+      set_step(r, "memory", 0);
       return NET_E_NOMEM;
+   }
    if (url_parse(url, u) != 0)
    {
       snprintf(r->err, sizeof(r->err), "Bad address: %.120s", url);
+      set_step(r, "http", 0);
+      r->fatal = 1;
       free(u);
       return NET_E_PROTO;
    }
    for (hop = 0; hop < 4; hop++)
    {
-      rc = http_once(u, r, max_bytes, cancel, progress, ctx, loc, sizeof(loc));
+      rc = http_once(u, r, max_bytes, cancel, progress, ctx, loc, sizeof(loc), o);
       if (rc != NET_OK || !(r->status == 301 || r->status == 302 || r->status == 303 ||
                             r->status == 307 || r->status == 308) || !loc[0])
          break;
       if (hop == 3)
       {
          snprintf(r->err, sizeof(r->err), "Too many redirects.");
+         set_step(r, "http", r->status);
+         r->fatal = 1;
          rc = NET_E_PROTO;
          break;
       }
+      tr("redirect %d -> %.150s", r->status, loc);
       /* follow: absolute, or a path on the same host */
       free(r->data);
       r->data = NULL;
       r->len = 0;
+      r->expect = 0;
       r->status = 0;
+      o->resume = 0;
       if (loc[0] == '/')
          snprintf(u->path, sizeof(u->path), "%s", loc);
       else if (url_parse(loc, u) != 0)
       {
          snprintf(r->err, sizeof(r->err), "Bad redirect.");
+         set_step(r, "http", 0);
+         r->fatal = 1;
          rc = NET_E_PROTO;
          break;
       }
+      url_string(u, url, url_cap);
    }
    free(u);
+   return rc;
+}
+
+/* worth another try?  rc as get_core returned it */
+static int retryable(int rc, const net_resp *r)
+{
+   if (rc == NET_OK)
+      return r->status >= 500 || r->status == 429 ||
+             (r->status == 403 && r->retry_after > 0 && r->retry_after <= 10);
+   if (r->fatal)
+      return 0;
+   return rc == NET_E_DNS || rc == NET_E_CONNECT || rc == NET_E_TIMEOUT ||
+          rc == NET_E_TLS || rc == NET_E_TLS - 100 || rc == NET_E_PROTO;
+}
+
+int net_get_robust(const char *url, net_resp *r, size_t max_bytes, volatile int *cancel,
+                   void (*progress)(void *ctx, size_t got, size_t total), void *ctx, int tries)
+{
+   char *cur;
+   int t, rc = NET_E_PROTO;
+   unsigned t0 = now_ms();
+   memset(r, 0, sizeof(*r));
+   r->rl_remaining = -1;
+   if (tries < 1)
+      tries = 1;
+   if (net_state() != NET_ONLINE)
+   {
+      snprintf(r->err, sizeof(r->err), "No connection. Connect to a wireless network and try again.");
+      set_step(r, "offline", 0);
+      return NET_E_OFFLINE;
+   }
+   cur = (char *)malloc(1100);
+   if (!cur)
+      return NET_E_NOMEM;
+   snprintf(cur, 1100, "%s", url);
+   for (t = 0; t < tries; t++)
+   {
+      opts_t o;
+      unsigned wait_ms;
+      memset(&o, 0, sizeof(o));
+      /* 15/30/45 s idle, 10/20/30 s to connect, 5/10/15 s per DNS try */
+      o.idle_ms = IO_IDLE_MS * (unsigned)(t + 1);
+      o.conn_ms = TCP_CONNECT_MS * (unsigned)(t + 1);
+      o.dns_s = DNS_TIMEOUT_S * (t + 1);
+      o.dns_retry = DNS_RETRY;
+      o.attempt_ms = 90000u + 30000u * (unsigned)t;   /* 90/120/150 s: no attempt runs forever */
+      if (r->expect && r->data && r->len && r->len < r->expect)
+         o.resume = r->len;
+      else
+      {
+         free(r->data);
+         r->data = NULL;
+         r->len = 0;
+      }
+      r->expect = 0;
+      r->status = 0;
+      r->err[0] = '\0';
+      r->step[0] = '\0';
+      r->code = 0;
+      r->fatal = 0;
+      r->tries = t + 1;
+      r->resumed = 0;
+      if (o.resume)
+         tr("attempt %d/%d: resuming at %u B", t + 1, tries, (unsigned)o.resume);
+      rc = get_core(cur, 1100, r, max_bytes, cancel, progress, ctx, &o);
+      if (rc == NET_E_TLS - 100)
+         rc = NET_E_TLS;
+      /* a resumed body is the whole file again: callers check for 200 */
+      if (rc == NET_OK && r->status == 206 && r->resumed)
+         r->status = 200;
+      /* a partial is only worth keeping when the length is known */
+      if (rc != NET_OK && !(r->expect && r->len < r->expect))
+         r->expect = 0;
+      if (!retryable(rc, r) || t + 1 >= tries)
+         break;
+      if (cancel && *cancel)
+      {
+         rc = NET_E_CANCEL;
+         break;
+      }
+      if (net_state() != NET_ONLINE)
+      {
+         snprintf(r->err, sizeof(r->err), "The Wi-Fi connection dropped.");
+         set_step(r, "offline", 0);
+         rc = NET_E_OFFLINE;
+         break;
+      }
+      wait_ms = 1000u << t;                       /* 1 s, 2 s, 4 s ... */
+      if (r->retry_after > 0)
+         wait_ms = (unsigned)(r->retry_after > 10 ? 10 : r->retry_after) * 1000u;
+      tr("attempt %d/%d failed (rc %d, %s %d, status %d, %u B kept): retrying in %u ms", t + 1, tries, rc,
+         r->step[0] ? r->step : "-", r->code, r->status, (unsigned)(r->expect ? r->len : 0), wait_ms);
+      {
+         unsigned w0 = now_ms();
+         while (now_ms() - w0 < wait_ms && !(cancel && *cancel))
+            sceKernelDelayThread(100 * 1000);
+      }
+      if (cancel && *cancel)
+      {
+         rc = NET_E_CANCEL;
+         snprintf(r->err, sizeof(r->err), "Stopped.");
+         set_step(r, "cancel", 0);
+         break;
+      }
+   }
+   free(cur);
    r->ms_total = now_ms() - t0;
    if (rc != NET_OK)
    {
       free(r->data);
       r->data = NULL;
       r->len = 0;
+      r->expect = 0;
    }
    return rc;
+}
+
+int net_get(const char *url, net_resp *r, size_t max_bytes, volatile int *cancel,
+            void (*progress)(void *ctx, size_t got, size_t total), void *ctx)
+{
+   return net_get_robust(url, r, max_bytes, cancel, progress, ctx, 1);
 }
 
 void net_resp_free(net_resp *r)
