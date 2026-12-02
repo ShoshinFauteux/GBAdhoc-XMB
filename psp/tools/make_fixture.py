@@ -124,6 +124,9 @@ def main():
     os.makedirs(pic, exist_ok=True)
     hero((40, 90, 160), (20, 30, 70), (255, 255, 255)).save(os.path.join(pic, 'IMG_0412.JPG'), 'JPEG')
     hero((220, 110, 40), (90, 40, 20), (255, 240, 200)).save(os.path.join(pic, 'sunset.png'))
+    # a folder in PICTURE, as the PSP's browser and camera make them
+    os.makedirs(os.path.join(pic, 'Saved'), exist_ok=True)
+    hero((30, 150, 90), (10, 50, 40), (240, 255, 240)).resize((640, 480)).save(os.path.join(pic, 'Saved', 'web_page.jpg'), 'JPEG')
     print('fixture ->', out)
 
 
