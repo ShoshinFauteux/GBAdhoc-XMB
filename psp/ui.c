@@ -1132,34 +1132,59 @@ static void remove_flow(int gi)
 
 typedef struct { int kind; char path[PATHCAP]; int sect; char label[96], meta[96]; int conf, below, cover, cand; } pick_c;
 
-static char g_pics[16][PATHCAP];
+/* The owner's photos: PICTURE and the folders in it, on the Memory Stick and
+ * on a PSP Go's internal storage -- where the XMB's Photo column looks, and
+ * where the PSP's browser saves a picture.  Listed once, when a picker first
+ * opens (and again after a rescan). */
+#define MAX_PICS 64
+#define PICK_MAX 96
+static char g_pics[MAX_PICS][PATHCAP];
 static int g_npics = -1;
 
-static void scan_pictures(void)
+static void scan_picture_dir(const char *d, int depth)
 {
-   char d[64];
-   SceUID dh;
+   SceUID dh = sceIoDopen(d);
    SceIoDirent e;
-   if (g_npics >= 0) return;
-   g_npics = 0;
-   snprintf(d, sizeof(d), "%s/PICTURE", g_st.dev);
-   dh = sceIoDopen(d);
+   char sub[8][64];
+   int nsub = 0, i;
    if (dh < 0) return;
    memset(&e, 0, sizeof(e));
-   while (sceIoDread(dh, &e) > 0 && g_npics < 16)
+   while (sceIoDread(dh, &e) > 0)
    {
-      if (!FIO_S_ISDIR(e.d_stat.st_mode) && (ends_with_i(e.d_name, ".png") || ends_with_i(e.d_name, ".jpg") ||
-                                             ends_with_i(e.d_name, ".jpeg") || ends_with_i(e.d_name, ".bmp")))
+      if (FIO_S_ISDIR(e.d_stat.st_mode))
+      {
+         if (depth < 2 && e.d_name[0] != '.' && nsub < 8 && strlen(e.d_name) < 64)
+            snprintf(sub[nsub++], 64, "%s", e.d_name);
+      }
+      else if (g_npics < MAX_PICS && (ends_with_i(e.d_name, ".png") || ends_with_i(e.d_name, ".jpg") ||
+                                      ends_with_i(e.d_name, ".jpeg") || ends_with_i(e.d_name, ".bmp")) &&
+               strlen(d) + 1 + strlen(e.d_name) < PATHCAP)
          snprintf(g_pics[g_npics++], PATHCAP, "%s/%s", d, e.d_name);
       memset(&e, 0, sizeof(e));
    }
    sceIoDclose(dh);
+   for (i = 0; i < nsub && g_npics < MAX_PICS; i++)
+   {
+      char p[PATHCAP];
+      if (snprintf(p, sizeof(p), "%s/%s", d, sub[i]) < (int)sizeof(p))
+         scan_picture_dir(p, depth + 1);
+   }
+}
+
+static void scan_pictures(void)
+{
+   if (g_npics >= 0) return;
+   g_npics = 0;
+   scan_picture_dir("ms0:/PICTURE", 0);
+   if (g_st.is_go)
+      scan_picture_dir("ef0:/PICTURE", 0);
+   LOG("pictures: %d in PICTURE", g_npics);
 }
 
 static int pick_cands(const game *g, int which, pick_c *c)
 {
    int n = 0, i;
-   memset(c, 0, sizeof(pick_c) * 32);
+   memset(c, 0, sizeof(pick_c) * PICK_MAX);
    if (g->entry >= 0 && (which ? g_entries[g->entry].has_pic : g_entries[g->entry].has_icon))
    {
       c[n].kind = ART_ENTRY;
@@ -1231,13 +1256,15 @@ static int pick_cands(const game *g, int which, pick_c *c)
       n++;
    }
    scan_pictures();
-   for (i = 0; i < g_npics && n < 30; i++)
+   for (i = 0; i < g_npics && n < PICK_MAX - 1; i++)
    {
+      /* the folder it is in: "ms0:/PICTURE", "ef0:/PICTURE/Saved" */
+      int dl = (int)(base_name(g_pics[i]) - g_pics[i]) - 1;
       c[n].kind = ART_PIC;
       snprintf(c[n].path, PATHCAP, "%s", g_pics[i]);
       snprintf(c[n].label, 96, "%s", base_name(g_pics[i]));
-      snprintf(c[n].meta, 96, "%s/PICTURE", g_st.dev);
-      c[n].cover = 1;
+      snprintf(c[n].meta, 96, "%.*s", dl > 0 ? dl : 0, g_pics[i]);
+      c[n].cover = which;
       n++;
    }
    c[n].kind = ART_NONE;
@@ -1258,7 +1285,7 @@ static int pick_is_current(const game *g, int which, const pick_c *c)
 static void push_pick(int gi, int which)
 {
    view *v = push(V_PICK);
-   pick_c c[32];
+   static pick_c c[PICK_MAX];
    int n, i;
    v->game = gi;
    v->which = which;
@@ -1271,7 +1298,7 @@ static void push_pick(int gi, int which)
 static void draw_pick(view *v)
 {
    game *g = &g_games[v->game];
-   pick_c c[32];
+   static pick_c c[PICK_MAX];
    int n = pick_cands(g, v->which, c), i;
    float dx = view_dx(v), tx;
    char h3[200], sub[200];
@@ -1389,10 +1416,50 @@ static void draw_pick(view *v)
    gfx_pop();
 }
 
+/* A picture of the owner's, chosen for a game: it is also made GBAdhoc's own
+ * art for that game (hero/ or boxart/, <ROM stem>.565: resized, cropped and
+ * dithered here), so GBAdhoc's list shows it too.  A picture that is there
+ * already is replaced only when the owner says so. */
+static struct { int game, which; char path[PATHCAP]; } g_own;
+
+static void own_publish(int replace)
+{
+   int r = jobs_publish(g_own.game, g_own.which, g_own.path, replace);
+   const char *what = g_own.which ? "hero art" : "box art";
+   char m[160];
+   if (r == 1) snprintf(m, sizeof(m), "It is GBAdhoc's %s for this game too", what);
+   else if (r == 0) snprintf(m, sizeof(m), "Used for the entry; GBAdhoc keeps its own %s", what);
+   else snprintf(m, sizeof(m), "Used for the entry; it could not be put in GBAdhoc's %s folder", g_own.which ? "hero" : "boxart");
+   toast(m, r == 1 ? TOAST_OK : TOAST_WARN);
+}
+
+static void act_own_replace(int a) { (void)a; close_overlay(); own_publish(1); }
+
+static void own_picture(int game, int which, const char *path)
+{
+   if (!g_st.found || !g_prefs.keep_art)
+      return;
+   g_own.game = game;
+   g_own.which = which;
+   snprintf(g_own.path, PATHCAP, "%s", path);
+   if (jobs_slot_taken(game, which))
+   {
+      char body[300];
+      snprintf(body, sizeof(body), "GBAdhoc already has %s for \"%s\". Your picture is used for the XMB entry either way. Replace GBAdhoc's too? The picture that is there now is deleted.",
+               which ? "hero art" : "box art", g_games[game].title);
+      dlg(which ? "Replace GBAdhoc's hero art?" : "Replace GBAdhoc's box art?", NULL, body);
+      add_btn("Keep GBAdhoc's", act_close, 0, 0);
+      add_btn("Replace", act_own_replace, 0, 1);
+      g_o.sel = 0;
+      return;
+   }
+   own_publish(0);
+}
+
 static void key_pick(view *v, int k)
 {
    game *g = &g_games[v->game];
-   pick_c c[32];
+   static pick_c c[PICK_MAX];
    int n = pick_cands(g, v->which, c);
    if (k == K_LEFT && v->sel > 0) { v->sel--; v->sel_t = now_s(); }
    else if (k == K_RIGHT && v->sel + 1 < n) { v->sel++; v->sel_t = now_s(); }
@@ -1427,7 +1494,14 @@ static void key_pick(view *v, int k)
       art_label(a, lab, sizeof(lab));
       snprintf(msg, sizeof(msg), "%s: %s", v->which ? "Hero" : "Box art", lab);
       toast(msg, TOAST_OK);
-      pop();
+      {
+         int gi = v->game, which = v->which, own = s->kind == ART_PIC || s->kind == ART_CUSTOM;
+         char path[PATHCAP];
+         snprintf(path, sizeof(path), "%s", s->path);
+         pop();
+         if (own)
+            own_picture(gi, which, path);
+      }
    }
    else if (k == K_SQ)
    {
@@ -2700,6 +2774,18 @@ void ui_demo(const char *what, const char *arg)
    else if (strcmp(what, "make") == 0 && gi >= 0) { open_game(gi); make_flow(gi, 0); }
    else if (strcmp(what, "remove") == 0 && gi >= 0 && g_games[gi].entry >= 0) { open_game(gi); remove_flow(gi); }
    else if (strcmp(what, "confirm") == 0) act_make_all(0);
+   else if (strcmp(what, "artall") == 0) act_art_all(0);
+   else if ((strcmp(what, "picpick") == 0 || strcmp(what, "picbox") == 0) && gi >= 0)
+   {
+      /* the picker for hero (picpick) or box art (picbox), on the first of the owner's PICTURE files */
+      static pick_c c[PICK_MAX];
+      int which = what[3] == 'p', n, j;
+      open_game(gi);
+      push_pick(gi, which);
+      n = pick_cands(&g_games[gi], which, c);
+      for (j = 0; j < n; j++)
+         if (c[j].kind == ART_PIC) { cur()->sel = j; break; }
+   }
    else if (strcmp(what, "arrive") == 0 && gi >= 0) push_arrive(&gi, 1);
    else if (strcmp(what, "filter") == 0) { g_filter = atoi(arg ? arg : "3") % F_COUNT; g_hsel = 0; }
    else if (strcmp(what, "select") == 0 && gi >= 0)
