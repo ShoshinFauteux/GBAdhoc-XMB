@@ -74,6 +74,12 @@ static struct
    char home[RL_CODE_LEN + 1];
    int dc_on;
    rl_dirc dc;
+   /* home relay discovery: the public IP / port the UPnP thread (or the
+    * shared relay's address check) found, applied to the core ON THE RELAY
+    * THREAD (pub_applied: what the core has) */
+   uint32_t pub_ip, pub_applied;
+   uint16_t pub_port, pub_port_applied;
+   int pub_from_upnp;
 } G;
 
 static volatile LONG g_live;
@@ -484,6 +490,10 @@ static DWORD WINAPI relay_thread(LPVOID p)
                snprintf(G.pr_pub, sizeof(G.pr_pub), "%u.%u.%u.%u", q[0], q[1], q[2], q[3]);
                G.pr_pub_port = rl_get16(buf + RL_HDR + 8);
                G.pr_state = PR_OK;
+               /* without UPnP, what the internet sees is the public IP too
+                * (a hand-made port forward); the port is unknown */
+               if (!G.pub_from_upnp && !rl_ip_private(rl_get_ip(buf + RL_HDR + 4)))
+                  G.pub_ip = rl_get_ip(buf + RL_HDR + 4);
                logf_("ok", "The shared relay sees this PC at %s", G.pr_pub);
                LeaveCriticalSection(&G.cs);
                continue;
@@ -522,6 +532,21 @@ static DWORD WINAPI relay_thread(LPVOID p)
          relay_core_tick(G.core, t);
          if (G.dc_on)
             rl_dirc_tick(&G.dc, t);
+         /* home relay discovery: the public address, once known (or
+          * changed), goes to the core here, on the relay thread */
+         if (G.pub_ip != G.pub_applied || G.pub_port != G.pub_port_applied)
+         {
+            const uint8_t *q = (const uint8_t *)&G.pub_ip;
+            int first = !G.pub_applied;
+            G.pub_applied = G.pub_ip;
+            G.pub_port_applied = G.pub_port;
+            relay_core_set_public_ip(G.core, G.pub_ip);
+            relay_core_set_public_port(G.core, G.pub_port);
+            relay_core_set_discover(G.core, 1);
+            if (first)
+               logf_("ok", "PSPs on this network find this PC by itself (public address %u.%u.x.x%s)",
+                     q[0], q[1], G.pub_from_upnp ? ", from UPnP" : "");
+         }
          if (G.pr_state == PR_PENDING)
          {
             G.pr_nonce = (uint32_t)rnd64(NULL) | 1u;
@@ -614,8 +639,17 @@ static DWORD WINAPI upnp_thread(LPVOID p)
    logf_("", "UPnP: found %s at %s", igd.friendly[0] ? igd.friendly : "a router", igd.host);
    if (upnp_external_ip(&igd, wan, err, sizeof(err)) == 0)
    {
+      uint32_t ip = inet_addr(wan);
       EnterCriticalSection(&G.cs);
       snprintf(G.up_wan, sizeof(G.up_wan), "%s", wan);
+      /* the relay thread passes it to the core (home relay discovery, and
+       * the site candidate for this PC's own PSPs); a carrier-NAT or private
+       * WAN address is no public IP -- the core refuses it too */
+      if (ip != INADDR_NONE && !rl_ip_private(ip))
+      {
+         G.pub_ip = ip;
+         G.pub_from_upnp = 1;
+      }
       LeaveCriticalSection(&G.cs);
    }
    ok = 1;
@@ -627,6 +661,8 @@ static DWORD WINAPI upnp_thread(LPVOID p)
          EnterCriticalSection(&G.cs);
          G.up_mapped[i] = 1;
          G.up_permanent = perm;
+         if (i == 0 && G.pub_from_upnp)
+            G.pub_port = (uint16_t)port;        /* the router maps port -> port */
          LeaveCriticalSection(&G.cs);
       }
       else
@@ -754,6 +790,19 @@ int online_start(const online_cfg *cfg, char *code, size_t ccap, char *err, size
       G.pr_state = resolve(G.pr_name, &G.pr_addr) == 0 ? PR_PENDING : PR_NODNS;
    pick_home(G.home);
    relay_core_set_home(G.core, G.home);
+   G.pub_ip = G.pub_applied = 0;
+   G.pub_port = G.pub_port_applied = 0;
+   G.pub_from_upnp = 0;
+   {
+      /* a DDNS name PSPs are given for this PC: answered to their home relay
+       * discovery even before the public IP is known */
+      const char *nm = getenv("XMB_ONLINE_NAME");
+      if (nm && nm[0])
+      {
+         relay_core_set_name(G.core, nm);
+         relay_core_set_discover(G.core, 1);
+      }
+   }
    G.dc_on = 0;
    memset(&G.dc, 0, sizeof(G.dc));
    if (directory_wanted(&G.cfg) && G.pr_state == PR_PENDING)

@@ -12,6 +12,10 @@
  *   test_online discovery PORT CLIENT OUT the room code in a directory (in-process, on
  *                                         127.0.0.1) and the invite code: one console joins
  *                                         by LOOKUP, one by the invite, no server
+ *   test_online homedisc PORT SSDP        home relay discovery: once UPnP (fake_igd.py --mode
+ *                                         ok) gave the public IP, a LAN DISCOVER is answered
+ *                                         with it and the mapped port; XMB_ONLINE_NAME is
+ *                                         served without UPnP; no identity, no answer
  *   test_online directory PORT SECS       only that directory, on 127.0.0.1:PORT, for SECS
  *                                         seconds (the README screenshot rig points the real
  *                                         app at it with XMB_SHARED_RELAY)
@@ -761,6 +765,87 @@ static int t_discovery(unsigned port, const char *client, const char *outdir)
    return 0;
 }
 
+/* ---- home relay discovery ------------------------------------------------ */
+
+/* One DISCOVER (len bytes) to 127.0.0.1:port; the answer's fields, or 0 = none */
+static int discover_once(unsigned port, int len, uint32_t *pub, unsigned *pport, char *name,
+                         int *rlen, unsigned *from_port)
+{
+   SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+   struct sockaddr_in a, f;
+   int fl = sizeof(f), n;
+   uint8_t b[RL_DISC_PAD], r[200];
+   DWORD tmo = 400;
+   memset(&a, 0, sizeof(a));
+   a.sin_family = AF_INET;
+   a.sin_addr.s_addr = inet_addr("127.0.0.1");
+   bind(s, (struct sockaddr *)&a, sizeof(a));
+   setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tmo, sizeof(tmo));
+   memset(b, 0, sizeof(b));
+   rl_hdr(b, RL_T_DISCOVER, RL_SLOT_NONE, RL_SLOT_NONE, 0);
+   rl_put32(b + RL_HDR, 0xD15C0001u);
+   a.sin_port = htons((u_short)port);
+   sendto(s, (const char *)b, len, 0, (struct sockaddr *)&a, sizeof(a));
+   n = recvfrom(s, (char *)r, sizeof(r), 0, (struct sockaddr *)&f, &fl);
+   closesocket(s);
+   if (n < RL_DISCOVERED_MIN || r[5] != RL_T_DISCOVERED || rl_get32(r + RL_HDR) != 0xD15C0001u ||
+       RL_DISCOVERED_MIN + r[RL_HDR + 10] > n)
+      return 0;
+   *pub = rl_get_ip(r + RL_HDR + 4);
+   *pport = rl_get16(r + RL_HDR + 8);
+   memcpy(name, r + RL_HDR + 11, r[RL_HDR + 10]);
+   name[r[RL_HDR + 10]] = 0;
+   *rlen = n;
+   *from_port = ntohs(f.sin_port);
+   return 1;
+}
+
+static int t_homedisc(unsigned port, const char *sport)
+{
+   online_cfg c;
+   char ssdp[64], code[16], err[300] = "", name[80] = "";
+   uint32_t pub = 0;
+   unsigned pport = 0, fp = 0;
+   int rlen = 0, got = 0, i;
+   printf("== home relay discovery on 127.0.0.1:%u\n", port);
+   online_init();
+   /* 1. UPnP gives the public IP (fake IGD: 203.0.113.7) and maps the port */
+   snprintf(ssdp, sizeof(ssdp), "127.0.0.1:%s", sport);
+   cfg_for(&c, port, ssdp, NULL);
+   CHECK(online_start(&c, code, sizeof(code), err, sizeof(err)) == 0, "host started (%s)", err);
+   CHECK(wait_upnp("mapped", 8000), "the fake router mapped the ports");
+   for (i = 0; i < 20 && !got; i++)        /* the relay thread applies it within ~100 ms */
+      got = discover_once(port, RL_DISC_PAD, &pub, &pport, name, &rlen, &fp);
+   CHECK(got && pub == inet_addr("203.0.113.7") && pport == port,
+         "a LAN DISCOVER is answered with the UPnP public IP and port (%08lX:%u)",
+         (unsigned long)pub, pport);
+   CHECK(got && rlen <= RL_DISC_PAD && fp == port,
+         "the answer (%d B) is no larger than the DISCOVER and leaves from the main port (%u)",
+         rlen, fp);
+   CHECK(!discover_once(port, RL_HDR + 4, &pub, &pport, name, &rlen, &fp),
+         "an unpadded DISCOVER gets no answer");
+   CHECK(!discover_once(port + 1, RL_DISC_PAD, &pub, &pport, name, &rlen, &fp),
+         "the PROBE port does not answer DISCOVER");
+   online_stop();
+   /* 2. no UPnP, no name: nothing to say who this PC is -- no answer */
+   cfg_for(&c, port, NULL, NULL);
+   CHECK(online_start(&c, code, sizeof(code), err, sizeof(err)) == 0, "host started without UPnP");
+   Sleep(300);
+   CHECK(!discover_once(port, RL_DISC_PAD, &pub, &pport, name, &rlen, &fp),
+         "no UPnP, no name: no answer (no identity)");
+   online_stop();
+   /* 3. XMB_ONLINE_NAME, no UPnP: the name alone */
+   _putenv("XMB_ONLINE_NAME=Xmb-Home.example.net");
+   CHECK(online_start(&c, code, sizeof(code), err, sizeof(err)) == 0, "host started with a name");
+   Sleep(300);
+   got = discover_once(port, RL_DISC_PAD, &pub, &pport, name, &rlen, &fp);
+   CHECK(got && !strcmp(name, "xmb-home.example.net") && !pub,
+         "XMB_ONLINE_NAME is served (\"%s\", lower-cased), no public IP", name);
+   online_stop();
+   _putenv("XMB_ONLINE_NAME=");
+   return 0;
+}
+
 int main(int argc, char **argv)
 {
    WSADATA w;
@@ -781,6 +866,8 @@ int main(int argc, char **argv)
       t_loopback((unsigned)atoi(argv[2]), argv[3], argv[4]);
    else if (argc >= 5 && !strcmp(argv[1], "discovery"))
       t_discovery((unsigned)atoi(argv[2]), argv[3], argv[4]);
+   else if (argc >= 4 && !strcmp(argv[1], "homedisc"))
+      t_homedisc((unsigned)atoi(argv[2]), argv[3]);
    else if (argc >= 4 && !strcmp(argv[1], "directory"))
    {
       CHECK(d_start((unsigned)atoi(argv[2])) == 0, "directory on 127.0.0.1:%s", argv[2]);

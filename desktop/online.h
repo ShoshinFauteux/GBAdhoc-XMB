@@ -13,6 +13,15 @@
  *   XMB_SHARED_RELAY=H:P|off the shared relay: the address check and the directory
  *                            (default relay.rayquaza.ca:27420)
  *   XMB_DIRECTORY=off        never register the room code with the directory
+ *   XMB_ONLINE_NAME=DNS-NAME the name PSPs are given for this PC (a DDNS name),
+ *                            answered to their home relay discovery
+ *
+ * Home relay discovery (GBAdhoc docs/ONLINE-TUNNEL.md, "Home relay
+ * discovery"): a PSP on this PC's own network asks the LAN broadcast address
+ * before it uses the invite code's PUBLIC address, which many routers do not
+ * loop back.  Once UPnP (or, without it, the shared relay's address check)
+ * gave this PC its public IP, the relay core answers with it, so this PC's
+ * own PSPs use its LAN address.
  */
 #ifndef XMB_ONLINE_H
 #define XMB_ONLINE_H

@@ -8,14 +8,35 @@
  *   ENTERING  CREATE or JOIN (resent every 500 ms; a JOIN to a room that does
  *             not exist yet keeps trying -- the host may still be coming up).
  *   IN_ROOM   KEEP to the server every 2 s.  Per peer, on CANDIDATES with
- *             punch = 1: from start, PUNCH to its public AND private endpoint
- *             every 20 ms for 2 s.  Answer every PUNCH with PUNCH_ACK; the
- *             path is DIRECT on the first PUNCH_ACK we receive.  On DIRECT:
- *             a PUNCH keep-alive whenever we sent nothing direct for 500 ms;
- *             FALL BACK to the relay when nothing direct arrived for 1.5 s
- *             while the server still answers, or when no PUNCH_ACK came in
- *             2 s, or when the peer says it fell back (PEER RELAY).  Direct
- *             is never retried in a session.
+ *             punch = 1: from start, PUNCH every 20 ms for 2 s of PUMPED time
+ *             (a stall of the caller extends the window) to each distinct
+ *             candidate: private (same LAN), public, the router forward, and
+ *             the address the peer's own punches came from (peer-
+ *             reflexive).  Answer EVERY PUNCH with PUNCH_ACK, in any state;
+ *             a punch arriving while we are on the relay starts our burst
+ *             at once.  The path is DIRECT on the first PUNCH_ACK (the round
+ *             trip), and moves to the private endpoint if that answers
+ *             later.  On DIRECT: a PUNCH keep-alive whenever we sent nothing
+ *             direct for 500 ms; FALL BACK to the relay when nothing direct
+ *             arrived for 1.5 s while the server still answers, when no
+ *             PUNCH_ACK came in the burst, or when a direct peer says it fell
+ *             back (PEER RELAY).  The relay is the last resort, not the end:
+ *             another burst follows after 3 s, then 6, 12, 24, 48 s, then one
+ *             every 5 minutes (a pair whose NATs never let a punch through
+ *             stays quietly on the relay; going direct resets the budget).
+ *             The server hears PATH relay only when it heard direct before,
+ *             or the peer's punches reached us (it may think it is direct).
+ *   SITE      A peer the server saw at a private address shares the server's
+ *             router: its "public" candidate is useless to us.  If WE reached
+ *             the server at a public address, that address is the peer's
+ *             router too: punch server_ip:<the peer's port> (port-preserving
+ *             routers).  Needs nothing from the server.
+ *   PREDICT   Against a symmetric peer (and only if we are not symmetric
+ *             ourselves): its NAT gives each new destination a new port, so
+ *             the port it uses towards us is unknown -- but sequential NATs
+ *             step by the delta seen between its two PROBE ports.  Each punch
+ *             tick also sends ONE PUNCH to the next of PREDICT_N predicted
+ *             ports, round robin (50/s extra for the 2 s burst).
  */
 #include "transport_relay.h"
 
@@ -31,21 +52,38 @@ enum { P_NONE = 0, P_RELAY = 1, P_PUNCH = 2, P_DIRECT = 3, P_FALLBACK = 4 };
 #define ENTER_EVERY_US   500000ull
 #define KEEP_EVERY_US    2000000ull
 #define PUNCH_EVERY_US   20000ull
-#define PUNCH_FOR_US     2000000ull
+#define PUNCH_FOR_US     2000000ull  /* of PUMPED time: a stall extends it */
+#define STALL_US         100000ull   /* a gap between timer runs this long
+                                        is a stall (a save backup, a load) */
+#define RETRY_FIRST_US   3000000ull  /* relay -> another punch burst after */
+#define RETRY_MAX_US     48000000ull /*   3, 6, 12, 24, 48 s ... */
+#define RETRY_BUDGET     5           /* ... then only every RETRY_RARE_US */
+#define RETRY_RARE_US    300000000ull
+#define PREDICT_N        16          /* predicted ports per symmetric peer */
+#define PREDICT_MAX_DELTA 8          /* a larger PROBE-port step: random ports */
 #define DIRECT_IDLE_US   500000ull
 #define DIRECT_DEAD_US   1500000ull
 #define RELAY_ALIVE_US   6000000ull
+#define LOBBY_LOST_US    8000000ull  /* 4 unanswered KEEPs: the room is gone */
 #define CJ_PAD           64          /* CREATE/JOIN/PROBE padded: the server
                                         never answers larger than asked */
 #define TS_RING          64
 #define LOOKUP_EVERY_US  400000ull
 #define LOOKUP_TRIES     4
+#define DISC_EVERY_US    130000ull   /* DISCOVER at 0, 130, 260 ms ... */
+#define DISC_TRIES       3
+#define DISC_WINDOW_US   400000ull   /* ... answers until 400 ms, then on */
 
 typedef struct
 {
    int present, path;
-   uint32_t pub_ip, priv_ip, dir_ip;
-   uint16_t pub_port, priv_port, dir_port;
+   uint32_t pub_ip, priv_ip, map_ip, rfx_ip, dir_ip, site_ip;
+   uint16_t pub_port, priv_port, map_port, rfx_port, dir_port, site_port;
+   uint64_t retry_us, backoff_us;   /* next punch burst while on the relay */
+   int retries;                     /* failed bursts since CANDIDATES / direct */
+   int told_direct;                 /* the server last heard PATH direct */
+   uint64_t heard_us;               /* the last direct datagram from the peer */
+   int pred_base, pred_delta, pred_n, pred_i;   /* port prediction (PREDICT) */
    uint64_t nonce;
    int punch;
    uint64_t start_us, end_us, next_punch_us;
@@ -62,6 +100,7 @@ struct relay_transport
    int state, err;
    char errtext[32];
    uint64_t t0;
+   uint64_t last_tick_us;        /* the last timers() run (stall detection) */
    /* probing */
    uint32_t probe_nonce;
    int probe_tries, probed[2];
@@ -74,11 +113,18 @@ struct relay_transport
    /* lookup */
    uint32_t lookup_nonce;
    int lookup_tries;
+   /* home relay discovery */
+   uint32_t disc_nonce;
+   int disc_tries, after_disc;   /* the state to go on to */
+   uint64_t disc_end_us;
+   char disc_name[RL_NAME_MAX + 1];
    /* room */
    int slot;
    uint64_t token;
    char code[RL_CODE_LEN + 1];
    uint64_t next_keep_us, last_server_rx_us;
+   int reentering;               /* host: lost its lobby room, CREATE again */
+   uint64_t reenter_us;
    uint32_t keep_ctr;
    uint64_t keep_sent_us;
    rl_peer p[RL_SLOTS];
@@ -145,6 +191,62 @@ static void send_lookup(relay_transport *t)
    to_server(t, 0, b, sizeof(b));
 }
 
+static void send_discover(relay_transport *t)
+{
+   uint8_t b[RL_DISC_PAD];               /* padded: the reply is never larger */
+   int k;
+   memset(b, 0, sizeof(b));
+   rl_hdr(b, RL_T_DISCOVER, RL_SLOT_NONE, RL_SLOT_NONE, 0);
+   rl_put32(b + RL_HDR, t->disc_nonce);
+   for (k = 0; k < 2; k++)
+      if (t->cfg.discover_bcast_be[k] &&
+          (k == 0 || t->cfg.discover_bcast_be[1] != t->cfg.discover_bcast_be[0]))
+         raw(t, t->cfg.discover_bcast_be[k], t->cfg.server_port, b, sizeof(b));
+}
+
+static int lc(int ch) { return ch >= 'A' && ch <= 'Z' ? ch - 'A' + 'a' : ch; }
+
+/* A DISCOVERED from (ip, port): the configured server, seen on our LAN? */
+static void on_discovered(relay_transport *t, const uint8_t *b, int len,
+                          uint32_t ip, uint16_t port)
+{
+   const uint8_t *body = b + RL_HDR;
+   uint32_t pub;
+   unsigned pport, nl, i;
+   int by_name, by_ip;
+   char a[24];
+   if (len < RL_DISCOVERED_MIN || rl_get32(body) != t->disc_nonce)
+      return;
+   nl = body[10];
+   if (nl > RL_NAME_MAX || RL_DISCOVERED_MIN + (int)nl > len)
+      return;
+   if (t->st.disc_answers < 255)
+      t->st.disc_answers++;
+   pub = rl_get_ip(body + 4);
+   pport = rl_get16(body + 8);
+   by_name = nl && t->disc_name[0] && strlen(t->disc_name) == nl;
+   for (i = 0; by_name && i < nl; i++)
+      by_name = lc(t->disc_name[i]) == lc(body[11 + i]);
+   by_ip = pub && pub == t->cfg.server_ip_be &&
+           (!pport || pport == t->cfg.server_port);
+   ipfmt(ip, port, a);
+   if (!rl_ip_lan(ip) || !port || port == 65535 || (!by_name && !by_ip))
+   {
+      lg(t, "relay_discover from=%s ignored (another relay)", a);
+      return;
+   }
+   lg(t, "relay_discover from=%s match=%s: the server's LAN address", a,
+      by_name ? "name" : "ip");
+   t->cfg.server_ip_be = ip;
+   t->cfg.server_port = port;
+   t->st.lan_relay = 1;
+   t->last_server_rx_us = now(t);
+   t->state = t->after_disc;
+   t->next_us = 0;
+   t->st.host_ip_be = ip;
+   t->st.host_port = port;
+}
+
 /* after the lookup (or without one): classify the NAT, then enter */
 static void begin(relay_transport *t)
 {
@@ -169,6 +271,9 @@ static void send_enter(relay_transport *t)
    p[RL_BUILD_LEN + RL_CODE_LEN + 6] = t->nat;
    rl_put64(p + RL_BUILD_LEN + RL_CODE_LEN + 7, t->cookie);
    p[RL_BUILD_LEN + RL_CODE_LEN + 15] = (uint8_t)t->cfg.mode;
+   rl_put16(p + RL_BUILD_LEN + RL_CODE_LEN + 16, t->cfg.map_port);
+   /* the PROBE port's mapping: a symmetric NAT's step, for the peer */
+   rl_put16(p + RL_BUILD_LEN + RL_CODE_LEN + 18, t->probed[1] ? t->pub_port[1] : 0);
    to_server(t, 0, b, sizeof(b));
 }
 
@@ -188,6 +293,7 @@ static void send_path(relay_transport *t, int peer, int path)
    rl_hdr(b, RL_T_PATH, t->slot, RL_SLOT_NONE, t->token);
    b[RL_HDR] = (uint8_t)peer;
    b[RL_HDR + 1] = (uint8_t)path;
+   t->p[peer].told_direct = path == RL_PATH_DIRECT;
    to_server(t, 0, b, sizeof(b));
 }
 
@@ -204,21 +310,187 @@ static void send_punch(relay_transport *t, int j, int type, uint32_t ctr,
 static void fall_back(relay_transport *t, int j, const char *why, int tell)
 {
    rl_peer *q = &t->p[j];
+   int was_direct = q->path == P_DIRECT;
+   uint64_t n = now(t);
    if (q->path == P_FALLBACK || q->path == P_RELAY)
       return;
    q->path = P_FALLBACK;
    t->st.fallbacks++;
-   lg(t, "relay_path peer=%d path=relay why=%s", j, why);
-   if (tell)
+   /* the relay is the last resort, not the end: punch again later (a peer
+    * that was busy, a NAT that settled, a Wi-Fi gap), backing off -- and
+    * after RETRY_BUDGET failed bursts only rarely: a relay session between
+    * two NATs that never pass a punch stays steady */
+   if (q->punch)
+   {
+      if (!q->backoff_us)
+         q->backoff_us = RETRY_FIRST_US;
+      q->retry_us = n + q->backoff_us;
+      q->retries++;
+      q->backoff_us = q->retries >= RETRY_BUDGET ? RETRY_RARE_US
+                    : q->backoff_us * 2 > RETRY_MAX_US ? RETRY_MAX_US
+                                                       : q->backoff_us * 2;
+   }
+   if (was_direct)
+      lg(t, "relay_path peer=%d path=relay why=%s retry_ms=%u", j, why,
+         q->punch ? (unsigned)((q->retry_us - n) / 1000u) : 0u);
+   else
+      lg(t, "relay_punch peer=%d result=%s tries=%d retry_ms=%u", j, why,
+         q->retries, q->punch ? (unsigned)((q->retry_us - n) / 1000u) : 0u);
+   /* tell the server only what it does not know: it heard direct from us,
+    * or the peer's punches reached us during this burst (our ACKs may have
+    * made IT direct) -- not after every burst that simply found nothing */
+   if (tell && (q->told_direct || (q->heard_us && q->heard_us >= q->start_us)))
       send_path(t, j, RL_PATH_RELAY);
+}
+
+/* A punch burst to every candidate the peer has, from now. */
+static void burst(relay_transport *t, rl_peer *q, uint64_t n)
+{
+   q->path = P_PUNCH;
+   q->start_us = n;
+   q->end_us = n + PUNCH_FOR_US;
+   q->next_punch_us = n;
+   t->st.bursts++;
+}
+
+static int ep_is(uint32_t ip, uint16_t port, uint32_t ip2, uint16_t port2)
+{
+   return ip && ip == ip2 && port == port2;
+}
+
+/* One PUNCH to each distinct candidate: private first (same LAN: the
+ * shortest path, and the one a router without hairpin needs), then the
+ * public endpoint the server saw, the router forward, and the address the
+ * peer's own punches came from (peer-reflexive: a symmetric NAT's port for
+ * US, which the server never sees). */
+static void punch_all(relay_transport *t, int j, uint32_t c)
+{
+   rl_peer *q = &t->p[j];
+   uint32_t ip[5];
+   uint16_t pt[5];
+   int k, m, n = 0;
+   ip[0] = q->priv_ip; pt[0] = q->priv_port;
+   ip[1] = q->pub_ip;  pt[1] = q->pub_port;
+   ip[2] = q->map_ip;  pt[2] = q->map_port;
+   ip[3] = q->site_ip; pt[3] = q->site_port;
+   ip[4] = q->rfx_ip;  pt[4] = q->rfx_port;
+   for (k = 0; k < 5; k++)
+   {
+      if (!ip[k] || !pt[k])
+         continue;
+      for (m = 0; m < k; m++)
+         if (ep_is(ip[m], pt[m], ip[k], pt[k]))
+            break;
+      if (m < k)
+         continue;
+      send_punch(t, j, RL_T_PUNCH, c, ip[k], pt[k]);
+      n++;
+   }
+   (void)n;
+   /* PREDICT: one more, to the next predicted port of a symmetric peer */
+   if (q->pred_n)
+   {
+      int port = q->pred_base + q->pred_delta * (q->pred_i + 1);
+      q->pred_i = (q->pred_i + 1) % q->pred_n;
+      if (port > 0 && port < 65536 && port != q->pub_port)
+      {
+         send_punch(t, j, RL_T_PUNCH, c, q->pub_ip, (uint16_t)port);
+         t->st.predicted_tx++;
+      }
+   }
+}
+
+/* A host waiting alone in its room (no peer yet) whose room the server no
+ * longer has -- it went quiet (our KEEPs unanswered for LOBBY_LOST_US: a
+ * Wi-Fi or carrier-NAT gap longer than the server's 20 s slot timeout, or the
+ * 10-minute lobby limit) or it says our token is unknown (RL_E_TOKEN) --
+ * enters again with the SAME code: the code read out to a friend stays good.
+ * If the room is in fact still there, the server answers the CREATE with it
+ * (same address) or "code in use" (a new NAT mapping): then we keep the old
+ * slot, and the next KEEP re-pins it.  Never with a peer in the room: that
+ * is the session's to handle (netdrv's peer timeout). */
+static int lobby_alone(const relay_transport *t)
+{
+   int j;
+   if (!t->cfg.is_host || t->state != RL_ST_IN_ROOM)
+      return 0;
+   for (j = 0; j < RL_SLOTS; j++)
+      if (j != t->slot && t->p[j].present)
+         return 0;
+   return 1;
+}
+
+static void lobby_reenter(relay_transport *t, const char *why)
+{
+   memcpy(t->cfg.code, t->code, sizeof(t->cfg.code));
+   t->reentering = 1;
+   t->reenter_us = now(t);
+   t->cookie = 0;
+   t->state = RL_ST_ENTERING;
+   t->next_us = 0;
+   t->st.reenters++;
+   lg(t, "relay_room_lost code=%s why=%s: entering again", t->code, why);
 }
 
 static void timers(relay_transport *t)
 {
    uint64_t n = now(t);
    int j;
+   /* A stall: nobody pumped us (the EBOOT backing a save up, a load, a
+    * slow screen).  Nothing was read or punched meanwhile, and what the
+    * peer sent waits in the socket: the windows do not count that time.
+    * (Measured cause of a same-LAN pair never going direct: the joiner
+    * stopped pumping right after JOINED, its 2 s punch window ran out
+    * unseen and it never answered the host.) */
+   if (t->last_tick_us && n - t->last_tick_us > STALL_US &&
+       t->state == RL_ST_IN_ROOM)
+   {
+      uint64_t gap = n - t->last_tick_us;
+      t->st.stalls++;
+      for (j = 0; j < RL_SLOTS; j++)
+      {
+         rl_peer *q = &t->p[j];
+         if (!q->present)
+            continue;
+         if (q->path == P_PUNCH)
+         {
+            if (q->start_us < t->last_tick_us)
+               q->end_us += gap;
+            else if (q->end_us - q->start_us < PUNCH_FOR_US)
+               q->end_us = q->start_us + PUNCH_FOR_US;
+         }
+         else if (q->path == P_DIRECT)
+            q->last_rx_us += gap;
+      }
+   }
+   t->last_tick_us = n;
+   if (lobby_alone(t) && n - t->last_server_rx_us > LOBBY_LOST_US &&
+       n - t->reenter_us > LOBBY_LOST_US)
+      lobby_reenter(t, "server_silent");
+   else if (t->reentering && t->state == RL_ST_ENTERING &&
+            n - t->reenter_us > LOBBY_LOST_US / 2)
+   {
+      /* nothing back at all (Wi-Fi gone): KEEP on the old slot for a while,
+       * then CREATE again (every LOBBY_LOST_US), for as long as it lasts */
+      t->state = RL_ST_IN_ROOM;
+      t->reentering = 0;
+   }
    switch (t->state)
    {
+   case RL_ST_DISCOVER:
+      if (n >= t->disc_end_us)
+      {
+         lg(t, "relay_discover result=none answers=%u", t->st.disc_answers);
+         t->state = t->after_disc;      /* exactly as without discovery */
+         t->next_us = 0;
+      }
+      else if (n >= t->next_us && t->disc_tries < DISC_TRIES)
+      {
+         send_discover(t);
+         t->disc_tries++;
+         t->next_us = n + DISC_EVERY_US;
+      }
+      break;
    case RL_ST_LOOKUP:
       if (n >= t->next_us)
       {
@@ -286,13 +558,17 @@ static void timers(relay_transport *t)
             {
                uint32_t c = ++q->counter;
                q->sent_us[c % TS_RING] = n;
-               send_punch(t, j, RL_T_PUNCH, c, q->pub_ip, q->pub_port);
-               if (q->priv_ip && (q->priv_ip != q->pub_ip ||
-                                  q->priv_port != q->pub_port))
-                  send_punch(t, j, RL_T_PUNCH, c, q->priv_ip, q->priv_port);
+               punch_all(t, j, c);
                t->st.punches_tx++;
                q->next_punch_us = n + PUNCH_EVERY_US;
             }
+         }
+         else if ((q->path == P_FALLBACK || q->path == P_RELAY) && q->punch &&
+                  q->retry_us && n >= q->retry_us)
+         {
+            q->retry_us = 0;
+            lg(t, "relay_retry peer=%d", j);
+            burst(t, q, n);
          }
          else if (q->path == P_DIRECT)
          {
@@ -392,6 +668,7 @@ static void on_server(relay_transport *t, const uint8_t *b, int len, int sock)
          t->room_mode = n >= RL_CODE_LEN + 2 ? body[RL_CODE_LEN + 1] : RL_MODE_ANY;
          t->token = rl_get64(b + 8);
          t->state = RL_ST_IN_ROOM;
+         t->reentering = 0;
          t->next_keep_us = tn + KEEP_EVERY_US;
          lg(t, "relay_room code=%s slot=%d host=%d nat=%u", t->code, t->slot,
             t->cfg.is_host, t->nat);
@@ -411,8 +688,22 @@ static void on_server(relay_transport *t, const uint8_t *b, int len, int sock)
          int code = body[0];
          if (code == RL_E_NO_ROOM && t->state == RL_ST_ENTERING)
             break;                      /* the host is not up yet: retry */
+         if (code == RL_E_TOKEN && lobby_alone(t))
+         {
+            lobby_reenter(t, "token_unknown");
+            break;
+         }
+         if (t->reentering && t->state == RL_ST_ENTERING)
+         {
+            /* "code in use": our room is still there (a new NAT mapping);
+             * keep the old slot -- the next KEEP re-pins it */
+            t->state = RL_ST_IN_ROOM;
+            t->reentering = 0;
+            lg(t, "relay_room_kept code=%s error=%d", t->code, code);
+            break;
+         }
          if (t->state == RL_ST_ENTERING || t->state == RL_ST_PROBING ||
-             t->state == RL_ST_LOOKUP)
+             t->state == RL_ST_LOOKUP || t->state == RL_ST_DISCOVER)
          {
             int tl = n - 1 < (int)sizeof(t->errtext) - 1 ? n - 1
                                                          : (int)sizeof(t->errtext) - 1;
@@ -443,8 +734,10 @@ static void on_server(relay_transport *t, const uint8_t *b, int len, int sock)
             memset(q, 0, sizeof(*q));
             lg(t, "relay_peer slot=%d left", j);
          }
-         else if (stt == RL_PEER_RELAY)
+         else if (stt == RL_PEER_RELAY && q->path == P_DIRECT)
             fall_back(t, j, "peer_said", 0);
+         /* while punching: our own burst decides (the peer may have
+          * given up before we even started -- it answers our punches) */
       }
       break;
    case RL_T_CANDIDATES:
@@ -452,7 +745,7 @@ static void on_server(relay_transport *t, const uint8_t *b, int len, int sock)
       {
          int j = body[0];
          rl_peer *q = &t->p[j];
-         char a1[24], a2[24];
+         char a1[24], a2[24], a3[24];
          if (!q->present)
          {
             memset(q, 0, sizeof(*q));
@@ -468,10 +761,58 @@ static void on_server(relay_transport *t, const uint8_t *b, int len, int sock)
          q->end_us = q->start_us + PUNCH_FOR_US;
          q->next_punch_us = q->start_us;
          q->path = q->punch ? P_PUNCH : P_RELAY;
+         if (q->punch)
+            t->st.bursts++;
+         q->backoff_us = RETRY_FIRST_US;
+         q->retry_us = 0;
+         q->map_ip = 0;
+         q->map_port = 0;
+         q->rfx_ip = 0;
+         q->rfx_port = 0;
+         if (n >= 30)
+         {
+            q->map_ip = rl_get_ip(body + 24);
+            q->map_port = (uint16_t)rl_get16(body + 28);
+         }
+         q->retries = 0;
+         q->told_direct = 0;
+         q->heard_us = 0;
+         q->site_ip = 0;
+         q->site_port = 0;
+         q->pred_n = q->pred_i = 0;
+         /* SITE: the server saw the peer at a private address, so it shares
+          * the server's router -- and we reached the server at a public one:
+          * that is the peer's router as the internet sees it */
+         if (!rl_ip_private(t->cfg.server_ip_be))
+         {
+            if (q->pub_ip && rl_ip_private(q->pub_ip) && q->pub_port)
+            {
+               q->site_ip = t->cfg.server_ip_be;
+               q->site_port = q->pub_port;
+            }
+            if (q->map_ip && rl_ip_private(q->map_ip))
+               q->map_ip = t->cfg.server_ip_be;   /* (a beta.4 server's forward) */
+         }
+         /* PREDICT (a newer server says the peer's NAT class) */
+         if (n >= 33 && q->punch && body[30] == RL_NAT_SYMMETRIC &&
+             t->nat != RL_NAT_SYMMETRIC && q->pub_ip && !rl_ip_private(q->pub_ip))
+         {
+            int pp = (int)rl_get16(body + 31);
+            int d = pp ? pp - (int)q->pub_port : 1;
+            if (d != 0 && d >= -PREDICT_MAX_DELTA && d <= PREDICT_MAX_DELTA)
+            {
+               /* after the PROBE port's mapping (or, unknown, the next one) */
+               q->pred_base = pp ? pp : (int)q->pub_port + 1;
+               q->pred_delta = d;
+               q->pred_n = PREDICT_N;
+            }
+         }
          ipfmt(q->pub_ip, q->pub_port, a1);
          ipfmt(q->priv_ip, q->priv_port, a2);
-         lg(t, "relay_candidates peer=%d public=%s private=%s punch=%d", j,
-            a1, a2, q->punch);
+         ipfmt(q->map_ip, q->map_port, a3);
+         lg(t, "relay_candidates peer=%d public=%s private=%s forward=%s punch=%d "
+            "site=%d predict=%d/%d", j, a1, a2, a3, q->punch, q->site_ip != 0,
+            q->pred_n ? q->pred_base : 0, q->pred_n ? q->pred_delta : 0);
       }
       break;
    case RL_T_COOKIE:
@@ -512,7 +853,7 @@ static int relay_recv(void *ctx, uint8_t src_mac[6], void *buf, size_t cap)
    relay_transport *t = (relay_transport *)ctx;
    uint8_t b[RL_MAX_DGRAM];
    int guard;
-   if (t->state == RL_ST_IN_ROOM)
+   if (t->state == RL_ST_IN_ROOM || t->reentering)
       timers(t);
    for (guard = 0; guard < 64; guard++)
    {
@@ -526,6 +867,12 @@ static int relay_recv(void *ctx, uint8_t src_mac[6], void *buf, size_t cap)
       if (rl_check(b, len) != 0)
       {
          t->st.rx_bad++;
+         continue;
+      }
+      if (b[5] == RL_T_DISCOVERED)
+      {
+         if (t->state == RL_ST_DISCOVER)
+            on_discovered(t, b, len, ip, port);
          continue;
       }
       from_server = ip == t->cfg.server_ip_be &&
@@ -561,41 +908,94 @@ static int relay_recv(void *ctx, uint8_t src_mac[6], void *buf, size_t cap)
          }
          q = &t->p[j];
          t->st.rx_direct++;
+         q->heard_us = tn;
          if (b[5] == RL_T_PUNCH && len >= RL_HDR + 4)
          {
             t->st.punches_rx++;
-            if (q->path == P_PUNCH || q->path == P_DIRECT)
+            if (!t->cfg.direct)
+               continue;
+            /* Always answer, whatever our state: the peer's punch got
+             * through, and the ACK proves the way back. */
+            send_punch(t, j, RL_T_PUNCH_ACK, rl_get32(b + RL_HDR), ip, port);
+            if (q->path == P_DIRECT)
             {
-               send_punch(t, j, RL_T_PUNCH_ACK, rl_get32(b + RL_HDR), ip, port);
-               if (q->path == P_DIRECT)
-                  q->last_rx_us = tn;
+               q->last_rx_us = tn;
+               continue;
+            }
+            /* peer-reflexive: an address the server never told us (a
+             * symmetric NAT's port for us) -- punch it too */
+            if (!ep_is(ip, port, q->priv_ip, q->priv_port) &&
+                !ep_is(ip, port, q->pub_ip, q->pub_port) &&
+                !ep_is(ip, port, q->map_ip, q->map_port) &&
+                !ep_is(ip, port, q->site_ip, q->site_port) &&
+                !ep_is(ip, port, q->rfx_ip, q->rfx_port))
+            {
+               char a[24];
+               q->rfx_ip = ip;
+               q->rfx_port = port;
+               ipfmt(ip, port, a);
+               lg(t, "relay_candidate peer=%d reflexive=%s", j, a);
+            }
+            /* the peer is punching and we had given up (it was late, or we
+             * were): punch back now, the two bursts overlap */
+            if (q->path == P_FALLBACK || q->path == P_RELAY)
+            {
+               q->retry_us = 0;
+               lg(t, "relay_retry peer=%d why=peer_punch", j);
+               burst(t, q, tn);
+            }
+            {
+               uint32_t c = ++q->counter;
+               q->sent_us[c % TS_RING] = tn;
+               send_punch(t, j, RL_T_PUNCH, c, ip, port);
             }
             continue;
          }
          if (b[5] == RL_T_PUNCH_ACK && len >= RL_HDR + 4)
          {
             uint32_t c = rl_get32(b + RL_HDR);
+            int priv = ep_is(ip, port, q->priv_ip, q->priv_port);
             t->st.acks_rx++;
+            if (!t->cfg.direct)
+               continue;
             /* an RTT sample only from the endpoint the path uses (the peer
              * may still be punching our other candidate) */
             if (c && c <= q->counter && q->counter - c < TS_RING &&
-                (q->path == P_PUNCH || (ip == q->dir_ip && port == q->dir_port)))
+                (q->path != P_DIRECT || (ip == q->dir_ip && port == q->dir_port)))
                q->rtt_us = (uint32_t)(tn - q->sent_us[c % TS_RING]);
             t->st.direct_rtt_us[j] = q->rtt_us;
-            if (q->path == P_PUNCH)
+            if (q->path != P_DIRECT)
             {
+               /* an ACK is the round trip: direct works both ways (also a
+                * late one, after we had fallen back) */
                char a[24];
                q->path = P_DIRECT;
                q->dir_ip = ip;
                q->dir_port = port;
+               q->retry_us = 0;
+               q->backoff_us = RETRY_FIRST_US;
+               q->retries = 0;
                q->last_rx_us = q->last_tx_us = tn;
+               t->st.directs++;
                ipfmt(ip, port, a);
-               lg(t, "relay_path peer=%d path=direct via=%s rtt_us=%u", j, a,
-                  (unsigned)q->rtt_us);
+               lg(t, "relay_path peer=%d path=direct via=%s%s rtt_us=%u", j, a,
+                  priv ? " (lan)" : "", (unsigned)q->rtt_us);
                send_path(t, j, RL_PATH_DIRECT);
             }
-            else if (q->path == P_DIRECT)
+            else
+            {
                q->last_rx_us = tn;
+               /* the LAN beats a hairpin through the router: switch to the
+                * private endpoint once it answers */
+               if (priv && !ep_is(q->dir_ip, q->dir_port, ip, port))
+               {
+                  char a[24];
+                  q->dir_ip = ip;
+                  q->dir_port = port;
+                  ipfmt(ip, port, a);
+                  lg(t, "relay_path peer=%d path=direct via=%s (lan)", j, a);
+               }
+            }
             continue;
          }
          if (b[5] == RL_T_DATA)
@@ -693,6 +1093,22 @@ relay_transport *relay_transport_create(const rl_sock *s, const rl_client_cfg *c
             t->lookup_nonce = 1;
       }
    }
+   /* home relay discovery first (also before a LOOKUP: the home relay is
+    * the directory too), unless the server is already a LAN address */
+   if ((cfg->discover_bcast_be[0] || cfg->discover_bcast_be[1]) &&
+       !rl_ip_private(cfg->server_ip_be))
+   {
+      if (cfg->discover_name && strlen(cfg->discover_name) <= RL_NAME_MAX)
+         memcpy(t->disc_name, cfg->discover_name, strlen(cfg->discover_name) + 1);
+      t->after_disc = t->state;
+      t->state = RL_ST_DISCOVER;
+      t->next_us = 0;
+      t->disc_nonce = t->probe_nonce ^ 0xD15C0u;
+      if (!t->disc_nonce)
+         t->disc_nonce = 1;
+      t->disc_end_us = t->t0 + DISC_WINDOW_US;
+   }
+   t->cfg.discover_name = NULL;         /* copied: the caller's string may go */
    lg(t, "relay_start host=%d code=%s direct=%d", cfg->is_host,
       cfg->code[0] ? cfg->code : "-", cfg->direct);
    return t;
@@ -721,6 +1137,12 @@ int relay_transport_error(const relay_transport *t, const char **text)
 const char *relay_transport_code(const relay_transport *t) { return t->code; }
 int relay_transport_mode(const relay_transport *t) { return t->room_mode; }
 int relay_transport_slot(const relay_transport *t) { return t->slot; }
+/* How long the server has not answered (us): the room is presumed lost
+ * while a host keeps entering it again (lobby_reenter). */
+uint64_t relay_transport_server_silent_us(relay_transport *t)
+{
+   return now(t) - t->last_server_rx_us;
+}
 
 void relay_transport_iface(relay_transport *t, nd_transport *out)
 {
