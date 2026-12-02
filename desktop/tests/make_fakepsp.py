@@ -145,6 +145,9 @@ def main():
                     ("states", "Not a game (USA).gba", 512), ("saves", "Tetris (World) (Rev 1).gb.sav", 8192)):
         os.makedirs(os.path.join(g, d), exist_ok=True)
         open(os.path.join(g, d, f), "wb").write(gba("DECOY", "BPEE") if f.endswith(".gba") else b"0" * n)
+    # GBAdhoc 5.0.0: saves/ mirrors roms/ (roms/racing/Game.gba -> saves/racing/Game.sav)
+    os.makedirs(os.path.join(g, "saves", "racing"), exist_ok=True)
+    open(os.path.join(g, "saves", "racing", "Mario Kart - Super Circuit (USA).sav"), "wb").write(b"0" * 65536)
     os.makedirs(os.path.join(roms, "saves"), exist_ok=True)
     open(os.path.join(roms, "saves", "Decoy (USA).gba"), "wb").write(gba("DECOY", "BPEE"))
     # art GBAdhoc already has

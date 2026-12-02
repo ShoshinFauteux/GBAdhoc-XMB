@@ -775,14 +775,31 @@ static int has_save(const char *path, const char *sys)
    }
 }
 
-/* ... or in GBAdhoc 4.6's saves/ folder (saves/<stem>.sav, or by system). */
+/* ... or in GBAdhoc's saves/ folder (4.6.0-beta.4 and later, 5.0.0): saves/ mirrors roms/, so
+ * roms/GBA/hacks/Game.gba saves to saves/GBA/hacks/Game.sav (GBAdhoc's sidecar_dirs.h).  Then
+ * saves/<stem>.sav and by system, where a save put there by hand may be. */
 static int has_save_in(const char *inst, const char *path, const char *sys)
 {
    static const char *sub[] = { "", "GBA/", "GB/", "GBC/" };
-   char stem[512], q[1700];
+   const char *suf = !strcmp(sys, "GBA") ? ".sav" : !strcmp(sys, "GBC") ? ".gbc.sav" : ".gb.sav";
+   char stem[512], q[1700], roms[1300];
    size_t i;
    if (!inst[0])
       return 0;
+   u_join(roms, sizeof(roms), inst, "roms/");
+   if (u_istarts(path, roms))
+   {
+      char rel[1200], *dot;
+      snprintf(rel, sizeof(rel), "%s", path + strlen(roms));
+      dot = strrchr(rel, '.');
+      if (dot && dot > strrchr(rel, '/'))
+      {
+         *dot = '\0';
+         snprintf(q, sizeof(q), "%s/saves/%s%s", inst, rel, suf);
+         if (u_is_file(q))
+            return 1;
+      }
+   }
    u_stem(path, stem, sizeof(stem));
    for (i = 0; i < 4; i++)
    {

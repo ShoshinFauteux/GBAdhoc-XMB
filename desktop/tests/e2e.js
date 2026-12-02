@@ -37,6 +37,8 @@
     check('roms/GB ROM path', byFile('Tetris (World) (Rev 1).gb').launchRom === 'GB/Tetris (World) (Rev 1).gb');
     check('nothing from saves/ or states/', !X.games.some(g => /Decoy|Not a game/.test(g.file)), X.games.map(g => g.file));
     check("a save in 4.6's saves/ folder", byFile('Kirby & The Amazing Mirror (USA).gba').save && byFile('Tetris (World) (Rev 1).gb').save);
+    check('a save where saves/ mirrors roms/ (5.0.0: saves/racing/)', byFile('Mario Kart - Super Circuit (USA).gba').save);
+    check('no save, no mark', !byFile('Golden Sun (USA, Europe).gba').save);
     check('own box art for a roms/GBA ROM', !!byFile('Kirby & The Amazing Mirror (USA).gba').ownBoxart);
     // make all: the 3rd write is "unplugged" (XMB_FAULT=eboot@3); the queue must stop there and resume there
     const todo = X.games.filter(g => g.recognised && !g.entry && !g.orphan);
