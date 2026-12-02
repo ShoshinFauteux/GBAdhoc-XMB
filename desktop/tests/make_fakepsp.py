@@ -140,9 +140,12 @@ def main():
     for rel, data in files.items():
         open(os.path.join(roms, rel), "wb").write(data)
     open(os.path.join(roms, "Pokemon - Emerald Version (USA, Europe).sav"), "wb").write(b"\xff" * 131072)
-    # GBAdhoc 4.6: saves/ and states/ (never scanned as ROMs, even a .gba in there)
-    for d, f, n in (("saves", "Kirby & The Amazing Mirror (USA).sav", 131072), ("states", "Kirby & The Amazing Mirror (USA).st0", 4096),
-                    ("states", "Not a game (USA).gba", 512), ("saves", "Tetris (World) (Rev 1).gb.sav", 8192)):
+    # GBAdhoc 4.6.0-beta.4 and later (5.0.0): saves/ and states/ mirror roms/ (never scanned
+    # as ROMs, even a .gba in there).  A save under another folder than its ROM's is not
+    # that game's: saves/GBA/Golden Sun for the Golden Sun at the top of roms/.
+    for d, f, n in (("saves/GBA", "Kirby & The Amazing Mirror (USA).sav", 131072), ("states/GBA", "Kirby & The Amazing Mirror (USA).st0", 4096),
+                    ("states", "Not a game (USA).gba", 512), ("saves/GB", "Tetris (World) (Rev 1).gb.sav", 8192),
+                    ("saves/GBA", "Golden Sun (USA, Europe).sav", 65536), ("saves/hacks", "Pokemon MonoMyth v1.2.sav", 131072)):
         os.makedirs(os.path.join(g, d), exist_ok=True)
         open(os.path.join(g, d, f), "wb").write(gba("DECOY", "BPEE") if f.endswith(".gba") else b"0" * n)
     # GBAdhoc 5.0.0: saves/ mirrors roms/ (roms/racing/Game.gba -> saves/racing/Game.sav)

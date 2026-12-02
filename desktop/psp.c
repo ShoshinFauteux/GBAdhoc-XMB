@@ -776,14 +776,12 @@ static int has_save(const char *path, const char *sys)
 }
 
 /* ... or in GBAdhoc's saves/ folder (4.6.0-beta.4 and later, 5.0.0): saves/ mirrors roms/, so
- * roms/GBA/hacks/Game.gba saves to saves/GBA/hacks/Game.sav (GBAdhoc's sidecar_dirs.h).  Then
- * saves/<stem>.sav and by system, where a save put there by hand may be. */
+ * roms/GBA/hacks/Game.gba saves to saves/GBA/hacks/Game.sav and nowhere else (GBAdhoc's
+ * sidecar_dirs.h).  A ROM outside roms/ keeps its save beside it (has_save). */
 static int has_save_in(const char *inst, const char *path, const char *sys)
 {
-   static const char *sub[] = { "", "GBA/", "GB/", "GBC/" };
    const char *suf = !strcmp(sys, "GBA") ? ".sav" : !strcmp(sys, "GBC") ? ".gbc.sav" : ".gb.sav";
-   char stem[512], q[1700], roms[1300];
-   size_t i;
+   char q[1700], roms[1300];
    if (!inst[0])
       return 0;
    u_join(roms, sizeof(roms), inst, "roms/");
@@ -799,17 +797,6 @@ static int has_save_in(const char *inst, const char *path, const char *sys)
          if (u_is_file(q))
             return 1;
       }
-   }
-   u_stem(path, stem, sizeof(stem));
-   for (i = 0; i < 4; i++)
-   {
-      snprintf(q, sizeof(q), "%s/saves/%s%s%s", inst, sub[i], stem,
-               !strcmp(sys, "GBA") ? ".sav" : !strcmp(sys, "GBC") ? ".gbc.sav" : ".gb.sav");
-      if (u_is_file(q))
-         return 1;
-      snprintf(q, sizeof(q), "%s/saves/%s%s.sav", inst, sub[i], stem);
-      if (u_is_file(q))
-         return 1;
    }
    return 0;
 }
@@ -1300,6 +1287,26 @@ static int valid_folder(const char *f)
    return 1;
 }
 
+/* A folder the scan listed as an entry: "<name>" or "<category>/<name>" under
+ * PSP/GAME, holding a launch.ini.  The name rule above is for names this app
+ * makes; an entry renamed by hand ("My Game") is still one to update or
+ * remove where it is.  ('~' is the stage's separator: such a name is not taken.) */
+static int entry_folder(const psp_dev *d, const char *f)
+{
+   char dir[1500], ini[1600];
+   const char *sl = strchr(f, '/');
+   size_t i;
+   if (!f[0] || strlen(f) > 240 || f[0] == '/' || f[0] == '.' || strstr(f, "..") || (sl && strchr(sl + 1, '/')) || (sl && !sl[1]))
+      return 0;
+   for (i = 0; f[i]; i++)
+      if ((unsigned char)f[i] < 0x20 || strchr("\\:*?\"<>|~", f[i]))
+         return 0;
+   u_join(dir, sizeof(dir), d->root, "PSP/GAME");
+   u_join(dir, sizeof(dir), dir, f);
+   u_join(ini, sizeof(ini), dir, "launch.ini");
+   return u_is_file(ini);
+}
+
 /* launch.ini's gbadhoc as the PSP opens it: a folder whose name is not ASCII
  * (a category "Émulateurs") in its FAT 8.3 form, as ROMs are (issue #19). */
 static void gbadhoc_for_psp(const psp_dev *d, const char *gb, char *out, size_t cap)
@@ -1412,7 +1419,7 @@ int psp_make(const jv *args, psp_prog cb, void *ctx, sb *out, char *code,
       snprintf(err, cap, "GBAdhoc is not installed on this storage, so an entry would have nothing to open.");
       return -1;
    }
-   if (!valid_folder(folder) || !title[0] || !rom[0])
+   if ((!valid_folder(folder) && !(replace && entry_folder(&d, folder))) || !title[0] || !rom[0])
    {
       strcpy(code, "bad");
       snprintf(err, cap, "An entry needs a title, a ROM and a folder name of letters, digits, - and _.");
@@ -1668,7 +1675,7 @@ int psp_remove(const jv *args, sb *out, char *code, char *err, size_t cap)
       snprintf(err, cap, "The PSP is not connected.");
       return -1;
    }
-   if (!valid_folder(folder))
+   if (!valid_folder(folder) && !entry_folder(&d, folder))
    {
       strcpy(code, "bad");
       snprintf(err, cap, "That is not an entry's folder.");
