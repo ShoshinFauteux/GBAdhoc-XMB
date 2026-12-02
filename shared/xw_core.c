@@ -64,12 +64,29 @@ static int xw_mkdir1(const char *path)
    free(wp);
    return rc == 0 || errno == EEXIST ? 0 : -1;
 }
+static void xw_unlink(const char *path)
+{
+   wchar_t *wp = wide(path);
+   if (wp)
+      _wremove(wp);
+   free(wp);
+}
+static void xw_rmdir(const char *path)
+{
+   wchar_t *wp = wide(path);
+   if (wp)
+      _wrmdir(wp);
+   free(wp);
+}
 #else
+#include <unistd.h>
 #define xw_fopen fopen
 static int xw_mkdir1(const char *path)
 {
    return mkdir(path, 0777) == 0 || errno == EEXIST ? 0 : -1;
 }
+static void xw_unlink(const char *path) { remove(path); }
+static void xw_rmdir(const char *path) { rmdir(path); }
 #endif
 
 int xw_read_file(const char *path, xw_buf *out)
@@ -1098,8 +1115,8 @@ int xw_make_entry(const xw_entry *e, char *made, size_t made_cap, char *err,
                   size_t err_cap)
 {
    xw_buf pbp = { 0, 0 };
-   char folder[512], dir[1024], path[1100], ini[1400];
-   int rc = -1;
+   char folder[512], dir[1024], path[1100], ini[2600];
+   int rc = -1, was_there = 1;
 
    if (!e->title || !e->title[0] || !e->rom || !e->rom[0] || !e->root)
    {
@@ -1153,6 +1170,7 @@ int xw_make_entry(const xw_entry *e, char *made, size_t made_cap, char *err,
                              "(another program, or a category folder). Choose another folder.", folder);
       goto out;
    }
+   was_there = is_dir(dir);
    if (xw_mkdirs(dir) != 0)
    {
       snprintf(err, err_cap, "Cannot create the folder %s", dir);
@@ -1162,17 +1180,31 @@ int xw_make_entry(const xw_entry *e, char *made, size_t made_cap, char *err,
    if (xw_write_file(path, pbp.data, pbp.len) != 0)
    {
       snprintf(err, err_cap, "Cannot write %s", path);
-      goto out;
+      goto undo;
    }
    xw_launch_ini(e, ini, sizeof(ini));
    join(path, sizeof(path), dir, "launch.ini");
    if (xw_write_file(path, ini, strlen(ini)) != 0)
    {
       snprintf(err, err_cap, "Cannot write %s", path);
-      goto out;
+      goto undo;
    }
    snprintf(made, made_cap, "%s", dir);
    rc = 0;
+   goto out;
+undo:
+   /* A new entry that could not be written whole (a full Memory Stick) is
+    * taken away again: a folder with a cut EBOOT.PBP shows as corrupted data
+    * in the XMB and keeps its name from the next try.  An entry that was
+    * there (an update) is left as it is. */
+   if (!was_there)
+   {
+      join(path, sizeof(path), dir, "EBOOT.PBP");
+      xw_unlink(path);
+      join(path, sizeof(path), dir, "launch.ini");
+      xw_unlink(path);
+      xw_rmdir(dir);
+   }
 out:
    xw_buf_free(&pbp);
    return rc;
