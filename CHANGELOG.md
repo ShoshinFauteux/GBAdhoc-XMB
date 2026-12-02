@@ -2,6 +2,42 @@
 
 ## Unreleased (planned 0.3.0-beta.1)
 
+**Checked against GBAdhoc 5.0.0.**
+
+- **Entries start GBAdhoc 5.0.0.** In PPSSPP, an entry started the released 5.0.0, which opened
+  the ROM `launch.ini` names and used its `saves/` folder (a save left beside the ROM, as 4.5.0
+  kept it, was moved to `saves/GBA/hacks/`; another game's was not touched). Also from a
+  Categories Lite folder (`launcher/tests/test_real_gbadhoc.sh` with the 5.0.0 download).
+- **The online host runs GBAdhoc 5.0.0's relay** (`shared/relay`, from tag `v5.0.0`): the same
+  core and wire format as the players' relay. Against the core in 0.2.0-beta.1 it keeps a PSP
+  that is silent for up to 45 s (was 20 s), carries 1000 datagrams and 256 KB a second per player
+  (was 300 and 64 KB), offers a router forward as a third direct path, and tries a direct path
+  when only one side is behind a symmetric NAT.
+- **A PSP in the same house as the PC finds it by itself** (home relay discovery, GBAdhoc
+  5.0.0): the PC answers the PSP's question on the home network, so an ordinary invite code
+  works there even when the router does not loop its public address back. The PC answers once
+  it knows its public address (UPnP).
+- **Windows app: the Save mark** follows GBAdhoc's `saves/` folder for a ROM in any sub-folder
+  (`roms/racing/Game.gba` saves to `saves/racing/Game.sav`); it looked only in `saves/` and
+  `saves/GBA`, `GB`, `GBC`.
+
+**Network reliability (PSP).**
+
+- **Hotspots connect.** The connection that worked last is remembered (`net.ini`) and tried
+  first, each connection gets 30 s and up to three attempts, and the firmware's own error code
+  is shown and logged (such as `80410A0B`, a timeout).
+- **Art downloads retry.** Four tries with growing waits, a cut-off download resumed where it
+  stopped, the GitHub mirror when thumbnails.libretro.com fails, and a message that names the
+  step and code (*Hero art failed: TLS ... after 4 tries*) with *Try again*. A network failure
+  is no longer remembered as "no art".
+- **A name lookup that hangs is stopped.** After 5 s the app asks the connection's DNS servers
+  itself, and a batch looks each host up once. Every attempt has an overall time limit.
+- **XMB Net Test** (`./build.sh netdiag`, a separate EBOOT): a one-time Wi-Fi measurement for
+  art downloads. It writes only its own log.
+- Tests in PPSSPP against a fault-injecting server: cut downloads with and without resume, 503
+  and 429 answers, a stalled answer, a dead mirror, everything down, a name that does not
+  resolve, a hung lookup.
+
 **GBAdhoc in a Categories Lite folder ([#1](https://github.com/ShoshinFauteux/GBAdhoc-XMB/issues/1)).**
 With GBAdhoc in `PSP/GAME/CAT_Emulators/GBAdhoc`, neither app found it. Both apps and every entry
 now look in `PSP/GAME` and one folder down, in the category folders, as Categories Lite uses them.

@@ -52,7 +52,7 @@ ROMs are never copied.**
 
 > **This is a pre-release, 0.2.0 beta 1.** It works on a real PSP Go, and there is more to do
 > before 1.0: see [Pre-release: more work before 1.0](#pre-release-more-work-before-10).
-> Entries need **GBAdhoc 4.6.0-beta.4 or later**, which added the launch mode they start. Beta 4 is in testing and will be published on the [GBAdhoc releases page](https://github.com/ShoshinFauteux/GBAdhoc/releases) shortly; until then entries cannot start a game.
+> Entries need **GBAdhoc 4.6.0-beta.4 or later**, which added the launch mode they start. GBAdhoc 5.0.0, the current release, is on the [GBAdhoc releases page](https://github.com/ShoshinFauteux/GBAdhoc/releases).
 
 <br>
 
