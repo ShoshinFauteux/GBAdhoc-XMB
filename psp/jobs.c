@@ -1543,6 +1543,10 @@ static void run_task(void)
    case TASK_BATCH_MAKE:
    case TASK_BATCH_ART:
    {
+      /* Two games in a row whose lookups ended in a network failure: the
+       * rest would fail the same way, after minutes of retries each (DNS
+       * down behind a connected Wi-Fi).  The batch stops and says why. */
+      int net_fails = 0;
       for (i = 0; i < g_task.nitems; i++)
       {
          batch_item *it = &g_task.items[i];
@@ -1562,11 +1566,28 @@ static void run_task(void)
             it->st = BI_PEND;
             snprintf(it->msg, sizeof(it->msg), "Getting art\xE2\x80\xA6");
             r = do_fetch(it->game, 1, &nb, &he);
+            net_fails = r == RES_FAIL && g_fetch_net ? net_fails + 1 : 0;
+            if (net_fails >= 2)
+            {
+               it->st = BI_BAD;
+               snprintf(it->msg, sizeof(it->msg), "Failed: %s", g_fetch_why);
+               g_task.cancel = 1;
+               g_task.result = RES_FAIL;
+               lock_take(&g_lock);
+               snprintf(g_task.msg, sizeof(g_task.msg), "Stopped: the network keeps failing (%s). Check the connection and run it again; what was found is kept.",
+                        g_fetch_why);
+               lock_give(&g_lock);
+               LOG("batch stopped: 2 lookups in a row failed on the network (%s)", g_fetch_why);
+               continue;
+            }
             if (kind == TASK_BATCH_ART)
             {
                it->st = r == RES_OK ? BI_OK : r == RES_NOTFOUND ? BI_WARN : BI_BAD;
-               if (r == RES_OK)
-                  snprintf(it->msg, sizeof(it->msg), "%d box art \xC2\xB7 %s", nb, he ? "hero" : "no hero");
+               if (r == RES_OK && g_fetch_had == 3)
+                  snprintf(it->msg, sizeof(it->msg), "GBAdhoc has both");
+               else if (r == RES_OK)
+                  snprintf(it->msg, sizeof(it->msg), "%s \xC2\xB7 %s", g_fetch_had & 1 ? "has box art" : nb ? "box art" : "no box art",
+                           g_fetch_had & 2 ? "has hero" : he ? "hero" : "no hero");
                else
                   if (r == RES_FAIL)
                   snprintf(it->msg, sizeof(it->msg), "Failed: %s", g_fetch_why);
@@ -1608,7 +1629,7 @@ static void run_task(void)
          }
       }
       g_task.cur = g_task.nitems;
-      if (g_task.result != RES_NOSPACE)
+      if (g_task.result != RES_NOSPACE && g_task.result != RES_FAIL)
          g_task.result = RES_OK;
       break;
    }
