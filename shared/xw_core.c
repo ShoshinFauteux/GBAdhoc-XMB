@@ -492,6 +492,171 @@ int xw_image_png(const char *path, int w, int h, int cover, xw_buf *png)
    return 0;
 }
 
+
+/* ---- .565 (xw_core.h) ---------------------------------------------------- */
+
+int xw_565_info(const unsigned char *d, size_t n, int *w, int *h, int *stride)
+{
+   int fw, fh, fs;
+   if (n < XW_565_HDR || memcmp(d, "565R", 4) != 0)
+      return -1;
+   fw = d[4] | d[5] << 8;
+   fh = d[6] | d[7] << 8;
+   fs = d[8] | d[9] << 8;
+   if (fw <= 0 || fh <= 0 || fs < fw || fs > 512 || fh > 512 ||
+       n != XW_565_HDR + (size_t)fs * fh * 2)
+      return -1;
+   if (w) *w = fw;
+   if (h) *h = fh;
+   if (stride) *stride = fs;
+   return 0;
+}
+
+int xw_565_from_rgba(const unsigned char *rgba, int w, int h, int stride, xw_buf *out)
+{
+   /* raw565.py: t = bayer - 8; r and b get t >> 1, g gets t >> 2 (floored) */
+   static const signed char bayer[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
+   unsigned char *o;
+   int x, y;
+   out->data = NULL;
+   out->len = 0;
+   if (w <= 0 || h <= 0 || stride < w || stride > 512 || h > 512)
+      return -1;
+   o = (unsigned char *)calloc(XW_565_HDR + (size_t)stride * h * 2, 1);
+   if (!o)
+      return -1;
+   memcpy(o, "565R", 4);
+   o[4] = (unsigned char)w; o[5] = (unsigned char)(w >> 8);
+   o[6] = (unsigned char)h; o[7] = (unsigned char)(h >> 8);
+   o[8] = (unsigned char)stride; o[9] = (unsigned char)(stride >> 8);
+   o[10] = 1;                                  /* dithered */
+   for (y = 0; y < h; y++)
+   {
+      unsigned char *row = o + XW_565_HDR + (size_t)y * stride * 2;
+      const unsigned char *s = rgba + (size_t)y * w * 4;
+      for (x = 0; x < w; x++, s += 4)
+      {
+         int t = bayer[y & 3][x & 3] - 8;
+         int t1 = t < 0 ? (t - 1) / 2 : t / 2, t2 = t < 0 ? (t - 3) / 4 : t / 4;
+         int a = s[3], r = s[0], g = s[1], b = s[2];
+         unsigned v;
+         if (a != 255)
+         {
+            r = (r * a + 127) / 255;
+            g = (g * a + 127) / 255;
+            b = (b * a + 127) / 255;
+         }
+         r += t1; g += t2; b += t1;
+         if (r < 0) r = 0; else if (r > 255) r = 255;
+         if (g < 0) g = 0; else if (g > 255) g = 255;
+         if (b < 0) b = 0; else if (b > 255) b = 255;
+         v = (unsigned)(r >> 3) | (unsigned)(g >> 2) << 5 | (unsigned)(b >> 3) << 11;
+         row[x * 2] = (unsigned char)v;
+         row[x * 2 + 1] = (unsigned char)(v >> 8);
+      }
+   }
+   out->data = o;
+   out->len = XW_565_HDR + (size_t)stride * h * 2;
+   return 0;
+}
+
+int xw_565_to_rgba(const unsigned char *d, size_t n, unsigned char *rgba)
+{
+   int w, h, stride, x, y;
+   if (xw_565_info(d, n, &w, &h, &stride) != 0)
+      return -1;
+   for (y = 0; y < h; y++)
+   {
+      const unsigned char *row = d + XW_565_HDR + (size_t)y * stride * 2;
+      unsigned char *o = rgba + (size_t)y * w * 4;
+      for (x = 0; x < w; x++, o += 4)
+      {
+         unsigned v = row[x * 2] | (unsigned)row[x * 2 + 1] << 8;
+         unsigned r = v & 31, g = v >> 5 & 63, b = v >> 11 & 31;
+         o[0] = (unsigned char)(r << 3 | r >> 2);
+         o[1] = (unsigned char)(g << 2 | g >> 4);
+         o[2] = (unsigned char)(b << 3 | b >> 2);
+         o[3] = 255;
+      }
+   }
+   return 0;
+}
+
+int xw_is_image(const unsigned char *d, size_t n)
+{
+   if (n >= 24 && memcmp(d, "\x89PNG\r\n\x1a\n", 8) == 0)
+      return 1;
+   if (n >= 4 && d[0] == 0xFF && d[1] == 0xD8 && d[2] == 0xFF)
+      return 1;
+   if (n >= 26 && d[0] == 'B' && d[1] == 'M')
+      return 1;
+   return xw_565_info(d, n, NULL, NULL, NULL) == 0;
+}
+
+int xw_image_565(const char *path, int hero, xw_buf *out)
+{
+   xw_buf file;
+   unsigned char *src, *dst;
+   int sw, sh, comp, x, y, dw, dh, w, h, ox, oy, stride = hero ? XW_565_HERO_STRIDE : XW_565_BOX, rc;
+   double scale;
+   out->data = NULL;
+   out->len = 0;
+   if (xw_read_file(path, &file) != 0)
+      return -1;
+   if (xw_565_info(file.data, file.len, &sw, &sh, &comp) == 0)
+   {
+      if (comp == stride && (hero ? sw == XW_565_HERO_W && sh == XW_565_HERO_H : sw <= XW_565_BOX && sh <= XW_565_BOX))
+      {
+         *out = file;
+         return 0;
+      }
+      src = (unsigned char *)malloc((size_t)sw * sh * 4);
+      if (src)
+         xw_565_to_rgba(file.data, file.len, src);
+   }
+   else
+      src = stbi_load_from_memory(file.data, (int)file.len, &sw, &sh, &comp, 4);
+   xw_buf_free(&file);
+   if (!src || sw <= 0 || sh <= 0)
+      return -2;
+   if (hero)
+   {
+      w = XW_565_HERO_W;
+      h = XW_565_HERO_H;
+      scale = (double)w / sw > (double)h / sh ? (double)w / sw : (double)h / sh;
+   }
+   else
+   {
+      scale = (double)XW_565_BOX / sw < (double)XW_565_BOX / sh ? (double)XW_565_BOX / sw : (double)XW_565_BOX / sh;
+      w = (int)(sw * scale + 0.5);
+      h = (int)(sh * scale + 0.5);
+      if (w < 1) w = 1;
+      if (h < 1) h = 1;
+      if (w > XW_565_BOX) w = XW_565_BOX;
+      if (h > XW_565_BOX) h = XW_565_BOX;
+   }
+   dw = (int)(sw * scale + 0.5);
+   dh = (int)(sh * scale + 0.5);
+   if (dw < w) dw = w;
+   if (dh < h) dh = h;
+   ox = (w - dw) / 2;            /* zero or negative: the crop of a cover */
+   oy = (h - dh) / 2;
+   dst = (unsigned char *)calloc((size_t)w * h, 4);
+   if (!dst)
+   {
+      free(src);
+      return -1;
+   }
+   for (y = 0; y < h; y++)
+      for (x = 0; x < w; x++)
+         sample(src, sw, sh, (x - ox) / scale, (y - oy) / scale, (x - ox + 1) / scale, (y - oy + 1) / scale,
+                dst + ((size_t)y * w + x) * 4);
+   free(src);
+   rc = xw_565_from_rgba(dst, w, h, stride, out);
+   free(dst);
+   return rc;
+}
+
 /* ---- the entry ---------------------------------------------------------- */
 
 void xw_folder_from_title(const char *title, char *out, size_t cap)
@@ -774,23 +939,36 @@ void xw_title_from_rom(const char *rom_rel, char *out, size_t cap)
 void xw_default_art(const char *install, const char *rom_rel, char *hero,
                     size_t hero_cap, char *box, size_t box_cap)
 {
-   static const char *ext[] = { "png", "bmp", "jpg", "jpeg" };
+   /* a picture file before the .565 beside it: GBAdhoc writes a .565 next to
+    * any picture it has shown, and the picture is the sharper source here */
+   static const char *ext[] = { "png", "jpg", "jpeg", "bmp", "565" };
    char stem[512], p[1200];
    size_t i;
    xw_title_from_rom(rom_rel, stem, sizeof(stem));
    hero[0] = box[0] = '\0';
-   snprintf(p, sizeof(p), "%s/hero/%s.png", install, stem);
-   if (exists(p))
-      snprintf(hero, hero_cap, "%s", p);
-   for (i = 0; i < sizeof(ext) / sizeof(ext[0]); i++)
+   for (i = 0; i < sizeof(ext) / sizeof(ext[0]) && !hero[0]; i++)
+   {
+      snprintf(p, sizeof(p), "%s/hero/%s.%s", install, stem, ext[i]);
+      if (exists(p))
+         snprintf(hero, hero_cap, "%s", p);
+   }
+   for (i = 0; i < sizeof(ext) / sizeof(ext[0]) && !box[0]; i++)
    {
       snprintf(p, sizeof(p), "%s/boxart/%s.%s", install, stem, ext[i]);
       if (exists(p))
-      {
          snprintf(box, box_cap, "%s", p);
-         break;
-      }
    }
+}
+
+int xw_art_taken(const char *install, const char *dir, const char *stem)
+{
+   static const char *ext[] = { "565", "png", "jpg", "jpeg", "bmp" };
+   char p[1200];
+   size_t i;
+   for (i = 0; i < sizeof(ext) / sizeof(ext[0]); i++)
+      if (snprintf(p, sizeof(p), "%s/%s/%s.%s", install, dir, stem, ext[i]) < (int)sizeof(p) && exists(p))
+         return 1;
+   return 0;
 }
 
 int xw_png_size(const unsigned char *png, size_t len, int *w, int *h)

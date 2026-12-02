@@ -48,6 +48,35 @@ int xw_sfo_get_string(const unsigned char *sfo, size_t len, const char *key,
  * transparent margins.  0 = ok. */
 int xw_image_png(const char *path, int w, int h, int cover, xw_buf *png);
 
+/* ---- .565: GBAdhoc's own art file (GBAdhoc 5.0.0, psp/ui_psp.c art_load_565) ----
+ * The texture as the PSP's GE samples it, so GBAdhoc loads it with one read
+ * and tries it before png/jpg/bmp:
+ *    0  4  '565R'      4  2  width      6  2  height      8  2  stride (texels a row)
+ *   10  2  flags (bit 0: dithered)     12  4  0          16 ..  stride * height u16, LE,
+ *   R in the low bits: (r>>3) | (g>>2)<<5 | (b>>3)<<11
+ * A hero is 480x272 at stride 512 (GBAdhoc's 512x512 hero texture: one read).
+ * Box art is at most 128x128 at stride 128: GBAdhoc 5.0.0's list refuses a
+ * .565 taller than its 128-texel stride, though its box is 128x176.
+ * The 4x4 ordered dither is GBAdhoc's tools/heroforge/raw565.py, bit for bit
+ * (shared/tests/test_565.c). */
+#define XW_565_HDR 16
+enum { XW_565_HERO_W = 480, XW_565_HERO_H = 272, XW_565_HERO_STRIDE = 512, XW_565_BOX = 128 };
+/* 0 = a whole, valid .565; fills w, h, stride */
+int xw_565_info(const unsigned char *d, size_t n, int *w, int *h, int *stride);
+/* RGBA8888 rows of w pixels (transparency goes to black) -> a .565 file */
+int xw_565_from_rgba(const unsigned char *rgba, int w, int h, int stride, xw_buf *out);
+/* a .565 file -> w*h RGBA8888 (opaque); `rgba` holds w*h*4 bytes */
+int xw_565_to_rgba(const unsigned char *d, size_t n, unsigned char *rgba);
+/* Any image stb_image reads, or a .565: `hero` 1 = covered into 480x272, stride
+ * 512; 0 = fitted inside 128x128 (no margins: the file is as big as the
+ * picture), stride 128.  A .565 of that shape already comes back as it is. */
+int xw_image_565(const char *path, int hero, xw_buf *out);
+/* An image file's first bytes are a PNG's, a JPEG's, a BMP's or a .565's */
+int xw_is_image(const unsigned char *d, size_t n);
+/* GBAdhoc's art slot for a ROM stem is taken: any of <install>/<dir>/<stem>.
+ * 565, png, jpg, jpeg or bmp is there (GBAdhoc's own list of names). */
+int xw_art_taken(const char *install, const char *dir, const char *stem);
+
 /* A folder name from a title: letters, digits, space, - and _, at most 32. */
 void xw_folder_from_title(const char *title, char *out, size_t cap);
 

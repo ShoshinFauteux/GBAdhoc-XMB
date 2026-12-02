@@ -11,7 +11,11 @@
  *   --gbadhoc DIR    GBAdhoc's folder (default: inferred, or PSP/GAME/GBAdhoc)
  *   --folder NAME    the entry's folder under PSP/GAME, or CATEGORY/NAME in a
  *                    Categories Lite category (default: from the title)
- *   --template PBP   the launcher EBOOT.PBP (default: the one built in) */
+ *   --template PBP   the launcher EBOOT.PBP (default: the one built in)
+ *
+ *   xmbwrap --to565 hero|box IMG OUT.565
+ *                    GBAdhoc's own art file from any picture: a hero covers
+ *                    480x272, box art is fitted inside 128x128 (xw_core.h) */
 #include "xw_core.h"
 #include <stdio.h>
 #include <string.h>
@@ -26,7 +30,8 @@ static void usage(void)
       "usage: xmbwrap --rom-file <card>/PSP/GAME/[<category>/]<GBAdhoc>/roms/<game> [options]\n"
       "       xmbwrap --root <card> --rom <game relative to roms/> [options]\n"
       "  --title T  --icon IMG  --background IMG  --no-art\n"
-      "  --gbadhoc PSP/GAME/GBAdhoc  --folder [CATEGORY/]NAME  --template EBOOT.PBP\n");
+      "  --gbadhoc PSP/GAME/GBAdhoc  --folder [CATEGORY/]NAME  --template EBOOT.PBP\n"
+      "       xmbwrap --to565 hero|box <picture> <out.565>\n");
 }
 
 static int run(int argc, char **argv);
@@ -68,6 +73,20 @@ static int run(int argc, char **argv)
    xw_buf tb = { 0, 0 };
    xw_entry e;
 
+   if (argc == 5 && !strcmp(argv[1], "--to565") && (!strcmp(argv[2], "hero") || !strcmp(argv[2], "box")))
+   {
+      xw_buf o;
+      if (xw_image_565(argv[3], argv[2][0] == 'h', &o) != 0)
+      {
+         fprintf(stderr, "xmbwrap: %s is not a picture this can read\n", argv[3]);
+         return 1;
+      }
+      i = xw_write_file(argv[4], o.data, o.len);
+      xw_buf_free(&o);
+      if (i != 0)
+         fprintf(stderr, "xmbwrap: could not write %s\n", argv[4]);
+      return i != 0;
+   }
    for (i = 1; i < argc; i++)
    {
       const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;

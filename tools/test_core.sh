@@ -123,6 +123,9 @@ cat > "$W/card-expect.json" <<'EOF'
 EOF
 python3 "$HERE/check_entry.py" --card "$TPL" "$CARD" "$W/card-expect.json" || rc=1
 
+echo "== .565 art files: the dither of GBAdhoc's raw565.py, bit for bit"
+python3 -I "$HERE/test_565.py" "$W/xmbwrap" "$W/t565" || rc=1
+
 echo "== xw_match (No-Intro recognition) and the PSP build of xw_core/xw_match"
 gcc -O2 -Wall -Wextra -I"$TREE/shared" -o "$W/test_match" "$TREE/shared/tests/test_match.c" "$TREE/shared/xw_match.c" && "$W/test_match" || rc=1
 docker run --rm -v "$TREE/shared":/x -w /x pspdev/pspdev sh -c \
