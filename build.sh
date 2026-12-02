@@ -31,9 +31,13 @@ docker run --rm -v "$MNT":/build -w /build/launcher pspdev/pspdev make
 # The PSP app embeds the launcher as a committed header; say so if it is stale.
 PY=python3; for c in python3 python py; do "$c" -c "" </dev/null >/dev/null 2>&1 && { PY=$c; break; }; done
 # $MNT: with MSYS_NO_PATHCONV=1 a Windows python cannot open Git Bash's /c/... paths
+# A stale header made the PSP app write one launcher and the Windows app (which embeds
+# launcher/EBOOT.PBP as it builds) another: it is regenerated here, never only reported.
 if ! $PY "$MNT/tools/check_launcher_header.py" "$MNT/launcher/EBOOT.PBP" "$MNT/psp/gen/launcher_pbp.h"; then
-  echo "note: psp/gen/launcher_pbp.h differs from launcher/EBOOT.PBP;"
-  echo "      run 'python tools/embed_launcher.py' in psp/ and commit it"
+  $PY "$MNT/psp/tools/embed_launcher.py" || { echo "FAIL: psp/gen/launcher_pbp.h could not be regenerated"; exit 1; }
+  $PY "$MNT/tools/check_launcher_header.py" "$MNT/launcher/EBOOT.PBP" "$MNT/psp/gen/launcher_pbp.h"     || { echo "FAIL: psp/gen/launcher_pbp.h still differs from launcher/EBOOT.PBP"; exit 1; }
+  echo "note: psp/gen/launcher_pbp.h was regenerated from launcher/EBOOT.PBP (launcher/main.c or the"
+  echo "      toolchain changed): both apps now embed the same launcher. Commit the header."
 fi
 
 if [ "$what" = all ] || [ "$what" = psp ]; then
