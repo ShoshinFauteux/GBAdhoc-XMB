@@ -468,9 +468,11 @@ static int s_fat_layout;
 
 static int rom_sys(const char *name)
 {
-   if (ends_with_i(name, ".gba") || ends_with_i(name, ".agb")) return SYS_GBA;
-   if (ends_with_i(name, ".gbc") || ends_with_i(name, ".cgb")) return SYS_GBC;
-   if (ends_with_i(name, ".gb") || ends_with_i(name, ".sgb")) return SYS_GB;
+   /* GBAdhoc's own three (its list shows no others, and its launch mode
+    * runs anything that is not .gb or .gbc as a GBA game) */
+   if (ends_with_i(name, ".gba")) return SYS_GBA;
+   if (ends_with_i(name, ".gbc")) return SYS_GBC;
+   if (ends_with_i(name, ".gb")) return SYS_GB;
    return -1;
 }
 

@@ -1112,6 +1112,8 @@ static void act_do_remove(int gi)
    g_o.kind = O_TASK;
    g_o.t0 = now_s();
    g_o.game = gi;
+   /* an entry whose ROM is gone has a stand-in row, which goes with it */
+   g_o.mode = strcmp(g_games[gi].folder, "not found") == 0;
    jobs_remove(gi);
 }
 
@@ -2512,9 +2514,12 @@ static void draw_overlay(void)
       }
       if (g_o.kind == O_TASK && done)
       {
-         int ok = g_task.result == RES_OK;
+         int ok = g_task.result == RES_OK, gone = g_o.mode;
          close_overlay();
          jobs_ack();
+         /* its row is gone (or is another game's now): back to the list */
+         while (ok && gone && g_nv > 1 && cur()->kind != V_HOME)
+            pop();
          toast(ok ? "Entry removed" : "Could not remove the entry", ok ? TOAST_OK : TOAST_BAD);
       }
       if (g_o.kind == O_FETCH && done && g_task.result == RES_OK && g_o.done_at == 0)
