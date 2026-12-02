@@ -151,12 +151,14 @@ Something not working? See the [FAQ and troubleshooting](#faq-and-troubleshootin
 - **Recognises your games by name** against about 9,300 names built into the app (No-Intro titles and GBAdhoc-heroart's), so
   recognition works offline. ROM hacks with their own hero art are recognised too.
 - **Fetches art over Wi-Fi:** box art from libretro-thumbnails, in the region you prefer, and
-  hero art from GBAdhoc-heroart, over TLS. Art is downloaded once and kept in GBAdhoc's own
-  `boxart` and `hero` folders, where GBAdhoc uses it too. Art GBAdhoc already has is used first.
+  hero art from GBAdhoc-heroart, over TLS. Art is downloaded once and goes straight into
+  GBAdhoc's own `boxart` and `hero` folders, so GBAdhoc shows it too, with or without entries.
+  Art GBAdhoc already has is used first, and never replaced.
 - **Makes, updates and removes entries**, one at a time, for the games you mark, or all at once.
   An entry whose ROM has moved is found and can be fixed with one button.
 - **Composes the icon** from the hero and the box art, uses the box art alone, or draws a title
-  card for a game with no art yet. Your own pictures work too.
+  card for a game with no art yet. Your own pictures work too, from the PSP's `PICTURE`
+  folders: pick one as a game's hero or box art, and GBAdhoc shows it as that game's art as well.
 - **Previews the XMB** for each game before it writes anything.
 - **Uses the PSP's own network settings** and works offline: without Wi-Fi you can still make
   entries with the art already on the stick.

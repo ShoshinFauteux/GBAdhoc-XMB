@@ -2,6 +2,59 @@
 
 ## Unreleased (planned 0.3.0-beta.1)
 
+**Art you get in the app shows in GBAdhoc, and arrives faster.**
+
+- **Art goes into GBAdhoc's folders when it is fetched**, in both apps, for one game or a
+  batch. It was copied there only when an entry was made, so art fetched with *Get art* never
+  showed in GBAdhoc. It is written as `<ROM name>.565` in `hero/` and `boxart/`, the file
+  GBAdhoc 5.0.0 loads first: the picture already in the PSP's own format (a hero 480x272, box
+  art inside 128x128, dithered). Only into an empty slot; a picture that is there is kept.
+  Running *Get art* again on a game whose art is in the app's cache puts it there with no
+  download.
+- **The PSP app downloads art ready-made.** It asked for each hero's 1.3 MB master and resized
+  it itself. It now asks GBAdhoc-heroart's `psp/` folder: the hero as a `.565` or as a 480x272
+  PNG (published, about a seventh of the bytes, nothing to resize), box art as a `.565` of at
+  most 33 KB, and only for a title that is in neither the picture as before. A batch does not
+  download again what GBAdhoc already has.
+- **Use your own picture (both apps).** Pick a picture as a game's hero or box art and it also
+  becomes GBAdhoc's art for that game, resized, cropped and dithered to a `.565`. On the PSP
+  the picker lists the pictures in `PICTURE` and the folders in it, on the Memory Stick and a
+  PSP Go's internal storage (where the PSP's browser saves them); PNG, JPEG and BMP up to
+  960x640. On Windows, any picture file. A picture GBAdhoc already has is replaced only after
+  asking.
+- **Only a picture is kept.** A network that answers every request with its own sign-in page
+  (a hotel, a cafe) had that page saved as box art, which was never fetched again. Such an
+  answer is now a network failure, the HTTPS mirror is asked, and a page an earlier version
+  kept is removed.
+- **A batch stops when the network keeps failing**: after two games in a row, with the step
+  that failed, instead of waiting out every retry for every game.
+- New setting on the PSP, on by default: *Put art in GBAdhoc's folders*.
+
+**A game whose name has an accent starts from its entry with the same save as from GBAdhoc's
+list.** The Windows app wrote such a ROM's whole path in FAT 8.3 names
+(`GAMEBO~1/POKMON~1.GBA`); GBAdhoc keeps the save under the name its own list opens the ROM
+by, which can be the long one, so the entry had a save of its own, and the PSP app showed the
+entry as *ROM missing*. `launch.ini` now has the long path, and the 8.3 one beside it
+(`rom8`); the launcher looks the ROM up in its folder on the PSP and starts it under the name
+GBAdhoc's list uses. Entries made by 0.2.0-beta.1 keep working as they did; *Update entry*
+gives them the new launcher.
+
+**Two PSPs (Windows app).** A queue interrupted on one PSP could be resumed onto another one
+that took its drive letter. Each PSP storage now carries an id of its own
+(`PSP/COMMON/GBAdhocXMB/id.txt`, written once): a queue resumes only on the PSP it was started
+on, on whichever letter it comes back, and another PSP is told the queue is not its own. With
+two PSPs connected, the rail lists both, marks the one shown, and shows one plugged in later.
+
+**Smaller fixes.**
+
+- Windows app: the *Save* mark looks where GBAdhoc 5.0.0 keeps the save (`saves/`, mirroring
+  `roms/`) and nowhere else; an entry in a folder renamed by hand can be updated and removed.
+- PSP app: after removing an entry whose ROM is gone, the page no longer shows another game;
+  `.agb`, `.cgb` and `.sgb` files are no longer listed (GBAdhoc does not run them as what they
+  are); a new entry that cannot be written whole (a full Memory Stick) leaves no broken folder.
+- `build.sh` regenerates the launcher the PSP app embeds when it is out of date, so both apps
+  always write the same launcher.
+
 **Checked against GBAdhoc 5.0.0.**
 
 - **Entries start GBAdhoc 5.0.0.** In PPSSPP, an entry started the released 5.0.0, which opened

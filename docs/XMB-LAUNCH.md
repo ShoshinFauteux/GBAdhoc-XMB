@@ -32,8 +32,19 @@ gbadhoc = PSP/GAME/GBAdhoc
 ```
 
 - `rom`: relative to GBAdhoc's `roms` folder (subfolders allowed, such as `GBA/` or `hacks/`),
-  or an absolute `dev:/` path. A name with non-ASCII characters is written in its FAT 8.3 form,
-  which the firmware always opens (the makers read it off the card; GBAdhoc's list does the same).
+  or an absolute `dev:/` path. Always the long names.
+- `rom8` (only when a part of `rom` is not ASCII, such as `Pokémon`): the same path in FAT 8.3
+  names, `GAMEBO~1/POKMON~1.GBA`. The Windows app reads them off the card.
+- **The name the game is started under is settled by the launcher, on the PSP**
+  (`shared/rom_resolve.h`). GBAdhoc keys a game's save, states and art on the path its own
+  list opens the ROM by: each folder by the name the firmware lists it under, and the file by
+  its long name when the firmware can open that, else by its 8.3 name. Which one it is for a
+  name that is not ASCII depends on the PSP's firmware, so no maker can know it. The launcher
+  finds each part of `rom` (or `rom8`) in its folder's own listing, by its long name or its
+  8.3 alias, and passes GBAdhoc the path the list would use. So an entry starts the same game
+  as the list, with the same save, whichever app made it. Entries made by 0.2.0-beta.1 have
+  8.3 names in `rom` and the old launcher, which passes them on as they are: *Update entry*
+  gives them the new launcher.
 - `gbadhoc`: GBAdhoc's folder, `PSP/GAME/GBAdhoc` or `PSP/GAME/<category>/GBAdhoc`. A bare
   `PSP/GAME/...` is looked for on the entry's own device first, then on the other one (ms0: and
   ef0:), so an entry on a PSP Go's internal storage can start a GBAdhoc on its Memory Stick and
@@ -89,13 +100,43 @@ harm: launching goes by path.
 All three write entries through the same code, `shared/xw_core.c`, so an entry is the same
 bytes whichever one made it.
 
+### Art in GBAdhoc's own folders
+
+GBAdhoc 5.0.0 shows `<GBAdhoc>/hero/<ROM stem>.565` and `boxart/<ROM stem>.565` (then `.png`,
+`.jpg`, `.jpeg`, `.bmp`); the stem is the ROM's file name without its extension. A `.565` is
+the texture as the PSP samples it (16-byte header, RGB565 rows at the texture's stride): one
+read, nothing to decode. Both apps write that file (`shared/xw_core.h`, `xw_565_from_rgba`:
+the 4x4 ordered dither of GBAdhoc's `tools/heroforge/raw565.py`, bit for bit):
+
+- a hero is 480x272 at stride 512;
+- box art is fitted inside 128x128 at stride 128. GBAdhoc 5.0.0's list holds box art in a
+  128-texel-wide texture and refuses a `.565` taller than that stride, though its box is
+  128x176, so a tall cover is 91x128, not 126x176.
+
+Art goes there **when it is fetched**, for one game or a batch, so GBAdhoc shows it with or
+without entries, and when the owner picks a picture of their own for a game. Only into an
+empty slot: a picture that is there (any of the five extensions) is never replaced, except
+when the owner picks their own picture and says yes to replacing. The file is written under
+another name and renamed (a rename onto a file fails on the PSP).
+
+The PSP app downloads the art ready-made from
+[GBAdhoc-heroart](https://github.com/ShoshinFauteux/GBAdhoc-heroart)'s `psp/` folder:
+`psp/hero/<name>.565`, else `psp/<name>.png` (480x272), else the full-size master, which it
+resizes itself; box art from `psp/boxart/<system>/<name>.565`, else the picture from
+libretro-thumbnails. The Windows app converts what it downloads itself.
+
+One limit: the Windows app names art by the ROM's long name. Where a PSP's firmware opens a
+name that is not ASCII only by its 8.3 name, GBAdhoc looks for art under that 8.3 name, and
+finds art for such a game only when the PSP app fetched it (it knows the name).
+
 ### On the PSP (`psp/`)
 
 A standalone EBOOT. It finds GBAdhoc on the Memory Stick or the Go's internal storage, in
 `PSP/GAME` or a category folder, scans its
 `roms` folder (and any folders added in Settings), recognises each ROM by its No-Intro name,
-fetches box art (libretro-thumbnails) and hero art (GBAdhoc-heroart) over Wi-Fi with TLS
-(mbedTLS), and makes, updates and removes entries. The names it recognises are baked into the
+fetches box art and hero art over Wi-Fi with TLS (mbedTLS), uses the owner's own pictures from
+`PICTURE` and the folders in it (the Memory Stick's and a PSP Go's internal storage's), and
+makes, updates and removes entries. The names it recognises are baked into the
 EBOOT (`psp/gen/xmb_names.h`, titles only), so recognition works offline.
 
 ### On Windows (`desktop/`)
@@ -117,6 +158,13 @@ and makes, updates and removes entries one at a time or as a queue.
   finishes it in the same category. The stage is on the entry's own storage, for that one
   rename: an update of an entry on a PSP Go's other storage, which has no GBAdhoc folder, is
   staged in `PSP/xmb/` there, removed again once empty.
+- **Which PSP it is.** A drive letter is not an identity: with two PSPs, the second gets the
+  first one's letter when the first is unplugged. Each storage carries an id of its own, 16
+  random hex digits in `PSP/COMMON/GBAdhocXMB/id.txt`, written the first time the app sees it
+  (a PSP Go's two storages each have one). The storage shown, and a queue, go by that id: an
+  interrupted queue resumes only on the PSP it was started on, on whichever letter it comes
+  back; another PSP is told the queue is not its own. With two PSPs connected the rail lists
+  both and marks the one shown.
 - The PSP app's `custom` folder is found where the app is: `PSP/GAME/GBAdhocXMB`, or a folder
   of that name, or titled *GBAdhoc XMB*, in a category folder.
 - Lists and art are cached in `%LOCALAPPDATA%\GBAdhoc XMB`; GitHub's API is asked a few times a
@@ -168,9 +216,33 @@ Any PNG, JPEG or BMP works as art; the icon is fitted into 144x80 and the backgr
   too, an entry inside a game folder never found), GBAdhoc moved after an entry was made, none at
   all, and a PSP Go (the app built with `shared/tests/psp_go_sim.h`): GBAdhoc in a category on
   ef0:, entries on both storages made, updated and removed where they are.
-  screenshots.
+- `psp/tools/test_art.sh` (the same tools; the app built with `XMB_NETTEST=1` against
+  `psp/tools/artserver.py`, a local server that plays the art hosts and their faults): the
+  ready-made `.565` pack, the published 480x272 hero PNGs, no pack, a picture GBAdhoc already
+  has (kept), the setting off, a network's sign-in page instead of a picture, cut downloads,
+  503 and 429 answers, a stalled answer, every host down, a batch that stops after two failed
+  games, and the owner's own picture as hero and box art. `tools/check_565.py` holds GBAdhoc
+  5.0.0's own loader tests for a `.565`.
+- `shared/tests/test_resolve.c` (host, run by `tools/test_core.sh`): the ROM-name rule on a
+  model card listed by four model firmwares; the result must equal what GBAdhoc 5.0.0's own
+  scan gives. `launcher/tests/test_launch.sh` runs the launcher with such names in PPSSPP,
+  which opens every long name and reports no 8.3 names: the 8.3 side needs a PSP (below).
 - `make XMB_LABTEST=1` in `psp/` (never a release; `psp/labtest.c`): the PSP app as a GBAdhoc Lab task on the
   test rig's consoles -- boot and scan, Wi-Fi, art, making entries, an entry launched into GBAdhoc -- with every step's
   memory and each entry's files checked. A release build is byte-identical with or without it.
+- On hardware, a ROM whose name is not ASCII (it settles which name this PSP's firmware
+  opens, and that an entry and the list share one save):
+  1. On the PC copy any GBA ROM twice into `PSP\GAME\GBAdhoc\roms\GBA\`, as `Pokémon Rojo.gba`
+     and `Pokémon Verde.gba`.
+  2. On the PSP start GBAdhoc, open the GBA list, start *Pokémon Verde*, save in the game, exit
+     to the XMB.
+  3. On the PC look in `PSP\GAME\GBAdhoc\saves\GBA\`: `Pokémon Verde.sav` means this firmware
+     opens long names, `POKMON~2.sav` (or `~1`) that it uses the 8.3 ones.
+  4. With the Windows app make the entry for *Pokémon Verde*. Its `launch.ini` has
+     `rom = GBA/Pokémon Verde.gba` and `rom8 = GBA/POKMON~2.GBA`.
+  5. On the PSP start that entry: the save made in step 2 must be there. Save again, exit. On
+     the PC `saves\GBA\` must still hold one save for Verde (the same file, newer), and none
+     for Rojo.
+  6. In the PSP app, *Pokémon Verde* must read *In XMB*, with no separate *ROM missing* row.
 - On hardware: an entry on the Memory Stick and one on a PSP Go's internal storage; Exit, Quit
   to game list, sleep in the launched game, a save made from the entry seen from the list.
