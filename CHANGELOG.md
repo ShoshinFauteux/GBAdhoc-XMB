@@ -2,6 +2,52 @@
 
 ## Unreleased (planned 0.3.0-beta.1)
 
+**Woodblock: the Windows app in the GBAdhoc print's colours, and in motion.**
+
+- **A new default theme, Woodblock (Windows app).** Warm paper and indigo ink by day, the
+  site's dark ground with moon cream as the one light by night: *Light* and *Dark* at the foot
+  of the side bar are its two forms. Names are set in Shippori Mincho (screen names, a game's
+  title, dialog titles); everything you read while working stays Inter. Buttons, chips and
+  pills are pills, hairlines are solid, and nothing is violet except the 3 px rule under a
+  Game Boy Advance icon. The print itself shows only where a screen is otherwise empty:
+  *Connect your PSP*, the Home banner, and the foot of the side bar.
+- **The side bar is glass.** One band of the print runs the full width of the window, under
+  the side bar too, and the side bar shows it softly blurred, so each cloud carries on across
+  its edge at any window size. The band is cut from the new 3840-pixel woodblock plate
+  (`desktop/mkclouds.py`), so it is never drawn above its own size, at any Windows scaling; the
+  icons on the cards and the PSP's picture are drawn at their own pixel size too.
+- **Themes: Woodblock, Mono, Graphite.** Slate, Teal and Classic are retired. A saved Mono or
+  Graphite is kept; a saved Slate, Teal or Classic starts in Woodblock. Settings › Theme shows
+  a card for each.
+- **Icons drawn in the theme.** In Woodblock a game with no art gets a paper title card (a
+  quarter moon, the system's name, the title in the serif), and the default *Box + title* icon
+  is the box art beside the title on the same card; both carry the system's colour as a rule
+  along the foot. By night the card is the dark one. Mono and Graphite draw theirs as before.
+  The cards in the library show these icons sharp at any window size.
+- **No hard cuts.** Changing section, opening a game and switching Dark and Light go through
+  short transitions (180 to 280 ms, one easing curve); dialogs fade and scale in, centred; the
+  queue sheet slides. The library is built once and updated in place: it keeps its scroll
+  position, cards come in with a small stagger on the first load only, art fades in as it is
+  ready, and one ring glides from card to card. Arrow keys and a gamepad (d-pad or stick, A to
+  open, B to close) move that ring, with Enter or Space to open. *Reduce motion* in Windows
+  turns all of it off. Measured with 499 games: 60 frames a second while scrolling, typing in
+  the search box and moving by keyboard.
+- **Online: codes as tiles, two invites, each labelled.** The room code and the invites are
+  drawn as code tiles (as on the lobby) and are inked in when they appear; the note carries
+  the link light, which changes state smoothly. The two invites say who they are for:
+  **Internet invite**, for friends elsewhere, and **LAN invite**, for PSPs on this Wi-Fi. A PSP
+  at home must use the LAN invite: a router does not loop its public address back, and a PSP on
+  a WPA2 plugin hears no broadcasts, so the old line "PSPs on this network find this PC by
+  itself" was wrong for it and is gone (hardware test, 2026-12-02). The tab also says that the
+  PSP's Code box takes more than four places: press → after the 4th letter to type more. A
+  room's row says *Linked* or *Waiting*; *Via host* is now *Via this PC*.
+- **A new app icon,** drawn in code at every size from 16 to 256: a paper square, the moon, an
+  ink band and the logo's seven-colour rule.
+- **README:** the still hero, the lockup with the outline XMB badge, and the Windows app's
+  pictures in Woodblock.
+
+**Art you get in the app shows in GBAdhoc, and arrives faster.**
+
 **Art you get in the app shows in GBAdhoc, and arrives faster.**
 
 - **Art goes into GBAdhoc's folders when it is fetched**, in both apps, for one game or a

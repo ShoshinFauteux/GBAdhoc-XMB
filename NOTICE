@@ -14,7 +14,7 @@ The Windows app's online relay (shared/relay/) comes from GBAdhoc, by the same a
 under the same licence (GPL-2.0-or-later).
 
 It includes or links third-party software under other licences: stb_image and
-stb_image_write (public domain or MIT), Inter and JetBrains Mono (SIL OFL 1.1),
+stb_image_write (public domain or MIT), Inter, JetBrains Mono and Shippori Mincho (SIL OFL 1.1),
 Microsoft's WebView2 header (BSD-style), Mbed TLS (Apache-2.0 or
 GPL-2.0-or-later), zlib (zlib licence), PSPSDK and newlib (BSD-style), and the
 psp-cfw-sdk import stubs (GPL-3.0).  Details and licence texts: THIRD_PARTY.md

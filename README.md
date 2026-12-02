@@ -9,10 +9,10 @@
 <h3 align="center">Every GBA, Game Boy and Game Boy Color game its own icon in your PSP's XMB,<br>opening straight into GBAdhoc.</h3>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--2.0--or--later-5a5a5f" alt="Licence: GPL-2.0-or-later"></a>
-  <a href="https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases"><img src="https://img.shields.io/badge/release-0.2.0--beta.1%20(pre--release)-4a4a4f" alt="Release: 0.2.0-beta.1, pre-release"></a>
-  <img src="https://img.shields.io/badge/PSP-1000%20%C2%B7%202000%20%C2%B7%203000%20%C2%B7%20Go-4a4a4f" alt="PSP-1000, 2000, 3000 and Go">
-  <img src="https://img.shields.io/badge/Windows-10%20%C2%B7%2011-4a4a4f" alt="Windows 10 and 11">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--2.0--or--later-6f6a80?labelColor=3a3555" alt="Licence: GPL-2.0-or-later"></a>
+  <a href="https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases"><img src="https://img.shields.io/badge/release-0.2.0--beta.1%20(pre--release)-0b7d77?labelColor=3a3555" alt="Release: 0.2.0-beta.1, pre-release"></a>
+  <img src="https://img.shields.io/badge/PSP-1000%20%C2%B7%202000%20%C2%B7%203000%20%C2%B7%20Go-6f6a80?labelColor=3a3555" alt="PSP-1000, 2000, 3000 and Go">
+  <img src="https://img.shields.io/badge/Windows-10%20%C2%B7%2011-6f6a80?labelColor=3a3555" alt="Windows 10 and 11">
 </p>
 
 <p align="center">
@@ -27,9 +27,9 @@
 </p>
 
 <p align="center">
-  <picture><source srcset="docs/img/hero.avif" type="image/avif"><img src="docs/img/hero.webp" alt="Animation: GBAdhoc XMB for Windows with Pokemon Emerald's entry open, and a PSP in front of it showing the PSP app's library. The Windows app recedes and the PSP turns to the camera; its screen plays the PSP app at work: the library, getting art from the internet, icon layouts, making four entries, an entry starting GBAdhoc with Golden Sun, and the five themes" width="880"></picture>
+  <picture><source srcset="docs/img/hero.webp" type="image/webp"><img src="docs/img/hero.png" alt="GBAdhoc XMB over the GBAdhoc woodblock print, a pale moon above clouds and mountain ridges: the wordmark with its XMB badge, the line Every game its own place in the XMB, the Windows app's library with a game's panel open, and the PSP app's library in front of it" width="880"></picture>
   <br>
-  <sub><b>The Windows app and the PSP app</b>, in the Mono theme. The PSP is a 3D render of the <a href="https://sketchfab.com/3d-models/sony-psp-dca89d10ec304d0cab76837750df7761">Sony PSP model</a> by <a href="https://sketchfab.com/strov">Ilya Ostrovsky</a>, <a href="http://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</sub>
+  <sub><b>The Windows app and the PSP app</b>, in the Woodblock theme.</sub>
 </p>
 
 **GBAdhoc XMB is a companion to [GBAdhoc](https://github.com/ShoshinFauteux/GBAdhoc),** the
@@ -40,8 +40,9 @@ XMB and it opens straight into GBAdhoc, with the same saves and save states as t
 It comes as two apps with one design. **The PSP app** does everything on the console: it
 finds your ROMs, recognises them, fetches their art over Wi-Fi and makes the entries.
 **The Windows app** does the same over USB, for a whole library at once.
-Both come in five colour themes, chosen in Settings: **Mono**, the default, shown here,
-**Graphite**, **Slate**, **Teal** and **Classic**.
+Both come in the same colour themes, chosen in Settings: **Woodblock**, the default, shown
+here, the GBAdhoc print's warm paper and indigo ink by day and its moonlit night after dark;
+**Mono** and **Graphite**.
 
 **New: play online from your PC.** The Windows app can host GBAdhoc's online link play: press
 *Host*, send your friend a four-letter code, and your PSPs link over the internet, directly
@@ -91,8 +92,8 @@ ROMs are never copied.**
 </td>
 <td width="50%" valign="top">
 <picture><source srcset="docs/img/psp-themes.avif" type="image/avif"><img src="docs/img/psp-themes.webp" alt="Animation: Settings, Theme: the app's colours changing from Mono to Graphite, Slate, Teal and Classic, and back to Mono" width="100%"></picture>
-<b>Five themes</b><br>
-<sub>Mono, the default, Graphite, Slate, Teal and Classic, in Settings. The Windows app has the same five.</sub>
+<b>Themes</b><br>
+<sub>Woodblock, the default, by day and by night, Mono and Graphite, in Settings. The Windows app has the same.</sub>
 </td>
 </tr>
 <tr>
@@ -121,7 +122,7 @@ your PC passes the traffic along. `relay.rayquaza.ca` is only a directory that t
 into your PC's address; game traffic never goes through it.
 
 <p align="center">
-  <picture><source srcset="docs/img/desktop-online.avif" type="image/avif"><img src="docs/img/desktop-online.webp" alt="Animation: the Windows app's Online tab; Host online room; the router opens the ports and the app says Ready, friends can join with code, with the message to send, the room code and the invite code; then two PSPs join the room, both Direct" width="880"></picture>
+  <picture><source srcset="docs/img/desktop-online.avif" type="image/avif"><img src="docs/img/desktop-online.webp" alt="Animation: the Windows app's Online tab; Host online room; the router opens the ports and the app says Ready, friends can join with code, with the message to send, the room code as four tiles and the Internet and LAN invites; then two PSPs join the room, both Direct" width="880"></picture>
   <br>
   <sub><b>Hosting:</b> one click, a code to share, and both PSPs connect directly.</sub>
 </p>
@@ -162,17 +163,22 @@ Something not working? See the [FAQ and troubleshooting](#faq-and-troubleshootin
 - **Previews the XMB** for each game before it writes anything.
 - **Uses the PSP's own network settings** and works offline: without Wi-Fi you can still make
   entries with the art already on the stick.
-- **Five colour themes.** Mono (true mono black: layered dark greys, off-white text and a
-  soft silver accent, the default), Graphite (neutral greys with an amber accent), Slate (cool
-  greys, steel blue), Teal (the logo's teal) and Classic (the indigo and violet of the first
-  beta). Change it in Settings › Theme with ◀ and ▶; it applies at once and is kept. A theme you
-  chose before is kept; new installs start in Mono.
+- **Colour themes.** Woodblock (the GBAdhoc print: warm paper, indigo ink, the moon and the
+  mountain ridges, with a serif for names; the default), Woodblock Night (the same on the
+  site's dark ground, the moon as the one light), Mono (true mono black: layered dark greys,
+  off-white text and a soft silver accent) and Graphite (neutral greys with an amber accent).
+  Change it in Settings › Theme with ◀ and ▶; it applies at once and is kept. A saved Mono or
+  Graphite is kept; Slate, Teal and Classic are retired, and a PSP that had one of them starts
+  in Woodblock, as new installs do.
 
 ### Windows app
 
 - **One exe, nothing to install.** The UI is inside it, shown by the WebView2 runtime that
-  Windows 10 and 11 include. The same five colour themes as the PSP app, in Settings › Theme,
-  each in dark or light.
+  Windows 10 and 11 include. The same colour themes as the PSP app, in Settings › Theme:
+  Woodblock (the default; Dark and Light at the foot of the side bar are its night and its
+  paper), Mono and Graphite, each in dark or light. It moves without hard cuts: sections,
+  a game's panel and dialogs fade and slide in, and the library scrolls at 60 frames a second
+  with hundreds of games.
 - **Finds the PSP by itself**, whatever drive letter Windows gives it, on a PSP-1000, 2000, 3000
   or Go. A Go's Memory Stick and internal storage are both shown. GBAdhoc and the entries are
   found in `PSP/GAME` or in a [Categories Lite](#i-use-categories-lite) category folder.
@@ -213,10 +219,12 @@ gbadhoc = PSP/GAME/GBAdhoc
   background (PIC1, 480x272) and its `launch.ini` differ.
 - **The launcher starts your installed GBAdhoc** in its launch mode, with the ROM from
   `launch.ini`. Updating GBAdhoc updates every entry.
-- **The theme is only the app's.** The one piece of an entry it reaches is the title card, the
-  icon a game with no art gets: its Game Boy Advance cards are drawn in the theme's colour
-  family (Game Boy and Game Boy Color cards look the same in every theme). An entry keeps the
-  icon it was written with; changing the theme only changes entries made or updated after.
+- **The theme is only the app's.** What of an entry it reaches is the icon it draws: the
+  title card a game with no art gets, and in Woodblock the default *Box + title* icon too (the
+  box art beside the game's name on the paper card, with the system's colour as a rule along
+  the foot). Mono and Graphite draw title cards in their own colour family, as before. An
+  entry keeps the icon it was written with; changing the theme only changes entries made or
+  updated after.
   Box art, hero art, your own pictures and the launcher are the same in every theme.
 - **No ROM is copied.** The ROM stays in GBAdhoc's `roms` folder, so an entry is never a copy
   of a game. Saves, save states, settings and cheats are the game list's own: a game is the
@@ -348,7 +356,8 @@ The test folders hold placeholder ROMs only: correct headers and names, no game.
 - **[GBAdhoc-heroart](https://github.com/ShoshinFauteux/GBAdhoc-heroart)**, the hero art.
 - **No-Intro**, whose naming every lookup is built on.
 - **Mbed TLS**, for https:// on the PSP; **stb_image** by Sean Barrett, for decoding and encoding
-  art; **Inter** by Rasmus Andersson and **JetBrains Mono**, the typefaces; **PSPSDK / pspdev**
+  art; **Inter** by Rasmus Andersson, **JetBrains Mono** and **Shippori Mincho** by FONTDASU,
+  the typefaces (all SIL OFL 1.1); **PSPSDK / pspdev**
   and **psp-cfw-sdk**, the PSP toolchain.
 - **ShoshinFauteux**, project lead.
 
@@ -399,8 +408,8 @@ The PSP could not reach your PC. Check these in order:
   app through firewall).
 - The code is typed exactly.
 
-If it still fails, send the **invite code** instead: it needs no server. A friend in your house
-should use the same-house code (see below).
+If it still fails, send the **Internet invite** instead: it needs no server. A PSP in your own
+house uses the **LAN invite** (see below).
 
 #### I'm using my phone's hotspot and it won't connect
 
@@ -427,7 +436,7 @@ The app says *Your router didn't open a port, so only this network can join*. To
 If your router has neither setting, or the app says carrier-grade NAT or a second router, **let
 your friend host instead**. Joining needs nothing from a router.
 
-#### It works, but the player list says "Via host", not "Direct"
+#### It works, but the player list says "Via this PC", not "Direct"
 
 That is fine. The two networks would not let the PSPs reach each other directly, so your PC
 passes the traffic along. It adds a little ping. Phone
@@ -435,9 +444,15 @@ networks and some routers cause it, and nothing needs fixing.
 
 #### We're in the same house as the PC and can't connect
 
-Many routers do not loop their own public address back into the house. The **room code**
-handles this by itself: the directory sends a PSP in your house to the PC's local address. With
-an **invite code**, use the **same-house** code shown under it in the Online tab.
+Use the **LAN invite**. The Online tab shows two invites, each labelled for who it is for: the
+**Internet invite** for friends elsewhere, and the **LAN invite** for PSPs on the same Wi-Fi as
+the PC. Many routers do not loop their own public address back into the house, so the room
+code and the Internet invite lead nowhere from inside it; and a PSP on a WPA2 plugin hears no
+broadcasts, so it never finds the PC by itself. The LAN invite is the PC's address on your own
+network, and it works (tested on a PSP-3000, 2026-12-02).
+
+An invite is longer than four letters. On the PSP the Code box shows four places and takes
+more: **press → after the 4th letter to type more.**
 
 #### Can a PSP host instead of a PC?
 
