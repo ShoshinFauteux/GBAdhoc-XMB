@@ -35,9 +35,10 @@
   backgrounds fade in as they load. All of it follows the clock, not the frame count, and a
   press is never held up by an animation: it bends it.
 - An empty library says what to do and offers *Add a folder* and *Rescan* on the spot.
-- About 0.5 MB less memory in use while the app runs in the Woodblock themes (their flat
-  ground needs no full-screen picture), and no more than before in Mono and Graphite; the
-  app file is 0.6 MB larger (the serif faces and the print).
+- About 0.5 MB more memory free while the app runs in the Woodblock themes (their flat
+  ground needs no full-screen picture). In Mono and Graphite up to 0.3 MB less is free than
+  before: the serif faces and the print are part of the app whatever the theme. The app
+  file is 0.6 MB larger.
 
 
 **Art you get in the app shows in GBAdhoc, and arrives faster.**
