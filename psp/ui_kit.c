@@ -15,7 +15,9 @@
 
 static gtex g_ground;      /* .app background, 480x272: only a theme with a gradient has one */
 static gtex g_wood[XWOOD_COUNT];
-static gtex g_wave;        /* the XMB's own wave (no PIC1) */
+static gtex g_wave;        /* the XMB's own wave (no PIC1): 120x68, drawn four times as large */
+#define WAVE_W 120
+#define WAVE_H 68
 static uint32_t *g_ground_px;
 static gtex g_art[XART_COUNT];
 static uint32_t g_ground_override, g_panel_mid;
@@ -127,11 +129,13 @@ static void make_wave(void)
    float len = fabsf(480 * dx) + fabsf(272 * dy);
    float ca = cosf(5 * 3.14159265f / 180), sa = sinf(5 * 3.14159265f / 180);
    int x, y;
-   if (!g_wave.px) gtex_alloc(&g_wave, SCR_W, SCR_H);
-   for (y = 0; y < SCR_H; y++)
-      for (x = 0; x < SCR_W; x++)
+   /* a smooth gradient and a soft crest: a quarter-size picture (32 KB, not 522) that the
+    * GE enlarges with its bilinear filter shows the same thing */
+   if (!g_wave.px) gtex_alloc(&g_wave, WAVE_W, WAVE_H);
+   for (y = 0; y < WAVE_H; y++)
+      for (x = 0; x < WAVE_W; x++)
       {
-         float px = x + 0.5f, py = y + 0.5f;
+         float px = (x + 0.5f) * SCR_W / WAVE_W, py = (y + 0.5f) * SCR_H / WAVE_H;
          float t = ((px - 240) * dx + (py - 136) * dy) / len + 0.5f;
          rgbaf p = stops(c, at, 3, t);
          /* into the crest box's own frame (undo its -5deg rotation) */
@@ -840,9 +844,15 @@ void kit_xmb(int gi, float x, float y, float s, int flags, float t, float shift,
    /* background: PIC1 or the XMB's wave */
    if (!(flags & XP_NOBG) && game_has_pic(g))
    {
+      if (g->bg.kind == ART_NONE)
+      {
+         /* no hero art: the woodblock night plate the entry will get, from the 256-colour
+          * copy of it (no decoded PNG in the heap) */
+         gfx_tex_opaque(&g_wood[XWOOD_PLATE], 0, 0, SCR_W, SCR_H, 0, 0, SCR_W, SCR_H, 1);
+      }
       /* until the picture is there (and while it fades in): the XMB's own wave under it */
-      if (!pic || !pic->px || jobs_fade(pic) < 1)
-         gfx_tex_opaque(&g_wave, 0, 0, SCR_W, SCR_H, 0, 0, SCR_W, SCR_H, 1);
+      else if (!pic || !pic->px || jobs_fade(pic) < 1)
+         gfx_tex_opaque(&g_wave, 0, 0, WAVE_W, WAVE_H, 0, 0, SCR_W, SCR_H, 1);
       if (pic && pic->px)
 
       {
@@ -858,8 +868,9 @@ void kit_xmb(int gi, float x, float y, float s, int flags, float t, float shift,
    }
 
    else
-      gfx_tex_opaque(&g_wave, 0, 0, SCR_W, SCR_H, 0, 0, SCR_W, SCR_H, 1);
+      gfx_tex_opaque(&g_wave, 0, 0, WAVE_W, WAVE_H, 0, 0, SCR_W, SCR_H, 1);
    /* the category row */
+
    for (i = 0; i < 6; i++)
    {
       float cx = 96 + (i - 4) * (i < 4 ? 44 : 60);

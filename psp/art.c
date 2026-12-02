@@ -1077,9 +1077,8 @@ int art_pic1(const game *g, image *out)
 {
    image bg = { 0 };
    int rc;
-   if (g->bg.kind == ART_NONE && g_prefs.wood_pic1)
-      return img_load_mem(xwood_pic1_png, sizeof(xwood_pic1_png), out);   /* the plate stands in */
    if (load_bg_src(g, &bg) != 0)
+
       return -1;
 
    if (art_pic1_is_hero(g))

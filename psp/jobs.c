@@ -160,8 +160,9 @@ const img_slot *jobs_pic(int gi)
 {
    game *g = &g_games[gi];
    int i;
-   if (!game_has_pic(g))
-      return NULL;
+   if (g->bg.kind == ART_NONE)
+      return NULL;             /* nothing chosen: the wave, or the plate (ui_kit.c draws either) */
+
    for (i = 0; i < NPIC; i++)
       if (g_pics[i].game == gi && g_pics[i].ver == g->ver && g_pics[i].s.state != IMG_NONE)
       {

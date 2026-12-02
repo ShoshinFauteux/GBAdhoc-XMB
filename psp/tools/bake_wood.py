@@ -25,7 +25,8 @@ Everything comes from assets/brand/ (README.md there says where each file is fro
   opaque quad and blends nothing.
 - The night plate, 480x272: the PIC1 an entry gets when its game has no hero art.  Kept as
   the PNG it is written as (it goes into the entry's EBOOT byte for byte), in a header of
-  its own, gen/xmb_plate.h.
+  its own, gen/xmb_plate.h; and once more as a 256-colour picture for the app's own XMB
+  preview, which then needs no decoded copy of it in the heap.
 
 Wordmarks and strips are GU_PSM_T8 with a 256-colour CLUT each (a quarter of the bytes of
 8888).  The strip is quantised with an ordered dither so its tones do not band, and its
@@ -218,7 +219,8 @@ def palette_dithered(rgb, ground):
         c = flat[i:i + 4096]
         idx[i:i + 4096] = ((c[:, None, :] - pal[None, :, :]) ** 2).sum(axis=2).argmin(axis=1)
     idx = idx.reshape(h, w)
-    idx[(np.abs(rgb - ground).max(axis=2) < 0.5)] = 0            # untouched ground stays the ground
+    idx[(np.abs(rgb - np.asarray(ground, np.float64)).max(axis=2) < 0.5)] = 0   # untouched ground stays the ground
+
     out = np.concatenate([np.clip(pal + 0.5, 0, 255).astype(np.uint8), np.full((256, 1), 255, np.uint8)], axis=1)
     return idx, out
 
@@ -333,6 +335,14 @@ def main():
                 Image.fromarray(np.clip(got + 0.5, 0, 255).astype(np.uint8), 'RGBA').save(os.path.join(sys.argv[1], f'mark_{size}_{tone}.png'))
     o.write('/* the letters\' fill, from the two SVGs */\n')
     o.write('#define XWOOD_MARK_INK 0xFF%02X%02X%02Xu\n#define XWOOD_MARK_LIGHT 0xFF%02X%02X%02Xu\n\n' % (fills['ink'] + fills['light']))
+    # the night plate as the screens show it (the XMB preview of a game with no hero art): 256
+    # colours, dithered, so the preview needs no 522 KB decoded copy of the PNG in the heap
+    plate = np.asarray(Image.open(os.path.join(BRAND, 'pic1-night-480x272.png')).convert('RGB')).astype(np.float64)
+    idx, pal = palette_dithered(plate, plate[0, 0])
+    meta.append(emit(o, 'plate', idx, pal))
+    print(f'plate: 256 colours, dithered; mean error {np.abs(pal[idx][..., :3].astype(np.float64) - plate).mean():.2f}')
+    if len(sys.argv) > 1:
+        Image.fromarray(pal[idx][..., :3], 'RGB').save(os.path.join(sys.argv[1], 'plate.png'))
     for mode, f in (('day', 'strip-day-480x87.png'), ('night', 'strip-night-480x87.png')):
         rgb, g = strip_over_ground(os.path.join(BRAND, f), mode)
         idx, pal = palette_dithered(rgb, g)
