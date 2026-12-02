@@ -142,6 +142,7 @@ void prefs_load(void)
    if (ini_get((char *)buf, "keep_art", v, sizeof(v)) == 0) g_prefs.keep_art = atoi(v) != 0;
    if (ini_get((char *)buf, "theme", v, sizeof(v)) == 0 && theme_find(v) >= 0) g_prefs.theme = theme_find(v);
    if (ini_get((char *)buf, "icon_font", v, sizeof(v)) == 0) g_prefs.icon_serif = strcmp(v, "inter") != 0;
+   art_icon_serif = g_prefs.icon_serif;
    if (ini_get((char *)buf, "woodblock_bg", v, sizeof(v)) == 0) g_prefs.wood_pic1 = atoi(v) != 0;
    {
       char *line = (char *)buf;

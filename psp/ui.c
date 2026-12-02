@@ -1264,8 +1264,6 @@ static void key_game(view *v, int k)
       do { i += k == K_UP ? -1 : 1; } while (i >= 0 && i < n && r[i].sep);
       if (i >= 0 && i < n) v->sel = i;
    }
-   else if (k == K_LEFT || k == K_RIGHT)
-      ;
    else if (k == K_CROSS)
    {
       row_t *x = &r[v->sel];
@@ -2389,7 +2387,7 @@ static void key_settings(view *v, int k)
    }
    else if (v->sel == SET_ICONFONT && (k == K_LEFT || k == K_RIGHT || k == K_CROSS))
    {
-      g_prefs.icon_serif = !g_prefs.icon_serif;
+      art_icon_serif = g_prefs.icon_serif = !g_prefs.icon_serif;
       prefs_save();
       kit_remake_icons();
    }

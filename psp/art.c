@@ -587,9 +587,11 @@ static uint32_t card_rule(int sys)
    return sys == SYS_GBC ? rgba(0x0B, 0x7D, 0x77, 255) : sys == SYS_GB ? rgba(0x6F, 0x94, 0x14, 255) : rgba(0x4F, 0x3F, 0xC4, 255);
 }
 
+int art_icon_serif = 1;
+
 static int card_face(int px)
 {
-   if (g_prefs.icon_serif)
+   if (art_icon_serif)
       return px >= 19 ? XF_M800_19 : px >= 15 ? XF_M800_15 : px >= 12 ? XF_M800_12 : XF_M800_11;
    return px >= 19 ? XF_800_19 : px >= 15 ? XF_800_15 : px >= 12 ? XF_800_12 : XF_800_11;
 }

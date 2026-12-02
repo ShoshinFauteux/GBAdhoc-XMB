@@ -46,6 +46,9 @@ int art_pic1_is_hero(const game *g);
  * 960x544 and 800x800 decode. */
 #define ART_MAX_PX (960L * 640L)
 int art_check(const char *path, char *why, size_t cap);
+/* the face of the titles on the icons drawn here: Shippori Mincho (1, the default) or Inter
+ * (0).  The setting is the app's (prefs icon_serif); this module only reads it here. */
+extern int art_icon_serif;
 /* the title card alone */
 int art_title_card(const char *title, int sys, image *out);
 /* the woodblock night plate, a 480x272 PNG the app carries: the PIC1 of an entry whose

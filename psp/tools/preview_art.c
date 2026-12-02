@@ -64,7 +64,6 @@ const xf_glyph *xf_find(const xf_face *f, unsigned cp)
    return xf_glyph_of(f, cp, &owner);
 }
 
-prefs_t g_prefs = { .icon_serif = 1, .wood_pic1 = 1 };
 
 int xf_kerning(const xf_face *f, unsigned a, unsigned b)
 {
@@ -140,7 +139,7 @@ int main(int argc, char **argv)
    int i, k;
    if (argc < 5) { fprintf(stderr, "usage: preview_art boxdir herodir outdir \"Title|stem\"...\n"); return 2; }
    if (getenv("ICON_FONT") && strcmp(getenv("ICON_FONT"), "inter") == 0)
-      g_prefs.icon_serif = 0;
+      art_icon_serif = 0;
    for (i = 4; i < argc; i++)
    {
       static game g;
