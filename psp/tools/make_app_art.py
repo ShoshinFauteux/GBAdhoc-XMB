@@ -13,7 +13,9 @@ in from the top), the ink wordmark 108 px wide at (18,14), and the outline "XMB"
 centred under it at y 54.
 
 PIC1: the night plate with the light wordmark at nine tenths, 120 px wide, 20 px from the
-right edge and 18 from the foot, as the design has it (WORDMARK_XY below).
+right edge, standing on the dark sheet just above the banks of cloud (WORDMARK_XY below).
+The design put it 18 px from the foot; in the plate as painted a bank of cloud is there and
+the letters would have 2:1 against it.  Where it stands they have 12:1.
 """
 import os, sys
 import numpy as np
@@ -27,7 +29,7 @@ from bake_wood import BRAND, CROP_H, CROP_W, SS, chrome_shots, premul_down, snap
 FONT = os.path.join(ROOT, 'gen', '.inst', 'Inter-800.ttf')
 FONT_VAR = os.path.join(ROOT, 'fonts', 'InterVariable.ttf')
 PAPER, MOON, INK = (0xEB, 0xE2, 0xCB), (0xF5, 0xEE, 0xD9), (0x25, 0x21, 0x3B)
-WORDMARK_XY = (340, 219)        # PIC1: the wordmark's top left (right 20, bottom 18)
+WORDMARK_XY = (340, 162)        # PIC1: the wordmark's top left (right 20; its foot at 197, the clouds start at 204)
 K = 4                           # the icon is composed at 4x and box-filtered down
 
 
