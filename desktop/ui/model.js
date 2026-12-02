@@ -228,7 +228,7 @@ ${text}
     for (const r of res.games) {
       const g = {
         id: r.id, path: r.path, file: r.file, stem: r.stem, folder: r.folder || 'roms', system: r.system, size: r.size,
-        launchRom: r.launchRom, nointro: r.nointro, title: r.nointro || null, shortTitle: r.title, base: r.base, how: r.how,
+        launchRom: r.launchRom, launchRom8: r.launchRom8 || '', nointro: r.nointro, title: r.nointro || null, shortTitle: r.title, base: r.base, how: r.how,
         recognised: r.recognised, confidence: r.confidence, hack: r.hack, save: r.save, code: r.code,
         ownBoxart: r.ownBoxart || null, ownBoxartPath: r.ownBoxartPath || '', ownHero: r.ownHero || null, ownHeroPath: r.ownHeroPath || '',
         entry: r.entry ? entryOf(r.entry, r.romMoved) : null
@@ -500,7 +500,7 @@ ${text}
     try {
       // replace only for an update (opts.replace is the go-ahead checked above): a new entry is
       // never written over a folder that is there, the host takes the next free name
-      const r = await H.call('make', { dev, gbDev: storage.id, folder, title: s.title.trim(), rom: g.launchRom, gbadhoc: storage.gbadhoc,
+      const r = await H.call('make', { dev, gbDev: storage.id, folder, title: s.title.trim(), rom: g.launchRom, rom8: g.launchRom8 || '', gbadhoc: storage.gbadhoc,
         icon, pic, replace: !!g.entry, keep }, (p) => step({ msg: p.msg, ok: p.ok, warn: p.warn }));
       g.entry = { title: s.title.trim(), folder: r.folder, dir: r.dir, dev: r.dev || dev, made: 'today', icon: 'entry', iconUrl: null, picUrl: null,
         rom: g.launchRom, launcher: true, gbWas: r.gbadhoc || storage.gbadhoc };

@@ -824,42 +824,29 @@ static void game_id(const char *path, char *out)
    sprintf(out, "g%08lx", xw_crc32(0, low, i));
 }
 
-/* The ROM as launch.ini names it, from the storage it is on. */
-static void launch_rom(const psp_dev *d, const char *path, char *out, size_t cap)
+/* The ROM as launch.ini names it, from the storage it is on: `out` (rom)
+ * in long names, always; `out8` (rom8) the same path in FAT 8.3 names when a
+ * part of it is not ASCII, else "".  Which of the two the PSP's firmware
+ * opens, and so which GBAdhoc's own list keys the save on, is settled on the
+ * PSP by the entry's launcher (shared/rom_resolve.h); this app cannot know. */
+static void launch_rom(const psp_dev *d, const char *path, char *out, size_t cap, char *out8, size_t cap8)
 {
    char roms[1300];
+   out8[0] = '\0';
    u_join(roms, sizeof(roms), d->root, d->install);
    u_join(roms, sizeof(roms), roms, "roms/");
    if (d->install[0] && u_istarts(path, roms))
    {
-      xw_rom_for_psp(path, path + strlen(roms), out, cap);
+      xw_rom_for_psp(path, path + strlen(roms), out, cap, out8, cap8);
       return;
    }
    /* outside GBAdhoc's roms folder: an absolute ms0:/ (or ef0:/) path */
    {
-      char rel[1200];
-      const unsigned char *c;
-      snprintf(rel, sizeof(rel), "%s", path + strlen(d->root));
-      for (c = (const unsigned char *)rel; *c && *c < 0x80; c++)
-         ;
-      if (*c)
-      {
-         /* non-ASCII: the FAT 8.3 form, which the firmware always opens */
-         wchar_t *w = u_wide(path), sp[1024];
-         DWORD n = w ? GetShortPathNameW(w, sp, 1024) : 0;
-         free(w);
-         if (n > 0 && n < 1024)
-         {
-            char *s = u_utf8(sp);
-            if (s && strlen(s) > strlen(d->root))
-            {
-               u_slashes(s);
-               snprintf(rel, sizeof(rel), "%s", s + strlen(d->root));
-            }
-            free(s);
-         }
-      }
+      char rel[1200], rel8[1200];
+      xw_rom_for_psp(path, path + strlen(d->root), rel, sizeof(rel), rel8, sizeof(rel8));
       snprintf(out, cap, "%s:/%s", d->kind, rel);
+      if (rel8[0])
+         snprintf(out8, cap8, "%s:/%s", d->kind, rel8);
    }
 }
 
@@ -938,6 +925,25 @@ static int entry_cand(const char *rel, const char *dir, int depth, void *ctx)
          u_join(inst, sizeof(inst), es->d->root, e.info.gbadhoc[0] ? e.info.gbadhoc : es->d->install);
       u_join(inst, sizeof(inst), inst, "roms");
       u_join(e.rom_abs, sizeof(e.rom_abs), inst, e.info.rom);
+   }
+   /* launch.ini may name the ROM in 8.3 names, whole or in part (entries made by
+    * 0.2.0-beta.1; by the PSP app where the firmware opens such a name only that
+    * way): the file's own long path, so the entry is matched to its game */
+   if (strchr(e.rom_abs, '~'))
+   {
+      wchar_t *w = u_wide(e.rom_abs), lp[1024];
+      DWORD n = w ? GetLongPathNameW(w, lp, 1024) : 0;
+      free(w);
+      if (n > 0 && n < 1024)
+      {
+         char *s = u_utf8(lp);
+         if (s && strlen(s) < sizeof(e.rom_abs))
+         {
+            u_slashes(s);
+            snprintf(e.rom_abs, sizeof(e.rom_abs), "%s", s);
+         }
+         free(s);
+      }
    }
    if (es->n == es->cap)
    {
@@ -1112,14 +1118,14 @@ int psp_scan(const jv *args, psp_prog cb, void *ctx, sb *out, char *err, size_t 
    {
       const char *path = roms.f[i].path;
       art_ident id;
-      char gid[16], lr[1300], folder[1200], stem[512], hero[1300], box[1300], url[2700];
+      char gid[16], lr[1300], lr8[1300], folder[1200], stem[512], hero[1300], box[1300], url[2700];
       char m[700];
       int j;
       snprintf(m, sizeof(m), "%d ROMs found, matching No-Intro titles…", i + 1);
       prog_kv(cb, ctx, "msg", m, "file", u_base(path), 45 + 50.0 * i / roms.n);
       art_identify(path, roms.f[i].size, &id);
       game_id(path + strlen(d.root), gid);   /* the same whichever letter the PSP gets */
-      launch_rom(&d, path, lr, sizeof(lr));
+      launch_rom(&d, path, lr, sizeof(lr), lr8, sizeof(lr8));
       /* the folder, as the design shows it: roms, roms/hacks, ROMS/GBA */
       if (d.install[0] && u_istarts(path, inst))
          snprintf(folder, sizeof(folder), "%s", path + strlen(inst) + 1);
@@ -1150,6 +1156,8 @@ int psp_scan(const jv *args, psp_prog cb, void *ctx, sb *out, char *err, size_t 
       sb_kv_str(out, "system", id.sys);
       sb_kv_num(out, "size", (double)roms.f[i].size / 1048576.0);
       sb_kv_str(out, "launchRom", lr);
+      if (lr8[0])
+         sb_kv_str(out, "launchRom8", lr8);
       sb_kv_str(out, "nointro", id.nointro);
       sb_kv_str(out, "title", id.title);
       sb_kv_str(out, "base", id.base);
@@ -1163,7 +1171,10 @@ int psp_scan(const jv *args, psp_prog cb, void *ctx, sb *out, char *err, size_t 
       if (hero[0]) { file_url(hero, url, sizeof(url)); sb_kv_str(out, "ownHero", url); sb_kv_str(out, "ownHeroPath", hero); }
       /* its entry */
       for (j = 0; j < nent; j++)
-         if (!ent[j].matched && (u_ieq(ent[j].rom_abs, path) || u_ieq(ent[j].info.rom, lr)))
+         /* by the path, by the name launch.ini has (long, or 8.3 as 0.2.0-beta.1 and the
+          * PSP app on some firmwares write it), or by its rom8 */
+         if (!ent[j].matched && (u_ieq(ent[j].rom_abs, path) || u_ieq(ent[j].info.rom, lr) ||
+                                 (lr8[0] && (u_ieq(ent[j].info.rom, lr8) || u_ieq(ent[j].info.rom8, lr8)))))
          {
             ent[j].matched = 1;
             sb_key(out, "entry");
@@ -1363,13 +1374,13 @@ int psp_make(const jv *args, psp_prog cb, void *ctx, sb *out, char *code,
    install_cache_clear();   /* GBAdhoc may have moved: walk again */
    psp_dev d, gd;
    const char *folder = jv_str(args, "folder", ""), *title = jv_str(args, "title", "");
-   const char *rom = jv_str(args, "rom", ""), *gb = jv_str(args, "gbadhoc", "");
+   const char *rom = jv_str(args, "rom", ""), *rom8 = jv_str(args, "rom8", ""), *gb = jv_str(args, "gbadhoc", "");
    const char *old = jv_str(args, "oldFolder", ""), *gbdev = jv_str(args, "gbDev", "");
    int replace = jv_bool(args, "replace", 0);
    xw_buf icon = { 0, 0 }, pic = { 0, 0 }, pbp = { 0, 0 }, back = { 0, 0 };
    xw_entry e;
    char inst[1300], xmb[1400], stage[1400], sdir[1500], mark[1600], fin[1500], tdir[1500], p[1700];
-   char ini[2000], msg[1400], sname[1200], gbp[1300], uniq[300];
+   char ini[3000], msg[1400], sname[1200], gbp[1300], uniq[300];
    DWORD we;
    int rc = -1;
 
@@ -1454,6 +1465,7 @@ int psp_make(const jv *args, psp_prog cb, void *ctx, sb *out, char *code,
    e.template_len = xw_launcher_pbp_len;
    e.title = title;
    e.rom = rom;
+   e.rom8 = rom8;
    e.gbadhoc = gbp;
    e.root = d.root;
    e.folder = folder;

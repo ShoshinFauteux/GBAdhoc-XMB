@@ -12,6 +12,7 @@
 #include "art.h"
 #include "labtest.h"
 #include "../shared/text_fold.h"
+#include "../shared/rom_resolve.h"
 #include "../shared/xw_core.h"
 
 game g_games[MAX_GAMES];
@@ -837,6 +838,8 @@ static int entry_cand(const char *dev, const char *rel, const char *dir, int dep
    snprintf(en->folder, sizeof(en->folder), "%s", rel);
    if (ini_get((char *)buf, "rom", v, sizeof(v)) == 0)
       snprintf(en->rom, sizeof(en->rom), "%s", v);
+   if (ini_get((char *)buf, "rom8", v, sizeof(v)) == 0)
+      snprintf(en->rom8, sizeof(en->rom8), "%s", v);
    if (ini_get((char *)buf, "gbadhoc", v, sizeof(v)) == 0)
       snprintf(en->gbadhoc, sizeof(en->gbadhoc), "%s", v);
    free(buf);
@@ -856,6 +859,88 @@ static int entry_cand(const char *dev, const char *rel, const char *dir, int dep
    if (en->rom[0])
       g_nentries++;
    return g_nentries >= MAX_ENTRIES;
+}
+
+/* ---- an entry's ROM under the name this app's scan (and GBAdhoc's list)
+ * opens it by: shared/rom_resolve.h, the launcher's own rule.  launch.ini
+ * may spell a name that is not ASCII another way -- the Windows app writes
+ * the long name and the 8.3 one, 0.2.0-beta.1 wrote 8.3 names throughout --
+ * and such an entry is still its game's, not a second, "missing" one. ---- */
+static union
+{
+   SceIoFatDirentPrivate fat;
+   unsigned char raw[FAT_PRIV_BYTES + 3];
+} s_rfat;
+static int s_rfat_layout;
+static SceUID s_rls = -1;
+static SceIoDirent s_rent;
+static char s_rlong[1024], s_rshort[13];
+
+static int rls_open(void *c, const char *dir)
+{
+   (void)c;
+   s_rls = sceIoDopen(dir);
+   return s_rls >= 0 ? 0 : -1;
+}
+
+static int rls_next(void *c, rr_ent *e)
+{
+   (void)c;
+   memset(&s_rent, 0, sizeof(s_rent));
+   memset(&s_rfat, 0, sizeof(s_rfat));
+   s_rfat.fat.size = sizeof(s_rfat.fat);
+   s_rent.d_private = &s_rfat.fat;
+   if (sceIoDread(s_rls, &s_rent) <= 0)
+      return 0;
+   s_rfat.raw[FAT_PRIV_BYTES - 1] = '\0';
+   fat_private_names(s_rfat.raw, s_rent.d_name, &s_rfat_layout, s_rlong, sizeof(s_rlong), s_rshort, sizeof(s_rshort));
+   e->d_name = s_rent.d_name;
+   e->long_name = s_rlong;
+   e->short_name = s_rshort;
+   e->is_dir = (s_rent.d_stat.st_mode & 0x1000) != 0 || (s_rent.d_stat.st_attr & 0x0010) != 0;
+   return 1;
+}
+
+static void rls_close(void *c)
+{
+   (void)c;
+   sceIoDclose(s_rls);
+   s_rls = -1;
+}
+
+static int rls_exists(void *c, const char *path)
+{
+   SceIoStat st;
+   (void)c;
+   return sceIoGetstat(path, &st) >= 0;
+}
+
+/* `full` = the ROM's path as the scan has it; 0 = found */
+static int entry_rom_path(const entry_t *en, char *full, size_t cap)
+{
+   static const rr_fs fs = { NULL, rls_open, rls_next, rls_close, rls_exists };
+   char base[PATHCAP], as[PATHCAP];
+   const char *c = strchr(en->rom, ':'), *c8 = strchr(en->rom8, ':');
+   const char *rel = en->rom, *rel8 = en->rom8;
+   if (c)
+   {
+      snprintf(base, sizeof(base), "%.*s", (int)(c - en->rom + 1), en->rom);
+      rel = c[1] == '/' ? c + 2 : c + 1;
+      rel8 = c8 ? (c8[1] == '/' ? c8 + 2 : c8 + 1) : "";
+   }
+   else
+      snprintf(base, sizeof(base), "%s/roms", g_st.install);
+   if (rom_resolve(&fs, base, rel, rel8, as, sizeof(as)) != 0)
+      return -1;
+   return snprintf(full, cap, "%s/%s", base, as) < (int)cap ? 0 : -1;
+}
+
+static int not_plain(const char *s)
+{
+   for (; *s; s++)
+      if ((unsigned char)*s >= 0x80 || *s == '~')
+         return 1;
+   return 0;
 }
 
 void model_scan_entries(void)
@@ -887,6 +972,20 @@ void model_scan_entries(void)
             en->game = j;
             break;
          }
+      /* a name that is not ASCII, or an 8.3 one: launch.ini may spell it
+       * another way than the scan does (only these cost a folder listing) */
+      if (en->game < 0 && (not_plain(en->rom) || en->rom8[0]))
+      {
+         char as[PATHCAP];
+         if (entry_rom_path(en, as, sizeof(as)) == 0)
+            for (j = 0; j < g_ngames; j++)
+               if (g_games[j].entry < 0 && ieq_str(g_games[j].path, as))
+               {
+                  en->game = j;
+                  snprintf(full, sizeof(full), "%s", as);
+                  break;
+               }
+      }
       if (en->game < 0)
          for (j = 0; j < g_ngames; j++)
             if (g_games[j].entry < 0 && ieq_str(base_name(g_games[j].path), base_name(full)) && !file_exists(full))
