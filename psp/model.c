@@ -838,7 +838,7 @@ static int entry_cand(const char *dev, const char *rel, const char *dir, int dep
    snprintf(en->folder, sizeof(en->folder), "%s", rel);
    if (ini_get((char *)buf, "rom", v, sizeof(v)) == 0)
       snprintf(en->rom, sizeof(en->rom), "%s", v);
-   if (ini_get((char *)buf, "rom8", v, sizeof(v)) == 0)
+   if (ini_get((char *)buf, "rom8", v, sizeof(v)) == 0 && strlen(v) < sizeof(en->rom8))
       snprintf(en->rom8, sizeof(en->rom8), "%s", v);
    if (ini_get((char *)buf, "gbadhoc", v, sizeof(v)) == 0)
       snprintf(en->gbadhoc, sizeof(en->gbadhoc), "%s", v);

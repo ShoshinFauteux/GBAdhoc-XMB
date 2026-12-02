@@ -1142,6 +1142,8 @@ typedef struct { int kind; char path[PATHCAP]; int sect; char label[96], meta[96
 #define PICK_MAX 96
 static char g_pics[MAX_PICS][PATHCAP];
 static int g_npics = -1;
+/* the picker's candidates: one list, rebuilt by whoever looks (the UI thread only) */
+static pick_c g_pick[PICK_MAX];
 
 static void scan_picture_dir(const char *d, int depth)
 {
@@ -1287,7 +1289,7 @@ static int pick_is_current(const game *g, int which, const pick_c *c)
 static void push_pick(int gi, int which)
 {
    view *v = push(V_PICK);
-   static pick_c c[PICK_MAX];
+   pick_c *c = g_pick;
    int n, i;
    v->game = gi;
    v->which = which;
@@ -1300,7 +1302,7 @@ static void push_pick(int gi, int which)
 static void draw_pick(view *v)
 {
    game *g = &g_games[v->game];
-   static pick_c c[PICK_MAX];
+   pick_c *c = g_pick;
    int n = pick_cands(g, v->which, c), i;
    float dx = view_dx(v), tx;
    char h3[200], sub[200];
@@ -1461,7 +1463,7 @@ static void own_picture(int game, int which, const char *path)
 static void key_pick(view *v, int k)
 {
    game *g = &g_games[v->game];
-   static pick_c c[PICK_MAX];
+   pick_c *c = g_pick;
    int n = pick_cands(g, v->which, c);
    if (k == K_LEFT && v->sel > 0) { v->sel--; v->sel_t = now_s(); }
    else if (k == K_RIGHT && v->sel + 1 < n) { v->sel++; v->sel_t = now_s(); }
@@ -2783,7 +2785,7 @@ void ui_demo(const char *what, const char *arg)
    else if ((strcmp(what, "picpick") == 0 || strcmp(what, "picbox") == 0) && gi >= 0)
    {
       /* the picker for hero (picpick) or box art (picbox), on the first of the owner's PICTURE files */
-      static pick_c c[PICK_MAX];
+      pick_c *c = g_pick;
       int which = what[3] == 'p', n, j;
       open_game(gi);
       push_pick(gi, which);
