@@ -869,20 +869,22 @@ int xw_gbadhoc_path_ok(const char *gbadhoc)
    return gbadhoc && strlen("ms0:/") + strlen(gbadhoc) <= XW_GBADHOC_DIR_MAX;
 }
 
-int xw_rom_for_psp(const char *rom_path, const char *rel, char *out, size_t cap)
+int xw_rom_for_psp(const char *rom_path, const char *rel, char *out, size_t cap,
+                   char *out8, size_t cap8)
 {
    size_t i;
    snprintf(out, cap, "%s", rel);
+   if (cap8)
+      out8[0] = '\0';
    for (i = 0; rel[i]; i++)
       if ((unsigned char)rel[i] >= 0x80)
          break;
    if (!rel[i])
-      return 0;                      /* plain ASCII: the long name is fine */
+      return 0;                      /* plain ASCII: one name, nothing to choose */
 #ifdef _WIN32
    {
-      /* The PSP firmware may not open a non-ASCII long name ("Pokémon");
-       * GBAdhoc's list opens those by their FAT 8.3 names (issue #19).  The
-       * card reports the 8.3 form itself. */
+      /* The card reports each part's 8.3 name itself.  The path under roms/
+       * has as many parts in 8.3 names as in long ones: the last of them. */
       wchar_t *wl = wide(rom_path), sp[1024];
       char s8[2048];
       DWORD n = wl ? GetShortPathNameW(wl, sp, 1024) : 0;
@@ -890,13 +892,23 @@ int xw_rom_for_psp(const char *rom_path, const char *rel, char *out, size_t cap)
       if (n > 0 && n < 1024 &&
           WideCharToMultiByte(CP_UTF8, 0, sp, -1, s8, sizeof(s8), NULL, NULL))
       {
-         const char *rr = ifind(s8, "/roms/");
-         if (rr)
+         size_t parts = 1, j;
+         const char *t;
+         for (i = 0; rel[i]; i++)
+            parts += rel[i] == '/' || rel[i] == '\\';
+         for (j = 0; s8[j]; j++)
+            if (s8[j] == '\\')
+               s8[j] = '/';
+         t = s8 + j;
+         while (t > s8 && parts)
          {
-            snprintf(out, cap, "%s", rr + 6);
-            for (i = 0; out[i]; i++)
-               if (out[i] == '\\')
-                  out[i] = '/';
+            t--;
+            if (*t == '/' && --parts == 0)
+               t++;
+         }
+         if (!parts && *t)
+         {
+            snprintf(out8, cap8, "%s", t);
             return 0;
          }
       }
@@ -904,7 +916,7 @@ int xw_rom_for_psp(const char *rom_path, const char *rel, char *out, size_t cap)
 #else
    (void)rom_path;
 #endif
-   return 1;                         /* left long: may not open on the PSP */
+   return 1;                         /* no 8.3 names: the long one may not open on the PSP */
 }
 
 static int exists(const char *path)
@@ -1067,7 +1079,7 @@ out:
 
 void xw_launch_ini(const xw_entry *e, char *out, size_t cap)
 {
-   snprintf(out, cap,
+   int n = snprintf(out, cap,
             "# A GBAdhoc game entry (made by xmbwrap; docs/XMB-LAUNCH.md).\n"
             "# rom: relative to GBAdhoc's roms folder.  gbadhoc: GBAdhoc's folder,\n"
             "# looked for on this entry's device first, then the other one; if it\n"
@@ -1075,6 +1087,11 @@ void xw_launch_ini(const xw_entry *e, char *out, size_t cap)
             "rom = %s\n"
             "gbadhoc = %s\n",
             e->rom, e->gbadhoc && e->gbadhoc[0] ? e->gbadhoc : "PSP/GAME/GBAdhoc");
+   if (e->rom8 && e->rom8[0] && n > 0 && (size_t)n < cap)
+      snprintf(out + n, cap - (size_t)n,
+               "# rom8: the same ROM in FAT 8.3 names.  The launcher starts it under\n"
+               "# the name GBAdhoc's own list uses, long or 8.3, so its save is the list's.\n"
+               "rom8 = %s\n", e->rom8);
 }
 
 int xw_make_entry(const xw_entry *e, char *made, size_t made_cap, char *err,
@@ -1207,6 +1224,12 @@ int xw_parse_launch_ini(const char *text, char *rom, size_t rom_cap,
    return ini_get(text, "rom", rom, rom_cap) == 0 && rom[0] ? 0 : -1;
 }
 
+void xw_parse_launch_rom8(const char *text, char *rom8, size_t cap)
+{
+   if (ini_get(text, "rom8", rom8, cap) != 0 && cap)
+      rom8[0] = '\0';
+}
+
 int xw_pbp_section_file(const char *pbp_path, int sect_i, xw_buf *out)
 {
    xw_buf f;
@@ -1259,6 +1282,7 @@ int xw_read_entry(const char *dir, const unsigned char *template_pbp,
       t[ini.len] = '\0';
       xw_parse_launch_ini(t, info->rom, sizeof(info->rom), info->gbadhoc,
                           sizeof(info->gbadhoc));
+      xw_parse_launch_rom8(t, info->rom8, sizeof(info->rom8));
       free(t);
    }
    xw_buf_free(&ini);

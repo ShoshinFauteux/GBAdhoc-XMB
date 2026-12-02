@@ -126,6 +126,15 @@ python3 "$HERE/check_entry.py" --card "$TPL" "$CARD" "$W/card-expect.json" || rc
 echo "== .565 art files: the dither of GBAdhoc's raw565.py, bit for bit"
 python3 -I "$HERE/test_565.py" "$W/xmbwrap" "$W/t565" || rc=1
 
+echo "== the ROM's name at launch (shared/rom_resolve.h on model firmwares); launch.ini's rom8"
+gcc -O2 -Wall -Wextra -Wno-format-truncation -I"$TREE/shared" -o "$W/test_resolve" "$TREE/shared/tests/test_resolve.c" && "$W/test_resolve" || rc=1
+"$W/xmbwrap" --template "$TPL" --root "$CARD" --rom "Game Boy Advance/Pokémon Rojo.gba" --rom8 "GAMEBO~1/POKMON~1.GBA" \
+   --title "Rojo" --folder ROM8 --no-art >/dev/null || rc=1
+if grep -qx "rom = Game Boy Advance/Pokémon Rojo.gba" "$CARD/PSP/GAME/ROM8/launch.ini" && grep -qx "rom8 = GAMEBO~1/POKMON~1.GBA" "$CARD/PSP/GAME/ROM8/launch.ini"; then
+  echo "ok: launch.ini has the long path in rom and the 8.3 path in rom8"; else echo "FAIL: launch.ini rom / rom8"; rc=1; fi
+if grep -q "^rom8" "$CARD/PSP/GAME/MYGAME/launch.ini"; then echo "FAIL: rom8 written for a plain name"; rc=1; else echo "ok: no rom8 for a plain ASCII name"; fi
+rm -rf "$CARD/PSP/GAME/ROM8"
+
 echo "== xw_match (No-Intro recognition) and the PSP build of xw_core/xw_match"
 gcc -O2 -Wall -Wextra -I"$TREE/shared" -o "$W/test_match" "$TREE/shared/tests/test_match.c" "$TREE/shared/xw_match.c" && "$W/test_match" || rc=1
 docker run --rm -v "$TREE/shared":/x -w /x pspdev/pspdev sh -c \

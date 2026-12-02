@@ -85,7 +85,9 @@ typedef struct
    const unsigned char *template_pbp;  /* the launcher's EBOOT.PBP */
    size_t template_len;
    const char *title;        /* XMB title, UTF-8 */
-   const char *rom;          /* relative to GBAdhoc's roms/ (or dev:/...) */
+   const char *rom;          /* relative to GBAdhoc's roms/ (or dev:/...), long names */
+   const char *rom8;         /* the same path in FAT 8.3 names when a part of it is not
+                                ASCII (launch.ini's rom8); NULL or "" = none */
    const char *gbadhoc;      /* GBAdhoc's folder, e.g. "PSP/GAME/GBAdhoc" */
    const char *icon_image;   /* NULL = no ICON0 (the XMB's default) */
    const char *bg_image;     /* NULL = no PIC1 */
@@ -101,10 +103,17 @@ typedef struct
 int xw_infer(const char *rom_path, char *root, size_t root_cap, char *gbadhoc,
              size_t gb_cap, char *rel, size_t rel_cap);
 
-/* The ROM as launch.ini should name it.  A non-ASCII name ("Pokémon") is
- * written in its FAT 8.3 form, which the PSP firmware always opens (Windows
- * reads it off the card); elsewhere it stays long and 1 is returned. */
-int xw_rom_for_psp(const char *rom_path, const char *rel, char *out, size_t cap);
+/* The ROM as launch.ini names it: `out` is `rel`, the long names, always.
+ * Whether the PSP's firmware opens a name that is not ASCII ("Pokémon") by
+ * its long name or only by its FAT 8.3 name cannot be known off the PSP, and
+ * GBAdhoc keys the game's save on whichever its own list uses; so when a
+ * part of `rel` is not ASCII, `out8` gets the same path in 8.3 names (Windows
+ * reads them off the card) for launch.ini's rom8, and the entry's launcher
+ * picks, on the PSP, the name GBAdhoc's list does (shared/rom_resolve.h).
+ * `out8` is "" for a plain ASCII path.  1 = not ASCII and no 8.3 names known
+ * (not on Windows): the entry works where the firmware opens the long name. */
+int xw_rom_for_psp(const char *rom_path, const char *rel, char *out, size_t cap,
+                   char *out8, size_t cap8);
 
 /* GBAdhoc's own art for a ROM, if the install has it: hero/<stem>.png (a
  * 480x272 background) and boxart/<stem>.{png,bmp,jpg} (the icon).  Either
@@ -140,6 +149,8 @@ void xw_launch_ini(const xw_entry *e, char *out, size_t cap);
 /* rom and gbadhoc from launch.ini's text ("" when absent).  0 = has rom. */
 int xw_parse_launch_ini(const char *text, char *rom, size_t rom_cap,
                         char *gbadhoc, size_t gb_cap);
+/* launch.ini's rom8 ("" when absent) */
+void xw_parse_launch_rom8(const char *text, char *rom8, size_t cap);
 
 /* A PNG's size from its IHDR.  0 = ok. */
 int xw_png_size(const unsigned char *png, size_t len, int *w, int *h);
@@ -152,6 +163,7 @@ typedef struct
 {
    char title[160];
    char rom[1024];
+   char rom8[1024];          /* launch.ini's rom8, "" when it has none */
    char gbadhoc[256];
    int launcher;
    int has_icon, has_pic;

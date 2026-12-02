@@ -12,6 +12,8 @@
  *   --folder NAME    the entry's folder under PSP/GAME, or CATEGORY/NAME in a
  *                    Categories Lite category (default: from the title)
  *   --template PBP   the launcher EBOOT.PBP (default: the one built in)
+ *   --rom8 PATH      with --rom: the same ROM in FAT 8.3 names (launch.ini's
+ *                    rom8; --rom-file reads them off the card on Windows)
  *
  *   xmbwrap --to565 hero|box IMG OUT.565
  *                    GBAdhoc's own art file from any picture: a hero covers
@@ -65,7 +67,7 @@ int main(int argc, char **argv)
 
 static int run(int argc, char **argv)
 {
-   const char *rom_file = NULL, *rom = NULL, *root = NULL, *title = NULL;
+   const char *rom_file = NULL, *rom = NULL, *rom8 = NULL, *root = NULL, *title = NULL;
    const char *icon = NULL, *bg = NULL, *gb = NULL, *folder = NULL, *tpl = NULL;
    int no_art = 0, i;
    char r_root[1024], r_gb[512], r_rel[1024], t[256], hero[1200], box[1200];
@@ -93,6 +95,7 @@ static int run(int argc, char **argv)
 #define OPT(name, var) if (!strcmp(a, name)) { if (!v) { usage(); return 2; } var = v; i++; continue; }
       OPT("--rom-file", rom_file)
       OPT("--rom", rom)
+      OPT("--rom8", rom8)
       OPT("--root", root)
       OPT("--title", title)
       OPT("--icon", icon)
@@ -164,13 +167,15 @@ static int run(int argc, char **argv)
    }
    e.title = title;
    e.rom = rom;
+   e.rom8 = rom8;
    if (rom_file && rom == r_rel)
    {
-      static char psp_rel[1024];
-      if (xw_rom_for_psp(rom_file, r_rel, psp_rel, sizeof(psp_rel)) != 0)
-         fprintf(stderr, "xmbwrap: warning: \"%s\" has non-ASCII characters and no "
-                         "8.3 name was found; the PSP may not open it. Rename it.\n", r_rel);
+      static char psp_rel[1024], psp_rel8[1024];
+      if (xw_rom_for_psp(rom_file, r_rel, psp_rel, sizeof(psp_rel), psp_rel8, sizeof(psp_rel8)) != 0)
+         fprintf(stderr, "xmbwrap: warning: \"%s\" has non-ASCII characters and its 8.3 "
+                         "name is not known here; it starts only if the PSP opens the long name.\n", r_rel);
       e.rom = psp_rel;
+      e.rom8 = psp_rel8;
    }
    e.gbadhoc = gb;
    e.icon_image = icon;
