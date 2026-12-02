@@ -41,6 +41,10 @@
   itself" was wrong for it and is gone (hardware test, 2026-12-02). The tab also says that the
   PSP's Code box takes more than four places: press → after the 4th letter to type more. A
   room's row says *Linked* or *Waiting*; *Via host* is now *Via this PC*.
+- **The message to send a friend no longer asks for a BIOS file.** It said "the same GBAdhoc
+  build, with gba_bios.bin in place", the opposite of GBAdhoc's guidance. It now says: both
+  PSPs need GBAdhoc 5.0.0 and the same BIOS setup, easiest with a fresh install and no
+  `gba_bios.bin`. The README's desync answer says the same.
 - **A new app icon,** drawn in code at every size from 16 to 256: a paper square, the moon, an
   ink band and the logo's seven-colour rule.
 - **README:** the still hero, the lockup with the outline XMB badge, and the Windows app's

@@ -27,7 +27,10 @@
   function shareText(st) {
     const b = bestCode(st), cd = (st && st.codes) || {};
     const how = 'On your PSP: GBAdhoc > Wireless > Online > Join with code.';
-    const same = 'Use the same GBAdhoc build as me, with gba_bios.bin in place.';
+    // GBAdhoc's own guidance for online play (its README and 5.0.0 notes): 5.0.0 on both PSPs and
+    // the same BIOS setup; the simplest is none (GBAdhoc bundles its own). A gba_bios.bin left on
+    // one PSP only is the most common reason a link is refused. Never tell anyone to add one.
+    const same = 'Both of us need GBAdhoc 5.0.0 and the same BIOS setup: easiest is a fresh install with no gba_bios.bin.';
     if (st && st.verdict === 'open' && b)
       return `Join my GBAdhoc room: ${b.code}. ${how}${b.backup ? ` If that code does not work, use ${b.backup}.` : ''} ${same}`;
     if (cd.inviteLan) return `Join my GBAdhoc room on our Wi-Fi: ${cd.inviteLan}. ${how} ${MORE} ${same}`;

@@ -115,8 +115,13 @@ for (const [name, o, title, shared] of cases) {
   check('ready: the banner still says the ports are open', /UDP 27420-27421 open via UPnP/.test(O.describe(S({ codes })).text));
   check('ready, directory down: the banner names the invite code', /^Ready: friends can join with invite code SC07-2AGV$/.test(O.describe(down).title) || /directory is unreachable/.test(O.describe(down).title));
   const msg = O.shareText(S({ codes }));
-  check('share: room code, how to join, the backup invite, same build and BIOS',
-    /^Join my GBAdhoc room: KQTR\./.test(msg) && /Join with code/.test(msg) && /use SC07-2AGV/.test(msg) && /gba_bios\.bin/.test(msg), msg);
+  check('share: room code, how to join, the backup invite',
+    /^Join my GBAdhoc room: KQTR\./.test(msg) && /Join with code/.test(msg) && /use SC07-2AGV/.test(msg), msg);
+  // GBAdhoc's guidance: 5.0.0 on both PSPs, the same BIOS setup, easiest with no gba_bios.bin at all
+  check('share: 5.0.0 on both, the same BIOS setup, easiest with no gba_bios.bin', /Both of us need GBAdhoc 5\.0\.0 and the same BIOS setup: easiest is a fresh install with no gba_bios\.bin\./.test(msg), msg);
+  const everything = [O.html(S({ codes }), null, {}), O.html(S({ running: false }), null, {}), O.shareText(S({ codes })), O.shareText(S({ verdict: 'lan-only', upnp: { state: 'none', wan: '' }, codes: Object.assign({}, codes, { invite: '' }) })),
+    O.statusHTML(S({ running: false }), { conflict: { port: 27420, freePort: 27422, relay: true, addr: '10.0.0.40', invite: 'ABCD-EFGH', inviteLan: '1800-0A0Y', upnp: { state: 'found' } }, useExternal: true })].join(' ');
+  check('nowhere: advice to put a gba_bios.bin in place', !/with gba_bios\.bin in place|needs? (the )?gba_bios|add (a )?gba_bios/i.test(everything));
   check('share: never the public address', !msg.includes('203.0.113.7'));
   check('share: one big Copy button carries it', h.includes('id="on-copyshare"') && h.includes('data-copylabel="the invite message"'));
   const regging = S({ codes: Object.assign({}, codes, { roomRegistered: false, directory: { state: 'registering', tries: 0 } }) });

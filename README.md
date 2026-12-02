@@ -418,8 +418,11 @@ others) share that Wi-Fi instead of mobile data.
 
 #### The games fell out of step (desynced)
 
-Both players need **the same GBAdhoc build** and **`gba_bios.bin`** in GBAdhoc's folder. That
-includes a player in PPSSPP, which needs the BIOS file too.
+Both players need **GBAdhoc 5.0.0** and **the same BIOS setup**, and the simplest setup is none:
+a fresh 5.0.0 install with no `gba_bios.bin` on either PSP (GBAdhoc bundles its own BIOS). A
+`gba_bios.bin` left on one PSP only is the most common reason a link is refused or falls out of
+step: delete it from `PSP/GAME/GBAdhoc/`, or make sure both players have the same file. That
+includes a player in PPSSPP.
 
 #### Hosting says my router blocks it
 
