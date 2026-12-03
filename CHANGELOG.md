@@ -16,13 +16,15 @@
   its edge at any window size. The band is cut from the new 3840-pixel woodblock plate
   (`desktop/mkclouds.py`), so it is never drawn above its own size, at any Windows scaling; the
   icons on the cards and the PSP's picture are drawn at their own pixel size too.
-- **Themes: Woodblock, Mono, Graphite.** Slate, Teal and Classic are retired. A saved Mono or
-  Graphite is kept; a saved Slate, Teal or Classic starts in Woodblock. Settings › Theme shows
-  a card for each.
-- **Icons drawn in the theme.** In Woodblock a game with no art gets a paper title card (a
-  quarter moon, the system's name, the title in the serif), and the default *Box + title* icon
-  is the box art beside the title on the same card; both carry the system's colour as a rule
-  along the foot. By night the card is the dark one. Mono and Graphite draw theirs as before.
+- **Woodblock is the only theme.** Mono, Graphite, Slate, Teal and Classic are gone, and so
+  is the theme row in Settings: *Light* and *Dark* at the foot of the side bar, Woodblock's
+  paper and its night, are the whole choice. A theme saved by an older version is ignored
+  (the app opens in Woodblock; the saved Light or Dark is kept).
+- **Icons drawn in Woodblock.** A game with no art gets a paper title card (a quarter moon,
+  the system's name, the title in the serif), and the default *Box + title* icon is the box
+  art beside the title on the same card; both carry the system's colour as a rule along the
+  foot. By night the card is the dark one. The earlier themes' coloured title cards and their
+  *Box + title* over blurred art are gone with them.
   The cards in the library show these icons sharp at any window size.
 - **No hard cuts.** Changing section, opening a game and switching Dark and Light go through
   short transitions (180 to 280 ms, one easing curve); dialogs fade and scale in, centred; the

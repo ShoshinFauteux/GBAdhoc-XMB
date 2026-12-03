@@ -40,9 +40,8 @@ XMB and it opens straight into GBAdhoc, with the same saves and save states as t
 It comes as two apps with one design. **The PSP app** does everything on the console: it
 finds your ROMs, recognises them, fetches their art over Wi-Fi and makes the entries.
 **The Windows app** does the same over USB, for a whole library at once.
-Both come in the same colour themes, chosen in Settings: **Woodblock**, the default, shown
-here, the GBAdhoc print's warm paper and indigo ink by day and its moonlit night after dark;
-**Mono** and **Graphite**.
+Both wear **Woodblock**, shown here: the GBAdhoc print's warm paper and indigo ink by day,
+and its moonlit night after dark.
 
 **New: play online from your PC.** The Windows app can host GBAdhoc's online link play: press
 *Host*, send your friend a four-letter code, and your PSPs link over the internet, directly
@@ -91,9 +90,9 @@ ROMs are never copied.**
 <sub>Quit to the XMB and the new icon is there, over its hero art. Pick it and GBAdhoc opens with the game.</sub>
 </td>
 <td width="50%" valign="top">
-<picture><source srcset="docs/img/psp-themes.avif" type="image/avif"><img src="docs/img/psp-themes.webp" alt="Animation: Settings, Theme: the app's colours changing from Mono to Graphite, Slate, Teal and Classic, and back to Mono" width="100%"></picture>
-<b>Themes</b><br>
-<sub>Woodblock, the default, by day and by night, Mono and Graphite, in Settings. The Windows app has the same.</sub>
+<picture><source srcset="docs/img/psp-themes.avif" type="image/avif"><img src="docs/img/psp-themes.webp" alt="Animation: Settings, Theme: the PSP app's colours changing" width="100%"></picture>
+<b>By day and by night</b><br>
+<sub>Woodblock on its warm paper, or its night, in Settings. The Windows app has the same two, as Light and Dark.</sub>
 </td>
 </tr>
 <tr>
@@ -163,20 +162,17 @@ Something not working? See the [FAQ and troubleshooting](#faq-and-troubleshootin
 - **Previews the XMB** for each game before it writes anything.
 - **Uses the PSP's own network settings** and works offline: without Wi-Fi you can still make
   entries with the art already on the stick.
-- **Colour themes.** Woodblock (the GBAdhoc print: warm paper, indigo ink, the moon and the
-  mountain ridges, with a serif for names; the default), Woodblock Night (the same on the
-  site's dark ground, the moon as the one light), Mono (true mono black: layered dark greys,
-  off-white text and a soft silver accent) and Graphite (neutral greys with an amber accent).
-  Change it in Settings › Theme with ◀ and ▶; it applies at once and is kept. A saved Mono or
-  Graphite is kept; Slate, Teal and Classic are retired, and a PSP that had one of them starts
-  in Woodblock, as new installs do.
+- **Woodblock, by day and by night.** Woodblock (the GBAdhoc print: warm paper, indigo ink,
+  the moon and the mountain ridges, with a serif for names; the default) and Woodblock Night
+  (the same on the site's dark ground, the moon as the one light). Change it in Settings ›
+  Theme with ◀ and ▶; it applies at once and is kept. A PSP that had one of the earlier
+  colour themes starts in Woodblock, as new installs do.
 
 ### Windows app
 
 - **One exe, nothing to install.** The UI is inside it, shown by the WebView2 runtime that
-  Windows 10 and 11 include. The same colour themes as the PSP app, in Settings › Theme:
-  Woodblock (the default; Dark and Light at the foot of the side bar are its night and its
-  paper), Mono and Graphite, each in dark or light. It moves without hard cuts: sections,
+  Windows 10 and 11 include. It wears Woodblock, as the PSP app does: Light and Dark at the
+  foot of the side bar are its paper and its night. It moves without hard cuts: sections,
   a game's panel and dialogs fade and slide in, and the library scrolls at 60 frames a second
   with hundreds of games.
 - **Finds the PSP by itself**, whatever drive letter Windows gives it, on a PSP-1000, 2000, 3000
@@ -219,13 +215,12 @@ gbadhoc = PSP/GAME/GBAdhoc
   background (PIC1, 480x272) and its `launch.ini` differ.
 - **The launcher starts your installed GBAdhoc** in its launch mode, with the ROM from
   `launch.ini`. Updating GBAdhoc updates every entry.
-- **The theme is only the app's.** What of an entry it reaches is the icon it draws: the
-  title card a game with no art gets, and in Woodblock the default *Box + title* icon too (the
-  box art beside the game's name on the paper card, with the system's colour as a rule along
-  the foot). Mono and Graphite draw title cards in their own colour family, as before. An
-  entry keeps the icon it was written with; changing the theme only changes entries made or
-  updated after.
-  Box art, hero art, your own pictures and the launcher are the same in every theme.
+- **Day and night are only the app's.** What of an entry they reach is the icon the app
+  draws: the title card a game with no art gets, and the default *Box + title* icon (the box
+  art beside the game's name on the card, with the system's colour as a rule along the foot):
+  the paper card by day, the dark one by night. An entry keeps the icon it was written with;
+  switching only changes entries made or updated after.
+  Box art, hero art, your own pictures and the launcher are the same by day and by night.
 - **No ROM is copied.** The ROM stays in GBAdhoc's `roms` folder, so an entry is never a copy
   of a game. Saves, save states, settings and cheats are the game list's own: a game is the
   same game from its entry or from the list.
@@ -331,7 +326,7 @@ psp/tools/run_ppsspp.sh   # Linux/WSL: the PSP app in PPSSPP, driven by a key sc
 psp/tools/test_categories.sh    # Linux/WSL: the PSP app in PPSSPP with Categories Lite folders
 launcher/tests/test_launch.sh   # Linux/WSL: the launcher in PPSSPP: where it finds GBAdhoc
 launcher/tests/test_real_gbadhoc.sh <GBAdhoc zip>   # Linux/WSL: a real GBAdhoc started from a category
-python tools/test_themes.py                  # every theme defines every token, in both apps
+python tools/test_themes.py                  # the Woodblock tokens, in both apps
 python psp/tools/check_shots.py <shots dir>  # contrast, size and overlap of the text in those shots
 ```
 
