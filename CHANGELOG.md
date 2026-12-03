@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (planned 0.3.0-beta.1)
+## 1.0.0 (2026-12-03)
 
 **Woodblock: both apps in the GBAdhoc print's colours, and in motion.**
 
@@ -75,7 +75,7 @@
   **Internet invite**, for friends elsewhere, and **LAN invite**, for PSPs on this Wi-Fi. A PSP
   at home must use the LAN invite: a router does not loop its public address back, and a PSP on
   a WPA2 plugin hears no broadcasts, so the old line "PSPs on this network find this PC by
-  itself" was wrong for it and is gone (hardware test, 2026-12-02). The tab also says that the
+  itself" was wrong for it and is gone. The tab also says that the
   PSP's Code box takes more than four places: press → after the 4th letter to type more. A
   room's row says *Linked* or *Waiting*; *Via host* is now *Via this PC*.
 - **The message to send a friend no longer asks for a BIOS file.** It said "the same GBAdhoc
@@ -152,10 +152,9 @@ two PSPs connected, the rail lists both, marks the one shown, and shows one plug
   that is silent for up to 45 s (was 20 s), carries 1000 datagrams and 256 KB a second per player
   (was 300 and 64 KB), offers a router forward as a third direct path, and tries a direct path
   when only one side is behind a symmetric NAT.
-- **A PSP in the same house as the PC finds it by itself** (home relay discovery, GBAdhoc
-  5.0.0): the PC answers the PSP's question on the home network, so an ordinary invite code
-  works there even when the router does not loop its public address back. The PC answers once
-  it knows its public address (UPnP).
+- **The PC answers GBAdhoc 5.0.0's home relay discovery**: a PSP that asks on the home network
+  is told where the PC is, once the PC knows its public address (UPnP). A PSP on a WPA2 plugin
+  hears no broadcasts, so a PSP at home should use the LAN invite (see *Online* above).
 - **Windows app: the Save mark** follows GBAdhoc's `saves/` folder for a ROM in any sub-folder
   (`roms/racing/Game.gba` saves to `saves/racing/Game.sav`); it looked only in `saves/` and
   `saves/GBA`, `GB`, `GBC`.
@@ -252,6 +251,8 @@ now look in `PSP/GAME` and one folder down, in the category folders, as Categori
   so the Go cases run with a test build that keeps it in a folder of the Memory Stick. Not yet
   run on hardware.
 
+## 0.2.0-beta.1
+
 **Friends outside your network join with a code (Windows, experimental).** A PSP no longer has
 to be pointed at this PC with `online_relay`: it types a code in GBAdhoc's Wireless › Online ›
 Join with code.
@@ -266,7 +267,7 @@ Join with code.
   the directory is down; the tab then puts it first. A LAN invite code is shown for PSPs at home.
 - **Direct or via host.** Two PSPs that join this PC are introduced and hole-punch a direct path;
   this PC forwards only when that fails. Each player's row says *Direct* or *Via host*.
-- **The same relay core**, vendored again from GBAdhoc `092a4879` (`shared/relay/README.md`):
+- **The same relay core**, vendored again from GBAdhoc (`shared/relay/README.md`):
   the directory, the home code, `relay_dirclient.c` and `invite_code.h`.
 - **What it costs the shared server:** about 3.8 KB of UDP payload per two-player room-hour by
   room code (measured: 3,480 B an hour to stay listed, 176 B to register, 105 B per lookup),
@@ -281,12 +282,12 @@ Join with code.
   (one LOOKUP at a loopback directory, 393 B there for the whole session) and the other by invite
   code (GBAdhoc `docs/ONLINE-TUNNEL.md`). The
   fuzzer no longer checks a timer's PEER LEFT as a reply (a false "amplification" on one seed).
-- **Owner decisions (2026-11-05):** both codes, one PSP Join box (room code first, invite code as
+- **How the codes work:** both codes, one PSP Join box (room code first, invite code as
   the backup); codes never expire (an invite is valid while the address and port stay the same);
   the public address hidden until *Show* (an invite code encodes it, so that is cosmetic for
   anyone holding the code); no QR code; relay via this PC when the punch fails.
 - **Both players join.** On the PSP both press *Join with code*; the first in hosts the session
-  (GBAdhoc `claude/online-desktophost`). The PSP's online module checks the code (4 letters, or an
+ . The PSP's online module checks the code (4 letters, or an
   invite's check) before it opens a socket, so the PSP app's boot memory is unchanged.
 - **Vendored invite decoder** is GBAdhoc's 32-bit one; `test_invite` checks it against the first
   decoder on 4 M inputs.
@@ -309,9 +310,19 @@ Join with code.
 - Tests: the Online tab's new states (`online_ui.js`, 125 checks). `test_online directory` runs
   the loopback directory alone, for the README screenshots.
 
-**README:** a short *Play online* section has the host and join steps; all troubleshooting is in the FAQ at the end.
+**Mono, the new default theme (both apps).** A true mono black: a near-black
+ground with layered dark greys, off-white and mid-grey text, and one soft silver accent. There
+is no orange or yellow: warnings are a muted sand and info is a cool grey-blue. Gradients stop
+short of pure black. The XMB badge is an outline, 2 px on the PSP (1 px lines alias on the LCD).
+In the light window the accent turns black. Text meets WCAG AA (fg-4 on cards 5.0:1). New
+installs start in Mono, and a saved theme is kept. Graphite, Slate, Teal and Classic stay
+selectable. `tools/test_themes.py` covers five themes.
 
-**Windows app fixes (owner review of 0.2.0-beta.1).**
+**README:** shown in Mono, with a neutral outlined "XMB" mark and neutral badges. Every image
+is recaptured: the PSP app in PPSSPP, the Windows app with its own capture, and the hero with
+the real PSP model. A short *Play online* section has the host and join steps; all troubleshooting is in the FAQ at the end.
+
+**Windows app fixes.**
 
 - **A busy port is handled.** When Host finds UDP 27420-27421 taken on this PC, the app sends a
   GBR1 PROBE there. If a GBAdhoc relay answers (the standalone `gbadhoc-relay`, say), the tab
@@ -327,13 +338,11 @@ Join with code.
   of the drawn one.
 - Test flags for screenshots: `--size WxH`, `--max`, `--scale 1.25`.
 
-**PSP hardware fixes (fix/hw-net-ui).**
+**PSP fixes, found on a real PSP Go.**
 
 - **PSP: Wi-Fi connects with any saved connection.** The app tried only connection slot 1; it now tries every saved XMB connection (the one that worked last first), as GBAdhoc does, and opens the network dialog only when none connects. Every network failure shows its step and firmware code (Settings > Network, toasts, log).
 - **PSP: clean rounded shapes on hardware.** Pills, rings, outlines and the boot "XMB" plate no longer show seams or doubled edges: the shape tiles are no longer mirrored with flipped UVs and are sampled with filtering.
 - **PSP: the logo's rainbow underline sits on whole pixel rows** instead of stepping between colours.
-
-## 0.2.0-beta.1
 
 **Host online room (Windows, experimental).** The Windows app becomes a 2-in-1: besides making
 XMB entries, its new **Online** tab can host GBAdhoc's online play (4.6.0-beta.4 and later) on

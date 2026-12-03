@@ -10,19 +10,19 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--2.0--or--later-6f6a80?labelColor=3a3555" alt="Licence: GPL-2.0-or-later"></a>
-  <a href="https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases"><img src="https://img.shields.io/badge/release-0.3.0--beta.1%20(pre--release)-0b7d77?labelColor=3a3555" alt="Release: 0.3.0-beta.1, pre-release"></a>
+  <a href="https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases/latest"><img src="https://img.shields.io/badge/release-1.0.0-0b7d77?labelColor=3a3555" alt="Release: 1.0.0"></a>
   <img src="https://img.shields.io/badge/PSP-1000%20%C2%B7%202000%20%C2%B7%203000%20%C2%B7%20Go-6f6a80?labelColor=3a3555" alt="PSP-1000, 2000, 3000 and Go">
   <img src="https://img.shields.io/badge/Windows-10%20%C2%B7%2011-6f6a80?labelColor=3a3555" alt="Windows 10 and 11">
 </p>
 
 <p align="center">
-  <a href="https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases"><b>⬇&nbsp; Download the pre-release</b></a>
+  <a href="https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases/latest"><b>⬇&nbsp; Download</b></a>
   &nbsp;&nbsp;·&nbsp;&nbsp; <a href="#how-it-works">How it works</a>
   &nbsp;&nbsp;·&nbsp;&nbsp; <a href="#install">Install</a>
   &nbsp;&nbsp;·&nbsp;&nbsp; <a href="#play-online-host-from-your-pc"><b>Play online</b></a>
   &nbsp;&nbsp;·&nbsp;&nbsp; <a href="#faq-and-troubleshooting">FAQ</a>
   &nbsp;&nbsp;·&nbsp;&nbsp; <a href="#i-use-categories-lite">Categories Lite</a>
-  &nbsp;&nbsp;·&nbsp;&nbsp; <a href="#pre-release-more-work-before-10">Known issues</a>
+  &nbsp;&nbsp;·&nbsp;&nbsp; <a href="#known-issues">Known issues</a>
   &nbsp;&nbsp;·&nbsp;&nbsp; <a href="https://github.com/ShoshinFauteux/GBAdhoc">GBAdhoc</a>
 </p>
 
@@ -50,9 +50,9 @@ whenever the networks allow. See [Play online](#play-online-host-from-your-pc).
 An entry is a small launcher of about 130 KB and a `launch.ini` that names the ROM. **Your
 ROMs are never copied.**
 
-> **This is a pre-release, 0.3.0 beta 1.** It works on a real PSP Go, and there is more to do
-> before 1.0: see [Pre-release: more work before 1.0](#pre-release-more-work-before-10).
-> Entries need **GBAdhoc 4.6.0-beta.4 or later**, which added the launch mode they start. GBAdhoc 5.0.0, the current release, is on the [GBAdhoc releases page](https://github.com/ShoshinFauteux/GBAdhoc/releases).
+> **Use it with GBAdhoc 5.0.0**, the current release, from the [GBAdhoc releases page](https://github.com/ShoshinFauteux/GBAdhoc/releases).
+> Entries start with GBAdhoc 4.6.0-beta.4 or later, which added the launch mode they use; online
+> play needs 5.0.0 on both PSPs. What is still rough is listed under [Known issues](#known-issues).
 
 <br>
 
@@ -112,7 +112,7 @@ ROMs are never copied.**
 
 ## Play online: host from your PC
 
-> **Experimental**, like GBAdhoc's online play itself (4.6.0-beta.4 and later).
+> **Experimental**, like GBAdhoc's online play itself. Both PSPs need GBAdhoc 5.0.0.
 
 **Link play with a friend anywhere.** Press **Host** in the Windows app's Online tab, send your
 friend the four-letter code, and your PSPs link over the internet as if a cable ran between
@@ -247,14 +247,14 @@ whichever app made it. The full contract is in [docs/XMB-LAUNCH.md](docs/XMB-LAU
 
 ## Install
 
-First, install **GBAdhoc 4.6.0-beta.4 or later** in `PSP/GAME/GBAdhoc`, or in a category
+First, install **GBAdhoc 5.0.0** (4.6.0-beta.4 or later works for entries) in `PSP/GAME/GBAdhoc`, or in a category
 folder such as `PSP/GAME/CAT_Emulators/GBAdhoc` if you use Categories Lite, with your ROMs in its
 `roms` folder. Then use either app, or both.
 
 ### PSP app
 
-1. Download `GBAdhoc-XMB-0.3.0-beta.1-psp.zip` from the
-   [pre-release](https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases) and unzip it to the
+1. Download `GBAdhoc-XMB-1.0.0-psp.zip` from the
+   [latest release](https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases/latest) and unzip it to the
    **root** of your Memory Stick or your PSP Go's internal storage. It lands in
    `PSP/GAME/GBAdhocXMB`; you can move that folder into a category folder.
 2. Start **GBAdhoc XMB** from the Game column. It finds GBAdhoc and scans your ROMs.
@@ -264,8 +264,8 @@ folder such as `PSP/GAME/CAT_Emulators/GBAdhoc` if you use Categories Lite, with
 
 ### Windows app
 
-1. Download `GBAdhoc-XMB-0.3.0-beta.1-windows.zip` from the
-   [pre-release](https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases) and unzip it anywhere.
+1. Download `GBAdhoc-XMB-1.0.0-windows.zip` from the
+   [latest release](https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases/latest) and unzip it anywhere.
 2. Connect the PSP in USB mode (on a Go, Settings › USB Connection) and run
    `GBAdhoc-XMB.exe`. It finds the PSP and scans it.
 3. Click a game for its entry, or use *Make all entries*. When the app says *Done*, leave USB
@@ -281,8 +281,8 @@ ROMs, saves and GBAdhoc are never touched.
 
 ## Requirements
 
-- **GBAdhoc 4.6.0-beta.4 or later.** Entries start GBAdhoc's launch mode, which earlier versions
-  do not have.
+- **GBAdhoc 5.0.0.** Entries also start 4.6.0-beta.4 and later, which added the launch mode they
+  use; earlier versions do not have it. Online play needs 5.0.0 on both PSPs.
 - **A PSP running custom firmware.** Developed and tested on ARK-4. PSP-1000, 2000, 3000 and Go.
 - **For art over Wi-Fi on the PSP:** a 2.4 GHz network. For WPA2 networks, ARK-4 with its WPA2
   plugin. Without Wi-Fi the PSP app still makes entries, with the art already on the stick or
@@ -290,21 +290,20 @@ ROMs, saves and GBAdhoc are never touched.
 - **For the Windows app:** Windows 10 or 11 with the WebView2 runtime, which both include. The
   app explains what to do if it is missing.
 
-## Pre-release: more work before 1.0
+## Known issues
 
-GBAdhoc XMB has been tested on a real PSP Go, where it works. This is what we know is left:
-
-- **A PSP Go's internal storage and the network dialog** have only been lightly tested on real
-  hardware. Reports from a Go are welcome.
-- **Making a new Wi-Fi connection on the PSP** is new and has had little testing on real
-  hardware. Reports are welcome, with your PSP model and firmware.
-- **The Windows exe is unsigned**, so SmartScreen warns about it the first time.
+- **The Windows exe is unsigned**, so SmartScreen warns about it the first time: click
+  **More info**, then **Run anyway**.
+- **Wi-Fi on the PSP needs a 2.4 GHz network.**
+- **Making a new Wi-Fi connection from inside the PSP app** is new and has been tested only in
+  PPSSPP so far. Connections saved in the XMB's Network Settings work as before. Reports from a
+  real PSP are welcome, with your PSP model and firmware.
+- **Room codes rely on the directory at `relay.rayquaza.ca`.** If it is down, the invite codes
+  still work, with no server at all.
+- **Online hosting is experimental**, like GBAdhoc's online play. Reports are welcome, with the
+  Online tab's log; see the [FAQ](#faq-and-troubleshooting) for common problems.
 - **A ROM hack's match confidence is fixed** rather than measured, so a hack's score does not
   yet say how close it is to its base game.
-- **Online hosting is experimental.** Reports are welcome, with the Online tab's log; see the
-  [FAQ](#faq-and-troubleshooting) for common problems.
-- **More art sources.** Today box art comes from libretro-thumbnails and hero art from
-  GBAdhoc-heroart only.
 
 Found something else? Open an [issue](https://github.com/ShoshinFauteux/GBAdhoc-XMB/issues)
 with your PSP model, and for the PSP app, `PSP/GAME/GBAdhocXMB/log/xmbapp.log` (in its category

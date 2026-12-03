@@ -34,7 +34,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define XMB_VERSION "0.3.0-beta.1"
+#define XMB_VERSION "1.0.0"
 #define HOST L"https://xmb.gbadhoc/"
 
 typedef struct

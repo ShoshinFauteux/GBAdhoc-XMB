@@ -1684,7 +1684,7 @@ static int http_once(const url_t *u, net_resp *r, size_t max_bytes, volatile int
    if (base)
       snprintf(range, sizeof(range), "Range: bytes=%lu-\r\n", (unsigned long)base);
    n = snprintf(req, sizeof(req),
-                "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: GBAdhoc-XMB/0.2.0-beta.1\r\n"
+                "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: GBAdhoc-XMB/1.0.0\r\n"
                 "Accept: */*\r\nAccept-Encoding: identity\r\n%sConnection: close\r\n\r\n",
                 u->path, u->host, range);
    if (n <= 0 || (size_t)n >= sizeof(req) || st_write(s, req, (size_t)n) != 0)
@@ -2508,7 +2508,7 @@ int nd_request(nd_conn *c, const char *path, int head, int keep, size_t max, uns
    s->c.past_deadline = 0;
    s->c.deadline = now_ms() + 60000u;
    n = snprintf(req, sizeof(req),
-                "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: GBAdhoc-XMB/0.2.0-beta.1 (net test)\r\n"
+                "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: GBAdhoc-XMB/1.0.0 (net test)\r\n"
                 "Accept: */*\r\nAccept-Encoding: identity\r\nConnection: %s\r\n\r\n",
                 head ? "HEAD" : "GET", path ? path : c->u.path, c->u.host, keep ? "keep-alive" : "close");
    if (n <= 0 || (size_t)n >= sizeof(req))

@@ -5,8 +5,8 @@
 1 24 "app.manifest"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 0,3,0,1
-PRODUCTVERSION 0,3,0,1
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -16,9 +16,9 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "The GBAdhoc project"
       VALUE "FileDescription", "GBAdhoc XMB"
-      VALUE "FileVersion", "0.3.0-beta.1"
+      VALUE "FileVersion", "1.0.0"
       VALUE "ProductName", "GBAdhoc XMB"
-      VALUE "ProductVersion", "0.3.0-beta.1"
+      VALUE "ProductVersion", "1.0.0"
       VALUE "OriginalFilename", "GBAdhoc-XMB.exe"
     END
   END
