@@ -85,8 +85,8 @@
 - **A new app icon,** drawn in code at every size from 16 to 256: a paper square, the moon, an
   ink band and the logo's seven-colour rule.
 - **README:** the animated hero again, in Woodblock (the Windows app recedes, the PSP turns to
-  the camera and its screen plays the PSP app at work), the lockup with the outline XMB badge,
-  and the Windows app's pictures in Woodblock.
+  the camera and its screen plays the PSP app at work, ending on Woodblock by day and by
+  night), the lockup with the outline XMB badge, and every picture of both apps in Woodblock.
 
 **Art you get in the app shows in GBAdhoc, and arrives faster.**
 
@@ -162,6 +162,14 @@ two PSPs connected, the rail lists both, marks the one shown, and shows one plug
 
 **Network reliability (PSP).**
 
+- **A new Wi-Fi connection from inside the app.** *Settings › Network* opens a Wi-Fi panel:
+  the saved connections, and *New connection*, or *Set up a new connection* on a PSP that has
+  none. The app scans, you pick the network and type its password in the PSP's keyboard
+  (checked before anything is saved), and the connection is saved into the first free slot
+  the way the XMB's own Network Settings save one, then connected and tested. A saved
+  connection is never changed, a failed test offers to type the password again, keep it or
+  remove it, and the password is never logged. Before, a PSP with no saved connection had to
+  quit to the XMB to make one.
 - **Hotspots connect.** The connection that worked last is remembered (`net.ini`) and tried
   first, each connection gets 30 s and up to three attempts, and the firmware's own error code
   is shown and logged (such as `80410A0B`, a timeout).
@@ -301,17 +309,7 @@ Join with code.
 - Tests: the Online tab's new states (`online_ui.js`, 125 checks). `test_online directory` runs
   the loopback directory alone, for the README screenshots.
 
-**Mono, the new default theme (both apps, owner 2026-11-05).** A true mono black: a near-black
-ground with layered dark greys, off-white and mid-grey text, and one soft silver accent. There
-is no orange or yellow: warnings are a muted sand and info is a cool grey-blue. Gradients stop
-short of pure black. The XMB badge is an outline, 2 px on the PSP (1 px lines alias on the LCD).
-In the light window the accent turns black. Text meets WCAG AA (fg-4 on cards 5.0:1). New
-installs start in Mono, and a saved theme is kept. Graphite, Slate, Teal and Classic stay
-selectable. `tools/test_themes.py` covers five themes.
-
-**README:** shown in Mono, with a neutral outlined "XMB" mark and neutral badges. Every image
-is recaptured: the PSP app in PPSSPP, the Windows app with its own capture, and the hero with
-the real PSP model. A short *Play online* section has the host and join steps; all troubleshooting is in the FAQ at the end.
+**README:** a short *Play online* section has the host and join steps; all troubleshooting is in the FAQ at the end.
 
 **Windows app fixes (owner review of 0.2.0-beta.1).**
 

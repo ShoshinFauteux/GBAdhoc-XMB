@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--2.0--or--later-6f6a80?labelColor=3a3555" alt="Licence: GPL-2.0-or-later"></a>
-  <a href="https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases"><img src="https://img.shields.io/badge/release-0.2.0--beta.1%20(pre--release)-0b7d77?labelColor=3a3555" alt="Release: 0.2.0-beta.1, pre-release"></a>
+  <a href="https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases"><img src="https://img.shields.io/badge/release-0.3.0--beta.1%20(pre--release)-0b7d77?labelColor=3a3555" alt="Release: 0.3.0-beta.1, pre-release"></a>
   <img src="https://img.shields.io/badge/PSP-1000%20%C2%B7%202000%20%C2%B7%203000%20%C2%B7%20Go-6f6a80?labelColor=3a3555" alt="PSP-1000, 2000, 3000 and Go">
   <img src="https://img.shields.io/badge/Windows-10%20%C2%B7%2011-6f6a80?labelColor=3a3555" alt="Windows 10 and 11">
 </p>
@@ -27,9 +27,9 @@
 </p>
 
 <p align="center">
-  <picture><source srcset="docs/img/hero.avif" type="image/avif"><img src="docs/img/hero.webp" alt="Animation: GBAdhoc XMB over the GBAdhoc woodblock print, a pale moon above clouds and mountain ridges: the wordmark with its XMB badge, the line Every game its own place in the XMB, the Windows app's library of box art with Golden Sun's entry open, and a PSP in front of it showing the PSP app's library. The Windows app recedes and the PSP turns to the camera; its screen plays the PSP app at work: the library, getting art from the internet, icon layouts, making four entries, an entry starting GBAdhoc with Golden Sun, and the four themes, Woodblock, Woodblock Night, Mono and Graphite" width="880"></picture>
+  <picture><source srcset="docs/img/hero.avif" type="image/avif"><img src="docs/img/hero.webp" alt="Animation: GBAdhoc XMB over the GBAdhoc woodblock print, a pale moon above clouds and mountain ridges: the wordmark with its XMB badge, the line Every game its own place in the XMB, the Windows app's library of box art with Golden Sun's entry open, and a PSP in front of it showing the PSP app's library. The Windows app recedes and the PSP turns to the camera; its screen plays the PSP app at work: the library, getting art from the internet, icon layouts, making four entries, an entry starting GBAdhoc with Golden Sun, and Settings switching from Woodblock to Woodblock Night and back" width="880"></picture>
   <br>
-  <sub><b>The Windows app and the PSP app</b>, in the Woodblock theme. The PSP is a 3D render of the <a href="https://sketchfab.com/3d-models/sony-psp-dca89d10ec304d0cab76837750df7761">Sony PSP model</a> by <a href="https://sketchfab.com/strov">Ilya Ostrovsky</a>, <a href="http://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</sub>
+  <sub><b>The Windows app and the PSP app</b>, in Woodblock. The PSP is a 3D render of the <a href="https://sketchfab.com/3d-models/sony-psp-dca89d10ec304d0cab76837750df7761">Sony PSP model</a> by <a href="https://sketchfab.com/strov">Ilya Ostrovsky</a>, <a href="http://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</sub>
 </p>
 
 **GBAdhoc XMB is a companion to [GBAdhoc](https://github.com/ShoshinFauteux/GBAdhoc),** the
@@ -50,7 +50,7 @@ whenever the networks allow. See [Play online](#play-online-host-from-your-pc).
 An entry is a small launcher of about 130 KB and a `launch.ini` that names the ROM. **Your
 ROMs are never copied.**
 
-> **This is a pre-release, 0.2.0 beta 1.** It works on a real PSP Go, and there is more to do
+> **This is a pre-release, 0.3.0 beta 1.** It works on a real PSP Go, and there is more to do
 > before 1.0: see [Pre-release: more work before 1.0](#pre-release-more-work-before-10).
 > Entries need **GBAdhoc 4.6.0-beta.4 or later**, which added the launch mode they start. GBAdhoc 5.0.0, the current release, is on the [GBAdhoc releases page](https://github.com/ShoshinFauteux/GBAdhoc/releases).
 
@@ -162,9 +162,12 @@ Something not working? See the [FAQ and troubleshooting](#faq-and-troubleshootin
 - **Previews the XMB** for each game before it writes anything.
 - **Uses the PSP's own network settings** and works offline: without Wi-Fi you can still make
   entries with the art already on the stick.
+- **Makes a new Wi-Fi connection** without leaving the app: Settings › Network lists the saved
+  connections and offers *New connection*. Pick the network from a scan, type its password,
+  and the app saves the connection as the XMB's Network Settings would, then tests it.
 - **Woodblock, by day and by night.** Woodblock (the GBAdhoc print: warm paper, indigo ink,
   the moon and the mountain ridges, with a serif for names; the default) and Woodblock Night
-  (the same on the site's dark ground, the moon as the one light). Change it in Settings ›
+  (the same on a dark ground, the moon as the one light). Change it in Settings ›
   Theme with ◀ and ▶; it applies at once and is kept. A PSP that had one of the earlier
   colour themes starts in Woodblock, as new installs do.
 - **Moves like one piece.** Screens cross-fade with a short slide in the direction you went;
@@ -250,7 +253,7 @@ folder such as `PSP/GAME/CAT_Emulators/GBAdhoc` if you use Categories Lite, with
 
 ### PSP app
 
-1. Download `GBAdhoc-XMB-0.2.0-beta.1-psp.zip` from the
+1. Download `GBAdhoc-XMB-0.3.0-beta.1-psp.zip` from the
    [pre-release](https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases) and unzip it to the
    **root** of your Memory Stick or your PSP Go's internal storage. It lands in
    `PSP/GAME/GBAdhocXMB`; you can move that folder into a category folder.
@@ -261,7 +264,7 @@ folder such as `PSP/GAME/CAT_Emulators/GBAdhoc` if you use Categories Lite, with
 
 ### Windows app
 
-1. Download `GBAdhoc-XMB-0.2.0-beta.1-windows.zip` from the
+1. Download `GBAdhoc-XMB-0.3.0-beta.1-windows.zip` from the
    [pre-release](https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases) and unzip it anywhere.
 2. Connect the PSP in USB mode (on a Go, Settings › USB Connection) and run
    `GBAdhoc-XMB.exe`. It finds the PSP and scans it.
@@ -293,6 +296,8 @@ GBAdhoc XMB has been tested on a real PSP Go, where it works. This is what we kn
 
 - **A PSP Go's internal storage and the network dialog** have only been lightly tested on real
   hardware. Reports from a Go are welcome.
+- **Making a new Wi-Fi connection on the PSP** is new and has had little testing on real
+  hardware. Reports are welcome, with your PSP model and firmware.
 - **The Windows exe is unsigned**, so SmartScreen warns about it the first time.
 - **A ROM hack's match confidence is fixed** rather than measured, so a hack's score does not
   yet say how close it is to its base game.
@@ -453,7 +458,7 @@ Use the **LAN invite**. The Online tab shows two invites, each labelled for who 
 the PC. Many routers do not loop their own public address back into the house, so the room
 code and the Internet invite lead nowhere from inside it; and a PSP on a WPA2 plugin hears no
 broadcasts, so it never finds the PC by itself. The LAN invite is the PC's address on your own
-network, and it works (tested on a PSP-3000, 2026-12-02).
+network, and it works.
 
 An invite is longer than four letters. On the PSP the Code box shows four places and takes
 more: **press → after the 4th letter to type more.**
