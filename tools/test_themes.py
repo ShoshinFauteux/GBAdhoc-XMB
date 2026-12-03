@@ -163,6 +163,33 @@ for t, fmap in {"night": NIGHT, "woodblock": PAPER}.items():
         elif m.group(1)[2:].upper() != want:
             fail.append(f"[{t}] psp {f} = #{m.group(1)[2:]} but brand.css {tok} = #{want}")
 
+# The cards (ICON0) both apps paint: psp/art.c CARD_DAY / CARD_NIGHT (0xAABBGGRR, rgba()'s
+# order; the ink's alpha is the painter's) against brand.css's card tokens, the night card
+# with the dark window's, the paper with the light window's.
+CARD_FIELDS = ["bg", "moon", "ink", "rule_gba", "rule_gb", "rule_gbc"]
+CARD_TOKS = {"CARD_DAY": ["--dl-card-bg", "--dl-card-moon", "--dl-card-ink", "--dl-sys-gba", "--dl-sys-gb", "--dl-sys-gbc"],
+             "CARD_NIGHT": ["--card-bg", "--card-moon", "--card-ink", "--sys-gba", "--sys-gb", "--sys-gbc"]}
+art_src = strip_comments(open(os.path.join(ROOT, "psp", "art.c"), encoding="utf-8").read())
+for name, ctoks in CARD_TOKS.items():
+    m = re.search(r"static const card_pal " + name + r"\s*=\s*\{([^}]*)\}", art_src)
+    if not m:
+        fail.append(f"psp/art.c: no card_pal {name}")
+        continue
+    vals = [v.strip() for v in m.group(1).split(",") if v.strip()]
+    if len(vals) != len(CARD_FIELDS):
+        fail.append(f"psp/art.c {name} has {len(vals)} values for {len(CARD_FIELDS)} fields")
+        continue
+    for f, v, tok in zip(CARD_FIELDS, vals, ctoks):
+        want = css_hex(toks.get(tok, ""))
+        h = re.match(r"0x([0-9A-Fa-f]{8})u?$", v)
+        if not want or not h:
+            fail.append(f"[{name}] {f}/{tok}: cannot compare {v!r} with {toks.get(tok)!r}")
+            continue
+        bgr = h.group(1)[2:].upper()
+        if bgr[4:6] + bgr[2:4] + bgr[0:2] != want:
+            fail.append(f"[{name}] psp {f} = {v} (#{bgr[4:6]}{bgr[2:4]}{bgr[0:2]}) but brand.css {tok} = #{want}")
+print("psp/art.c: day and night card palettes checked against brand.css")
+
 for f in fail:
     print("FAIL:", f)
 

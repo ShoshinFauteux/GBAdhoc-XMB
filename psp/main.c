@@ -34,6 +34,7 @@
 #include "gfx.h"
 #include "jobs.h"
 #include "model.h"
+#include "art.h"
 #include "theme.h"
 #include "net.h"
 #include "ui.h"
@@ -586,6 +587,7 @@ int main(int argc, char **argv)
 #endif
    prefs_load();
    theme_set(g_prefs.theme);
+   art_card_night = !g_th->light;
    sceCtrlSetSamplingCycle(0);
    sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
    gfx_init();

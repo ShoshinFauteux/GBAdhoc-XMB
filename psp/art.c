@@ -572,19 +572,40 @@ static float cpu_text(image *im, int face, float x, float y, const char *s, int 
    return pen;
 }
 
-/* ---- the paper cards: what an ICON0 is drawn on ----
- * The brand's icon, the same whatever theme the app is in (it goes on the Memory Stick
- * and sits in the XMB beside every other entry): warm paper, indigo ink, a 3 px rule in
- * the system's colour along the foot.  The title is Shippori Mincho ExtraBold, or Inter
- * 800 (Settings > Icon titles).  desktop/ui/model.js titleCard() paints the same card. */
-#define CARD_BG rgba(0xEF, 0xE7, 0xD2, 255)
-#define CARD_MOON rgba(0xF8, 0xF2, 0xDF, 255)
-#define CARD_INK(a) rgba(0x25, 0x21, 0x3B, (a))
+/* ---- the cards: what an ICON0 is drawn on ----
+ * The brand's icon in the app's look at the time it is drawn, as the Windows app does
+ * (desktop/ui/model.js paintCard/paintSide with cardPal(): brand.css --card-bg and its
+ * friends).  Woodblock: warm paper, indigo ink.  Woodblock Night: a near-black card, moon
+ * cream ink, a darker moon.  A 3 px rule in the system's colour along the foot.  The
+ * shadow and the 1 px keyline round box art are the same ink-shade in both, as on Windows.
+ * The title is Shippori Mincho ExtraBold, or Inter 800 (Settings > Icon titles). */
+typedef struct { uint32_t bg, moon, ink, rule_gba, rule_gb, rule_gbc; } card_pal;
+
+static const card_pal CARD_DAY = {
+   0xFFD2E7EFu, 0xFFDFF2F8u, 0x003B2125u, 0xFFC43F4Fu, 0xFF14946Fu, 0xFF777D0Bu };   /* #efe7d2 #f8f2df #25213b; #4f3fc4 #6f9414 #0b7d77 */
+static const card_pal CARD_NIGHT = {
+   0xFF261A1Bu, 0xFF38282Au, 0x00CFE6EFu, 0xFFFF808Fu, 0xFF0FBC9Bu, 0xFFB0B81Fu };   /* #1b1a26 #2a2838 #efe6cf; #8f80ff #9bbc0f #1fb8b0 */
+
+int art_card_night = 0;
+static const card_pal *cpal = &CARD_DAY;   /* the card being drawn (the art thread's) */
+
+#define CARD_BG (cpal->bg)
+#define CARD_MOON (cpal->moon)
+#define CARD_INK(a) (cpal->ink | (uint32_t)(a) << 24)
 #define CARD_SHADE(a) rgba(0x14, 0x10, 0x28, (a))
 
 static uint32_t card_rule(int sys)
 {
-   return sys == SYS_GBC ? rgba(0x0B, 0x7D, 0x77, 255) : sys == SYS_GB ? rgba(0x6F, 0x94, 0x14, 255) : rgba(0x4F, 0x3F, 0xC4, 255);
+   return sys == SYS_GBC ? cpal->rule_gbc : sys == SYS_GB ? cpal->rule_gb : cpal->rule_gba;
+}
+
+int art_icon_themed(const game *g)
+{
+   /* the title card (no icon: game_has_icon() false), or box + title over box art the app
+    * composes */
+   if (g->icon.kind == ART_NONE)
+      return g->fit == FIT_FIT || g->bg.kind == ART_NONE;
+   return g->fit == FIT_SIDE;      /* (a finished 144x80 icon among them is only read again) */
 }
 
 int art_icon_serif = 1;
@@ -729,7 +750,15 @@ static void card_ground(image *out, int sys)
 /* The title card (no art): the moon's quarter at the top right, the system above, the
  * title standing on the foot: 19 px up to 9 letters, 15 up to 24, else 12 (or when one
  * word is 11 letters or more); a size too tall for the card gives way to the next. */
+static int title_card(const char *title, int sys, image *out);
+
 int art_title_card(const char *title, int sys, image *out)
+{
+   cpal = art_card_night ? &CARD_NIGHT : &CARD_DAY;
+   return title_card(title, sys, out);
+}
+
+static int title_card(const char *title, int sys, image *out)
 {
    static const card_size L[] = { { 19, 19.95f, 0 }, { 15, 15.75f, 0 }, { 12, 13.2f, 0 }, { 0, 0, 0 } };
    const char *sysname = sys == SYS_GBA ? "GAME BOY ADVANCE" : sys == SYS_GBC ? "GAME BOY COLOR" : "GAME BOY";
@@ -1044,8 +1073,15 @@ static int icon_layout(const game *g, const image *ic, const image *bg, image *o
 
 int art_icon0(const game *g, image *out)
 {
+   return art_icon0_as(g, art_card_night, out);
+}
+
+int art_icon0_as(const game *g, int night, image *out)
+{
    image ic = { 0 }, bg = { 0 };
-   int has_ic = load_icon_src(g, &ic) == 0, has_bg = 0, rc;
+   int has_ic, has_bg = 0, rc;
+   cpal = night ? &CARD_NIGHT : &CARD_DAY;
+   has_ic = load_icon_src(g, &ic) == 0;
    if ((g->icon.kind == ART_ENTRY || g->icon.kind == ART_CUSTOM) && has_ic && ic.w == 144 && ic.h == 80)
    {
       /* the entry's own ICON0, or a finished 144x80 PNG of the owner's: it IS the icon */
@@ -1055,7 +1091,7 @@ int art_icon0(const game *g, image *out)
    if (g->fit != FIT_FIT || !has_ic)
       has_bg = load_bg_src(g, &bg) == 0;
    if (!has_ic && !has_bg)
-      return art_title_card(g->title, g->sys, out);
+      return title_card(g->title, g->sys, out);
    rc = icon_layout(g, has_ic ? &ic : NULL, has_bg ? &bg : NULL, out);
    img_free(&ic);
    img_free(&bg);

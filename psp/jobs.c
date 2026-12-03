@@ -280,11 +280,12 @@ static void run_request(const req_t *r)
           * key covering everything the icon is made from (sources and their
           * sizes, fit, title, system) */
          char key[3 * PATHCAP + 200], cp[PATHCAP];
-         int hit = 0;
+         int hit = 0, night = art_card_night && art_icon_themed(g);
          /* "w1": the paper cards (a cache an older release left is not this icon); the face
-          * of the title */
-         snprintf(key, sizeof(key), "%d|%s|%ld|%d|%s|%ld|%d|%s|%d|w1%d", g->icon.kind, g->icon.path, file_size(g->icon.path),
-                  g->bg.kind, g->bg.path, file_size(g->bg.path), g->fit, g->title, g->sys, g_prefs.icon_serif);
+          * of the title; "n": a card in Woodblock Night's look (only a card the theme paints:
+          * art alone is the same in both, and a paper card keeps the key it always had) */
+         snprintf(key, sizeof(key), "%d|%s|%ld|%d|%s|%ld|%d|%s|%d|w1%d%s", g->icon.kind, g->icon.path, file_size(g->icon.path),
+                  g->bg.kind, g->bg.path, file_size(g->bg.path), g->fit, g->title, g->sys, g_prefs.icon_serif, night ? "n" : "");
          snprintf(cp, sizeof(cp), "%s/cache/i%08x%08x.raw", g_st.app_dir, fnv(key), fnv(key + 1));
          {
             unsigned char *d;
@@ -304,7 +305,7 @@ static void run_request(const req_t *r)
          }
          if (!hit)
          {
-            if (art_icon0(g, &im) != 0)
+            if (art_icon0_as(g, night, &im) != 0)
                im.px = NULL;
             if (im.px && (im.w != 144 || im.h != 80))
             {

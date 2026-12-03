@@ -8,6 +8,7 @@
 #include <string.h>
 #include <malloc.h>
 
+#include "art.h"
 #include "jobs.h"
 #include "util.h"
 #include "gen/xmb_art.h"
@@ -115,8 +116,19 @@ static void warm_shadows(void)
 
 void kit_theme(int i)
 {
+   int night;
    theme_set(i);
    make_wave();
+   /* the cards follow the look: those the theme paints are made again in it */
+   night = !g_th->light;
+   if (night != art_card_night)
+   {
+      int g;
+      art_card_night = night;
+      for (g = 0; g < g_ngames; g++)
+         if (art_icon_themed(&g_games[g]))
+            g_games[g].icon_img.ver = -1;
+   }
 
    warm_shadows();
 }

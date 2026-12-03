@@ -6,7 +6,8 @@
  * Writes <out>/<n>_icon_<layout>.png, <n>_hero_src.png, <n>_pic1.png, and
  * <n>_card_<gba|gb|gbc>.png, the title card a game with no art gets.
  * ICON_FONT=inter in the environment sets the titles in Inter (Settings >
- * Icon titles); a stem that has no picture gives the cards and the plate. */
+ * Icon titles); ICON_NIGHT=1 draws the cards in Woodblock Night's look; a
+ * stem that has no picture gives the cards and the plate. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -138,6 +139,7 @@ int main(int argc, char **argv)
 {
    int i, k;
    if (argc < 5) { fprintf(stderr, "usage: preview_art boxdir herodir outdir \"Title|stem\"...\n"); return 2; }
+   art_card_night = getenv("ICON_NIGHT") && strcmp(getenv("ICON_NIGHT"), "1") == 0;
    if (getenv("ICON_FONT") && strcmp(getenv("ICON_FONT"), "inter") == 0)
       art_icon_serif = 0;
    for (i = 4; i < argc; i++)

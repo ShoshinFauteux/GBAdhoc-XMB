@@ -32,6 +32,10 @@ int img_png(const image *im, unsigned char **png, size_t *len);     /* malloc'd 
 /* The ICON0 for a game's current choices and layout (g->fit, FIT_*), a
  * title card when there is no art.  A 144x80 custom PNG goes in as it is. */
 int art_icon0(const game *g, image *out);
+/* the same with the card look given: 0 Woodblock's paper, 1 Woodblock Night's dark card */
+int art_icon0_as(const game *g, int night, image *out);
+/* the icon is a card the theme paints (the title card, box + title), not art alone */
+int art_icon_themed(const game *g);
 /* The PIC1, or -1 when the game has no background chosen.  GBAdhoc hero art
  * (ART_OWN / ART_NET) drops its bottom hint-bar band: the top 228/272 fills
  * the screen, cropped from the left so the subject stays right.  Anything
@@ -49,6 +53,8 @@ int art_check(const char *path, char *why, size_t cap);
 /* the face of the titles on the icons drawn here: Shippori Mincho (1, the default) or Inter
  * (0).  The setting is the app's (prefs icon_serif); this module only reads it here. */
 extern int art_icon_serif;
+/* the cards are drawn in Woodblock Night's look (set with the theme; read when an icon is made) */
+extern int art_card_night;
 /* the title card alone */
 int art_title_card(const char *title, int sys, image *out);
 /* the woodblock night plate, a 480x272 PNG the app carries: the PIC1 of an entry whose
