@@ -40,8 +40,8 @@ XMB and it opens straight into GBAdhoc, with the same saves and save states as t
 It comes as two apps with one design. **The PSP app** does everything on the console: it
 finds your ROMs, recognises them, fetches their art over Wi-Fi and makes the entries.
 **The Windows app** does the same over USB, for a whole library at once.
-Both come in five colour themes, chosen in Settings: **Mono**, the default, shown here,
-**Graphite**, **Slate**, **Teal** and **Classic**.
+The PSP app comes in two themes, chosen in Settings: **Woodblock**, the default (the warm
+paper and indigo ink of the GBAdhoc 5.0.0 print), and **Woodblock Night**.
 
 **New: play online from your PC.** The Windows app can host GBAdhoc's online link play: press
 *Host*, send your friend a four-letter code, and your PSPs link over the internet, directly
@@ -66,7 +66,7 @@ ROMs are never copied.**
 <sub>Every ROM in GBAdhoc's <code>roms</code> folder, recognised by its No-Intro name, with a preview of its place in the XMB. L and R filter by what is in the XMB, what is not, and what needs attention.</sub>
 </td>
 <td width="50%" valign="top">
-<picture><source srcset="docs/img/psp-game.avif" type="image/avif"><img src="docs/img/psp-game.webp" alt="Animation: Kirby and the Amazing Mirror opened with no box art yet; Get art from the internet finds three box art matches on libretro-thumbnails and the hero art, and the chosen box art goes into the XMB preview" width="100%"></picture>
+<picture><source srcset="docs/img/psp-game.avif" type="image/avif"><img src="docs/img/psp-game.webp" alt="Animation: Kirby and the Amazing Mirror opened with no box art yet; Get art from the internet finds its box art on libretro-thumbnails and the hero art, and the box art goes into the XMB preview" width="100%"></picture>
 <b>One game, your way</b><br>
 <sub><i>Get art from the internet</i>: box art from libretro-thumbnails and hero art from GBAdhoc-heroart, over the PSP's own Wi-Fi. Or change the title, pick the art yourself, or use a picture from the PSP.</sub>
 </td>
@@ -90,9 +90,9 @@ ROMs are never copied.**
 <sub>Quit to the XMB and the new icon is there, over its hero art. Pick it and GBAdhoc opens with the game.</sub>
 </td>
 <td width="50%" valign="top">
-<picture><source srcset="docs/img/psp-themes.avif" type="image/avif"><img src="docs/img/psp-themes.webp" alt="Animation: Settings, Theme: the app's colours changing from Mono to Graphite, Slate, Teal and Classic, and back to Mono" width="100%"></picture>
-<b>Five themes</b><br>
-<sub>Mono, the default, Graphite, Slate, Teal and Classic, in Settings. The Windows app has the same five.</sub>
+<picture><source srcset="docs/img/psp-themes.avif" type="image/avif"><img src="docs/img/psp-themes.webp" alt="Animation: Settings, Theme: the app's colours changing from Woodblock to Woodblock Night and back to Woodblock" width="100%"></picture>
+<b>Two themes</b><br>
+<sub>Woodblock, the default, and Woodblock Night, in Settings.</sub>
 </td>
 </tr>
 <tr>
@@ -162,11 +162,14 @@ Something not working? See the [FAQ and troubleshooting](#faq-and-troubleshootin
 - **Previews the XMB** for each game before it writes anything.
 - **Uses the PSP's own network settings** and works offline: without Wi-Fi you can still make
   entries with the art already on the stick.
-- **Five colour themes.** Mono (true mono black: layered dark greys, off-white text and a
-  soft silver accent, the default), Graphite (neutral greys with an amber accent), Slate (cool
-  greys, steel blue), Teal (the logo's teal) and Classic (the indigo and violet of the first
-  beta). Change it in Settings › Theme with ◀ and ▶; it applies at once and is kept. A theme you
-  chose before is kept; new installs start in Mono.
+- **Two themes.** Woodblock (the GBAdhoc 5.0.0 print: warm paper, indigo ink, names in a
+  serif, the moon and the mountains on the start screen; the default) and Woodblock Night
+  (the same on a dark ground). Change it in Settings › Theme with ◀ and ▶; it applies at
+  once and is kept. New installs, and a PSP that had an older theme chosen (Mono, Graphite,
+  Slate, Teal, Classic), start in Woodblock.
+- **Moves like one piece.** Screens cross-fade with a short slide in the direction you went;
+  the highlight glides from row to row and lists scroll smoothly, faster the longer a button is
+  held, easing to a stop and giving a little at either end; art fades in as it loads.
 
 ### Windows app
 
@@ -213,11 +216,12 @@ gbadhoc = PSP/GAME/GBAdhoc
   background (PIC1, 480x272) and its `launch.ini` differ.
 - **The launcher starts your installed GBAdhoc** in its launch mode, with the ROM from
   `launch.ini`. Updating GBAdhoc updates every entry.
-- **The theme is only the app's.** The one piece of an entry it reaches is the title card, the
-  icon a game with no art gets: its Game Boy Advance cards are drawn in the theme's colour
-  family (Game Boy and Game Boy Color cards look the same in every theme). An entry keeps the
-  icon it was written with; changing the theme only changes entries made or updated after.
-  Box art, hero art, your own pictures and the launcher are the same in every theme.
+- **The theme is only the app's.** Nothing of an entry depends on it. The icons the PSP app
+  draws itself, the title card of a game with no art and *Box + title*, are paper cards in
+  every theme: the print's paper, an ink title (Shippori Mincho, or Inter: Settings › Icon
+  titles) and a rule in the system's colour. A game with no hero art gets the woodblock night
+  plate as its background unless you turn that off (Settings › Woodblock background). An
+  entry keeps the icon and background it was written with until you update it.
 - **No ROM is copied.** The ROM stays in GBAdhoc's `roms` folder, so an entry is never a copy
   of a game. Saves, save states, settings and cheats are the game list's own: a game is the
   same game from its entry or from the list.
@@ -348,7 +352,9 @@ The test folders hold placeholder ROMs only: correct headers and names, no game.
 - **[GBAdhoc-heroart](https://github.com/ShoshinFauteux/GBAdhoc-heroart)**, the hero art.
 - **No-Intro**, whose naming every lookup is built on.
 - **Mbed TLS**, for https:// on the PSP; **stb_image** by Sean Barrett, for decoding and encoding
-  art; **Inter** by Rasmus Andersson and **JetBrains Mono**, the typefaces; **PSPSDK / pspdev**
+  art; **Inter** by Rasmus Andersson, **Shippori Mincho** by FONTDASU and **JetBrains Mono**,
+  the typefaces; **PSPSDK / pspdev**
+
   and **psp-cfw-sdk**, the PSP toolchain.
 - **ShoshinFauteux**, project lead.
 

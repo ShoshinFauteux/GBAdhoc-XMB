@@ -3,9 +3,9 @@
 
     python tools/bake_art.py          (from psp/; needs headless Chrome: CHROME=path)
 
-- The GBAdhoc logo (desktop/ui/assets/logo-dark@2x.png, the project's own) at the
-  sizes the design draws it: 66x24 (top bar), 176x64 (boot), 104x38 (the
-  GBAdhoc item in the XMB preview).  Area-averaged in premultiplied alpha.
+- The GBAdhoc logo (desktop/ui/assets/logo-dark@2x.png, the project's own) at 104x38:
+  the GBAdhoc item in the XMB preview.  Area-averaged in premultiplied alpha.  (The app's
+  own top bar and start screen draw the wordmark from gen/xmb_wood.h, bake_wood.py.)
 - The XMB category glyphs from tools/glyphs.js (GLYPHS: set/photo/music/video/game/net)
   at 22 and 34 px.  They are SVG, so they are rasterised by headless Chrome
   (exact, anti-aliased) -- the art is the design's own vector drawing.
@@ -123,9 +123,7 @@ def snapped(im):
 def main():
     glyphs = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, 'glyphs.js')
     logo = Image.open(os.path.join(REPO, 'desktop', 'ui', 'assets', 'logo-dark@2x.png'))
-    arts = [('logo_top', snapped(premul_resize(logo, (66, 24)))),
-            ('logo_boot', snapped(premul_resize(logo, (176, 64)))),
-            ('logo_item', snapped(premul_resize(logo, (104, 38))))]
+    arts = [('logo_item', snapped(premul_resize(logo, (104, 38))))]
     gl = chrome_raster(glyph_svgs(glyphs), (22, 34))
     for (name, sz), im in sorted(gl.items()):
         arts.append((f'cat_{name}_{sz}', im))

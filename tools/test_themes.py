@@ -4,17 +4,24 @@
     python tools/test_themes.py
 
 desktop/ui/brand.css: each [data-theme=...] block must define the same set of
-custom properties (the union of all of them), and the four themes must be
-graphite, slate, teal and classic.  psp/theme.c: each g_themes[] entry must
-give a value for every field of theme_t (psp/theme.h) -- a missing trailing
-initialiser would silently be 0, i.e. transparent black -- and the colours
-both apps share must agree with brand.css.  Exit 0 on success.
+custom properties (the union of all of them).  psp/theme.c: each g_themes[]
+entry must give a value for every field of theme_t (psp/theme.h) -- a missing
+trailing initialiser would silently be 0, i.e. transparent black -- and the
+colours both apps share must agree with brand.css.  Exit 0 on success.
+
+The PSP's themes are woodblock and night.  The Windows app has
+one Woodblock theme with a dark and a light side (the window's Dark / Light
+switch): the PSP's "night" is checked against its dark tokens and the PSP's
+"woodblock" against its light ones (--dl-*).  While the two apps' Woodblock work
+is on separate branches a tree may hold only one side: a theme the other app
+does not have yet is reported and not compared (--strict makes that a failure).
 """
 import os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-THEMES = ["mono", "graphite", "slate", "teal", "classic"]
-fail = []
+THEMES = ["woodblock", "night"]       # psp/theme.c
+STRICT = "--strict" in sys.argv
+fail, notes = [], []
 
 
 def strip_comments(s):
@@ -29,8 +36,9 @@ for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
     toks = dict(re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", body))
     for n in names:
         blocks.setdefault(n, {}).update(toks)
-if sorted(blocks) != sorted(THEMES):
-    fail.append(f"brand.css themes are {sorted(blocks)}, want {sorted(THEMES)}")
+CSS_THEMES = ["woodblock"]            # the Windows app's (Woodblock: dark + light)
+if sorted(blocks) != sorted(CSS_THEMES):
+    (fail if STRICT else notes).append(f"brand.css themes are {sorted(blocks)}, want {sorted(CSS_THEMES)}")
 every = set().union(*[set(b) for b in blocks.values()]) if blocks else set()
 for t, b in blocks.items():
     miss = sorted(every - set(b))
@@ -112,23 +120,35 @@ SHARED = {"ink0": "--ink-0", "fg": "--fg", "fg2": "--fg-2", "fg3": "--fg-3", "fg
           "ok_text": "--ok-text", "warn_text": "--warn-text", "warn_text2": "--warn-text-2", "bad_text": "--bad-text",
           "info_text2": "--info-text-2", "strip_fade": "--strip-fade", "empty_a": "--empty-a", "empty_b": "--empty-b",
           "xmb_bg": "--xmb-bg", "xmb_wave[0]": "--xmb-wave-a", "xmb_wave[1]": "--xmb-wave-b", "xmb_wave[2]": "--xmb-wave-c"}
-# Classic keeps 0.1.0-beta.1's PSP pending-text tint; the desktop's was the accent itself
+# the PSP's Woodblock (paper) against the Windows theme's light side: PSP field <- --dl-* token
+LIGHT = {"fg": "--dl-text", "fg3": "--dl-text-2", "line": "--dl-line", "line2": "--dl-line-2",
+         "accent": "--dl-accent", "accent_ink": "--dl-accent-ink", "focus": "--dl-focus",
+         "ok_text": "--dl-ok-text", "warn_text": "--dl-warn-text", "bad_text": "--dl-bad-text",
+         "ground": "--dl-bg", "panel": "--dl-panel"}
 for t in THEMES:
-    if t not in psp or t not in blocks:
+    css = "woodblock" if t == "night" else t
+    if t not in psp:
         continue
-    for f, tok in list(SHARED.items()) + ([("accent_text", "--accent-text")] if t != "classic" else []):
-        want = css_hex(blocks[t].get(tok, ""), blocks[t])
+    if css not in blocks:
+        (fail if STRICT else notes).append(f"[{t}] brand.css has no {css} theme in this tree: not compared")
+        continue
+    pairs = list(LIGHT.items()) if t == "woodblock" else list(SHARED.items()) + [("accent_text", "--accent-text")]
+    for f, tok in pairs:
+        if t == "woodblock" and tok not in blocks[css]:
+            (fail if STRICT else notes).append(f"[{t}] brand.css has no {tok} yet: {f} not compared")
+            continue
+        want = css_hex(blocks[css].get(tok, ""), blocks[css])
         got = psp[t].get(f, "")
         m = re.match(r"0x([0-9A-Fa-f]{8})u?$", got)
         if not want or not m:
-            fail.append(f"[{t}] {f}/{tok}: cannot compare {got!r} with {blocks[t].get(tok)!r}")
+            fail.append(f"[{t}] {f}/{tok}: cannot compare {got!r} with {blocks[css].get(tok)!r}")
         elif m.group(1)[2:].upper() != want:
             fail.append(f"[{t}] psp {f} = #{m.group(1)[2:]} but brand.css {tok} = #{want}")
-    for f, tok in [("card_hue", "--card-gba-hue"), ("card_sat", "--card-gba-sat"), ("card_light", "--card-gba-light"), ("card_spread", "--card-spread")]:
-        if float(psp[t].get(f, "nan").rstrip("f")) != float(blocks[t].get(tok, "nan")):
-            fail.append(f"[{t}] psp {f} = {psp[t].get(f)} but brand.css {tok} = {blocks[t].get(tok)}")
 
+for f in notes:
+    print("note:", f)
 for f in fail:
     print("FAIL:", f)
+
 print("themes: PASS" if not fail else f"themes: {len(fail)} failure(s)")
 sys.exit(1 if fail else 0)

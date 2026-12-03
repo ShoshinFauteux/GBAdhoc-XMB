@@ -16,16 +16,89 @@
 void ui_network_connect(void);       /* main.c: saved connections, then the firmware's network dialog */
 void ui_request_exit(void);          /* main.c */
 
+/* ------------------------------------------------------------ motion ---- */
+
+/* Everything that moves is a function of the clock, never of a frame count: a value that
+ * follows its target by an exponential (the same curve whatever the frame rate, and a new
+ * target mid-way simply bends it: nothing waits for an animation to end). */
+static float g_dt;                  /* seconds since the last frame, capped */
+typedef struct { float v; int live; } glide;
+
+static float glide_to(glide *g, float to, float tau)
+{
+   if (!g->live)
+   {
+      g->v = to;
+      g->live = 1;
+   }
+   else
+   {
+      g->v += (to - g->v) * (1 - expf(-g_dt / tau));
+      if (fabsf(to - g->v) < 0.04f)
+         g->v = to;
+   }
+   return g->v;
+}
+
+/* a press that runs into the end of a list: the list gives 7 px and comes back, in .26 s */
+static float bump_at(double t0, int dir)
+{
+   float k = (float)((now_s() - t0) / 0.26);
+   if (!dir || k < 0 || k >= 1)
+      return 0;
+   return (float)dir * 7.0f * sinf(3.14159265f * k) * (1 - k);
+}
+
+/* A change of screen cross-fades from the frame that was showing (gfx_snapshot: a copy
+ * inside VRAM) to the new one, .2 s: a push slides 18 px to the left as it fades, a pop to
+ * the right, the pickers come up from 96 %, and anything to or from a full-screen view (or
+ * a dialog) fades in place. */
+enum { TR_NONE, TR_PUSH, TR_POP, TR_FADE, TR_ZOOM_IN, TR_ZOOM_OUT };
+#define TR_DUR 0.20
+static struct { int kind, snap; double t0; } g_tr;
+
+static float tr_k(void)
+{
+   if (g_tr.kind == TR_NONE)
+      return 1;
+   return ease_out(clampf((float)((now_s() - g_tr.t0) / TR_DUR), 0, 1));
+}
+
+/* how far the old frame has faded: even over the whole .2 s (the slide's curve is nearly
+ * done in a third of it, and a fade on that curve reads as a cut) */
+static float tr_fade(void)
+{
+   float k;
+   if (g_tr.kind == TR_NONE)
+      return 1;
+   k = clampf((float)((now_s() - g_tr.t0) / TR_DUR), 0, 1);
+   return k * k * (3 - 2 * k);
+}
+
 /* ------------------------------------------------------------ state ---- */
 
 enum { V_BOOT, V_HOME, V_GAME, V_PICK, V_TITLE, V_FULL, V_ARRIVE, V_BATCH, V_SETTINGS, V_FOLDERS, V_BROWSE };
 enum { O_NONE, O_CONFIRM, O_SHEET, O_FETCH, O_MAKE, O_BATCHCONFIRM, O_TASK };
 
+static int immersive(int kind)
+{
+   return kind == V_BOOT || kind == V_FULL || kind == V_ARRIVE;
+}
+
+static void trans(int kind, int from, int to)
+{
+   /* two changes in one frame (back out of the arrival AND the batch under it): one fade */
+   if (immersive(from) || immersive(to) || (g_tr.snap && g_tr.kind == TR_FADE))
+      kind = TR_FADE;
+   g_tr.kind = kind;
+   g_tr.t0 = now_s();
+   g_tr.snap = 1;
+}
+
 typedef struct
 {
    int kind;
    double t0;
-   int back;               /* entered by popping back to it */
    int game, which, sel, inited;
    /* title */
    char text[72];
@@ -41,10 +114,13 @@ typedef struct
    int mode;
    int arrived;
    /* lists */
-   tween track;
-   int prev_sel;
    double sel_t;
    char path[PATHCAP];
+   /* motion: the scroll offset, the highlight (position and size), the tab pill; the first
+    * row in view; the bump at a list's end */
+   glide gl_scroll, gl_x, gl_y, gl_h, gl_a, gl_b;
+   int top, bump_dir;
+   double bump_t;
 } view;
 
 #define MAXV 10
@@ -90,14 +166,16 @@ static void toast(const char *msg, uint32_t col)
 static view *push(int kind)
 {
    view *v;
+   int from = g_nv ? cur()->kind : -1;
    if (g_nv >= MAXV)
       return cur();
+   if (from >= 0)
+      trans(kind == V_PICK || kind == V_TITLE ? TR_ZOOM_IN : TR_PUSH, from, kind);
    v = &g_v[g_nv++];
    memset(v, 0, sizeof(*v));
    v->kind = kind;
    v->t0 = now_s();
    v->game = -1;
-   v->prev_sel = -1;
    LOG("push view %d", kind);
    return v;
 }
@@ -106,18 +184,54 @@ static void pop(void)
 {
    if (g_nv > 1)
    {
+      int from = cur()->kind;
       g_nv--;
       cur()->t0 = now_s();
-      cur()->back = 1;
+      trans(from == V_PICK || from == V_TITLE ? TR_ZOOM_OUT : TR_POP, from, cur()->kind);
       LOG("pop to view %d", cur()->kind);
    }
 }
 
 static void replace_top(int kind)
 {
+   int from = g_nv ? cur()->kind : -1;
    if (g_nv)
       g_nv--;
    push(kind);
+   trans(TR_FADE, from, kind);
+}
+
+/* ---- lists that scroll ---- */
+
+/* n rows `pitch` apart with `vis` in view: keeps a row of margin around the selection and
+ * returns the offset to draw at, in px -- it glides there, and gives at the ends */
+static float list_scroll(view *v, int n, int vis, float pitch)
+{
+   int maxtop = n > vis ? n - vis : 0;
+   if (v->sel - 1 < v->top) v->top = v->sel - 1;
+   if (v->sel + 2 > v->top + vis) v->top = v->sel + 2 - vis;
+   if (v->top > maxtop) v->top = maxtop;
+   if (v->top < 0) v->top = 0;
+   return glide_to(&v->gl_scroll, (float)v->top * pitch, 0.07f) + bump_at(v->bump_t, v->bump_dir);
+}
+
+/* the selection's highlight: it glides to the row (y and h in the list's own space) */
+static void list_hilite(view *v, float x, float base, float y, float w, float h)
+{
+   float gy = glide_to(&v->gl_y, y, 0.045f), gh = glide_to(&v->gl_h, h, 0.045f);
+   kit_row_bg(x, base + gy, w, gh, 1);
+}
+
+/* up/down in a list of n: moves, or bumps at the end */
+static void list_move(view *v, int k, int n)
+{
+   if (k == K_UP)
+   {
+      if (v->sel > 0) v->sel--;
+      else { v->bump_t = now_s(); v->bump_dir = -1; }
+   }
+   else if (v->sel + 1 < n) v->sel++;
+   else { v->bump_t = now_s(); v->bump_dir = 1; }
 }
 
 static void close_overlay(void)
@@ -176,53 +290,6 @@ static int neighbours(int gi, int *nb)
    return n;
 }
 
-/* ------------------------------------------------------------ the wash ---- */
-
-static gtex g_wash;
-static int g_wash_game = -1, g_wash_ver = -1;
-
-static void wash_for(int gi)
-{
-   const img_slot *p;
-   game *g = &g_games[gi];
-   if (g_wash_game == gi && g_wash_ver == g->ver)
-      return;
-   p = jobs_pic(gi);
-   if (!p || !p->px || p->w != 480)
-   {
-      if (g->bg.kind == ART_NONE) { g_wash_game = gi; g_wash_ver = g->ver; if (g_wash.px) gtex_free(&g_wash); }
-      return;
-   }
-   if (!g_wash.px)
-      gtex_alloc(&g_wash, 60, 34);
-   {
-      /* 8x8 box average, then blur 2 (= 16 px at full size), saturate 1.1 */
-      image im = { (uint32_t *)malloc(60 * 34 * 4), 60, 34 };
-      int x, y, i, j;
-      if (!im.px) return;
-      for (y = 0; y < 34; y++)
-         for (x = 0; x < 60; x++)
-         {
-            unsigned r = 0, gg = 0, b = 0;
-            for (j = 0; j < 8; j++)
-               for (i = 0; i < 8; i++)
-               {
-                  uint32_t c = p->px[(y * 8 + j) * 480 + x * 8 + i];
-                  r += c & 0xFF; gg += c >> 8 & 0xFF; b += c >> 16 & 0xFF;
-               }
-            im.px[y * 60 + x] = (r / 64) | (gg / 64) << 8 | (b / 64) << 16 | 0xFF000000u;
-         }
-      img_blur(&im, 2);
-      img_saturate(&im, 1.1f);
-      for (y = 0; y < 34; y++)
-         memcpy((uint32_t *)g_wash.px + y * g_wash.bw, im.px + y * 60, 60 * 4);
-      free(im.px);
-      gtex_flush(&g_wash);
-   }
-   g_wash_game = gi;
-   g_wash_ver = g->ver;
-}
-
 /* ------------------------------------------------------------ dialogs ---- */
 
 static void dlg(const char *title, const char *sub, const char *body)
@@ -264,9 +331,10 @@ static void no_space(void);
 
 static float view_dx(const view *v)
 {
-   /* vin/vback: translateX(+-22px) -> 0 over .28 s */
-   float k = ease_out(clampf((float)((now_s() - v->t0) / 0.28), 0, 1));
-   return (v->back ? -22.0f : 22.0f) * (1 - k);
+   /* the slide of a push (in from the right) or a pop (from the left); see ui_draw */
+   float e = tr_k();
+   (void)v;
+   return g_tr.kind == TR_PUSH ? 18 * (1 - e) : g_tr.kind == TR_POP ? -18 * (1 - e) : 0;
 }
 
 /* ---- boot ---- */
@@ -299,35 +367,30 @@ static void draw_boot(view *v)
       sub[0] = 0;
       frac = 1;
    }
-   /* the column: logo 176x64, word, scan text, bar; centred, gap 8 */
    {
-      float total = 64 + 8 + 19 + 8 + 30 + 8 + 4, y0 = floorf((SCR_H - total) / 2);
-      kit_logo(LOGO_BOOT, 152, y0 + floorf(8 * (1 - k1) + 0.5f), 176, 64, 1);
+      /* the woodblock: the moon behind the wordmark, the mountains at the foot; the badge,
+       * what the scan is doing, and its bar */
+      float ty = 160;
+      kit_strip(SCR_H);
+      kit_moon(240, 97, 150);
+      kit_wordmark(1, 138, 62 + floorf(8 * (1 - k1) + 0.5f), 1);
+      gfx_push(0, 8 * (1 - k2), 1, k2);
+      kit_badge(240, 136, 1, 1);
+      gfx_pop();
+      gfx_push(0, 8 * (1 - k3), 1, k3);
+      if (text_w(XF_600_115, msg) > 456)
+         gfx_text_ell(XF_600_115, 12, ty + face_baseline(XF_600_115, 15.5f), 456, msg, C_FG);
+      else
+         gfx_text_center(XF_600_115, 240, ty + face_baseline(XF_600_115, 15.5f), msg, C_FG);
+      if (sub[0])
       {
-         float ww = text_wt(XF_800_12, "XMB", 4.08f) + 8 + 11 - 4.08f, wy = y0 + 72 + 8 * (1 - k2);
-         gfx_push(0, 0, 1, k2 > 0 ? 1 : 0);
-         if (g_theme == TH_MONO)   /* Mono: an outline, 2 px (1 px aliases on the LCD) */
-            gfx_rring(240 - ww / 2, wy, ww, 21, 5, 2, C_FG);
+         if (text_w(XF_400_115, sub) > 400)
+            gfx_text_ell(XF_400_115, 40, ty + 15.5f + face_baseline(XF_400_115, 15.5f), 400, sub, C_FG3);
          else
-            gfx_rrect(240 - ww / 2, wy, ww, 21, 5, C_ACCENT);
-         gfx_text_n(XF_800_12, 240 - ww / 2 + 11, wy + 3 + face_baseline(XF_800_12, 15), "XMB", -1, 4.08f, g_theme == TH_MONO ? C_FG : C_ACCENT_INK);
-         gfx_pop();
+            gfx_text_center(XF_400_115, 240, ty + 15.5f + face_baseline(XF_400_115, 15.5f), sub, C_FG3);
       }
-      {
-         float sy = y0 + 72 + 21 + 16 + 8 * (1 - k3);
-         gfx_push(0, 0, 1, k3 > 0 ? 1 : 0);
-         gfx_text_center(XF_400_11, 240, sy + face_baseline(XF_400_11, 13.75f), msg, C_FG3);
-         if (sub[0])
-         {
-            float w = text_w(XF_500_105, sub);
-            if (w > 270)
-               gfx_text_ell(XF_500_105, 105, sy + 13.75f + face_baseline(XF_500_105, 13), 270, sub, C_FG2);
-            else
-               gfx_text_center(XF_500_105, 240, sy + 13.75f + face_baseline(XF_500_105, 13), sub, C_FG2);
-         }
-         kit_bar(105, sy + 30 + 8, 270, frac);
-         gfx_pop();
-      }
+      kit_bar(150, 197, 180, frac);
+      gfx_pop();
    }
    if (g_task.kind == TASK_SCAN && g_task.done)
    {
@@ -347,15 +410,19 @@ static void draw_boot(view *v)
 
 /* ---- home ---- */
 
-static void chips_for(const game *g, float x, float y, float maxw, int rows)
+/* brief: the status and when the entry was made, nothing the rows beside it already say */
+static void chips_for(const game *g, float x, float y, float maxw, int rows, int brief)
 {
    char c[8][96], tmp[96];
    uint32_t dot[8];
-   int n = 0, st = game_status(g), i, row = 0;
-   float cx = x;
+   int n = 0, st = game_status(g), i, row = 0, tone;
+   float cx = x, pitch = 21;
    snprintf(c[n], 96, "%s", game_status_label(g));
    dot[n++] = status_colour(st);
-   if (g->m.recognised)
+   tone = dot[0] == C_OK ? TONE_OK : dot[0] == C_WARN ? TONE_WARN : dot[0] == C_BAD ? TONE_BAD : TONE_NONE;
+   if (brief)
+      ;
+   else if (g->m.recognised)
    {
       const char *k1 = g->icon.kind == ART_NONE ? "none" : g->icon.kind == ART_OWN ? "GBAdhoc's" :
                        g->icon.kind == ART_NET ? "internet" : g->icon.kind == ART_ENTRY ? "the entry's" : "your picture";
@@ -397,9 +464,9 @@ static void chips_for(const game *g, float x, float y, float maxw, int rows)
       if (w > maxw)
       {
          /* one too long for the line on its own: cut it */
-         gfx_clip(cx, y + row * 21.5f, maxw, 17);
+         gfx_clip(cx, y + row * pitch, maxw, 17);
       }
-      kit_chip(cx, y + row * 21.5f, c[i], dot[i]);
+      kit_chip_tone(cx, y + row * pitch, c[i], dot[i], i ? TONE_NONE : tone);
       if (w > maxw)
          gfx_unclip();
       cx += w + 5;
@@ -411,50 +478,83 @@ static void chips_for(const game *g, float x, float y, float maxw, int rows)
 #define HPV_W 210.0f
 #define HPV_H 119.0f
 
+static void act_rescan(void);
+
+/* no ROMs at all: what to do about it, and the two ways to do it */
+static void draw_empty(view *v)
+{
+   const char *b[2] = { "Add a folder", "Rescan" };
+   char meta[200];
+   float w = kit_button_w(b[0]) + kit_button_w(b[1]) + 21 + 8, x, y;
+   int i;
+   if (v->sel > 1) v->sel = 1;
+   snprintf(meta, sizeof(meta), "Put ROMs in %s/%s/roms, or add a folder.", g_st.dev, g_st.found ? g_st.install_rel : "PSP/GAME/GBAdhoc");
+   kit_strip(246);
+   kit_moon(240, 102, 116);
+   y = 118;
+   gfx_text_center(XF_M800_19, 240, y + face_baseline(XF_M800_19, 21.3f), "No games found yet", C_FG);
+
+   gfx_text_center(XF_400_11, 240, y + 21.3f + 5 + face_baseline(XF_400_11, 14.3f), meta, C_FG3);
+   x = 240 - w / 2;
+   for (i = 0; i < 2; i++)
+      x += kit_button(x, y + 21.3f + 5 + 14.3f + 9, b[i], i == v->sel, 0) + 8;
+}
+
 static void draw_home(view *v)
 {
    static int list[MAX_GAMES];
    int n = lib_list(g_filter, list), i, gi;
-   float dx = view_dx(v), x;
+   float dx = view_dx(v), x, lx = 14, pvx = 256;
    char cnt[48];
    if (g_hsel >= n) g_hsel = n ? n - 1 : 0;
    gi = n ? list[g_hsel] : -1;
    gfx_push(dx, 0, 1, 1);
-   /* the wash: the selected game's background, blurred, faint */
-   if (gi >= 0)
+   if (!g_ngames)
    {
-      wash_for(gi);
-      if (g_wash.px && g_wash_game == gi && g_games[gi].bg.kind != ART_NONE)
-      {
-         /* opacity .16, masked transparent -> 30% -> 70% -> transparent */
-         gfx_tex_vfade(&g_wash, 0.5f, 0.5f, 59, 10.2f * 0 + 10.2f, 0, 32, 480, 51, C_WHITE, 0, 0.16f);
-         gfx_tex_vfade(&g_wash, 0.5f, 10.7f, 59, 13.6f, 0, 83, 480, 68, C_WHITE, 0.16f, 0.16f);
-         gfx_tex_vfade(&g_wash, 0.5f, 24.3f, 59, 9.2f, 0, 151, 480, 51, C_WHITE, 0.16f, 0);
-      }
+      draw_empty(v);
+      gfx_pop();
+      return;
    }
+
    /* tabs: L <  All 9  Not in XMB 7 ...  > R            1 / 9 */
-   x = 12;
-   gfx_text(XF_700_10, x, 38.75f + face_baseline(XF_700_10, 12.5f), "L \xE2\x97\x80", C_FG_SMALL);
-   x = 36.64f;
-   for (i = 0; i < F_COUNT; i++)
    {
-      char num[8];
-      int on = i == g_filter;
-      float w;
-      snprintf(num, sizeof(num), "%d", lib_list(i, NULL));
-      w = text_w(XF_700_11, FILTER_LABEL[i]) + 4 + text_w(XF_600_11, num) + 18;
-      if (on)
-         gfx_rrect(x, 35.13f, w, 19.75f, 9.875f, 0x1FFFFFFFu);
-      gfx_text(XF_700_11, x + 9, 35.13f + face_baseline(XF_700_11, 19.75f), FILTER_LABEL[i], on ? C_WHITE : C_FG3);
-      gfx_text(XF_600_11, x + 9 + text_w(XF_700_11, FILTER_LABEL[i]) + 4, 35.13f + face_baseline(XF_700_11, 19.75f), num,
-               on ? C_FG2 : C_FG_SMALL);
-      x += w + 4;
+      int lf = XF_600_11, nf = XF_500_105;
+      float ty = 36, th = 20, pad = 8, gap = 3;
+      float by = ty + face_baseline(lf, th), px = 0, pw = 0, x0;
+      x = 15;
+      gfx_text(XF_700_10, x, 38.75f + face_baseline(XF_700_10, 12.5f), "L \xE2\x97\x80", C_FG4);
+      x0 = x = x + text_w(XF_700_10, "L \xE2\x97\x80") + 6;
+      /* the pill of the filter in use glides from tab to tab */
+      for (i = 0; i < F_COUNT; i++)
+      {
+         char num[8];
+         float w;
+         snprintf(num, sizeof(num), "%d", lib_list(i, NULL));
+         w = text_w(lf, FILTER_LABEL[i]) + 4 + text_w(nf, num) + pad * 2;
+         if (i == g_filter) { px = x; pw = w; }
+         x += w + gap;
+      }
+      px = glide_to(&v->gl_a, px, 0.05f);
+      pw = glide_to(&v->gl_b, pw, 0.05f);
+      gfx_rrect(px, ty, pw, th, th / 2, g_th->tab_bg);
+      x = x0;
+      for (i = 0; i < F_COUNT; i++)
+      {
+         char num[8];
+         int on = i == g_filter;
+         float w, lw = text_w(lf, FILTER_LABEL[i]);
+         snprintf(num, sizeof(num), "%d", lib_list(i, NULL));
+         w = lw + 4 + text_w(nf, num) + pad * 2;
+         gfx_text(lf, x + pad, by, FILTER_LABEL[i], on ? g_th->tab_fg : C_FG3);
+         gfx_text(nf, x + pad + lw + 4, by, num, on ? g_th->tab_num : C_FG_SMALL);
+         x += w + gap;
+      }
+      gfx_text(XF_700_10, x + 3, 38.75f + face_baseline(XF_700_10, 12.5f), "\xE2\x96\xB6 R", C_FG4);
    }
-   gfx_text(XF_700_10, x, 38.75f + face_baseline(XF_700_10, 12.5f), "\xE2\x96\xB6 R", C_FG_SMALL);
    {
-      int mk = marked_count();
+      int mk = marked_count(), cf = XF_500_105;
       if (n)
-         snprintf(cnt, sizeof(cnt), "%s%s%d / %d", mk ? "" : "", "", g_hsel + 1, n);
+         snprintf(cnt, sizeof(cnt), "%d / %d", g_hsel + 1, n);
       else
          cnt[0] = 0;
       if (mk)
@@ -463,30 +563,31 @@ static void draw_home(view *v)
          snprintf(t2, sizeof(t2), "%d marked \xC2\xB7 %s", mk, cnt);
          snprintf(cnt, sizeof(cnt), "%s", t2);
       }
-      gfx_text_right(XF_600_11, 468, 38.13f + face_baseline(XF_600_11, 13.75f), cnt, C_FG3);
+      gfx_text_right(cf, 468, 38.13f + face_baseline(cf, 13.75f), cnt, C_FG3);
    }
    if (gi < 0)
    {
-      gfx_text(XF_800_15, 24, 66 + face_baseline(XF_800_15, 18), "Nothing here", C_FG3);
-      gfx_text(XF_600_11, 24, 92 + face_baseline(XF_600_11, 13.75f),
-               g_ngames ? "No games match this filter. L and R change the filter." :
-               "No ROMs found. Put them in GBAdhoc's roms folder, or add a folder in Settings.", C_FG2);
+      gfx_text(XF_M800_15, lx, 66 + face_baseline(XF_800_15, 18), "Nothing here", C_FG3);
+      gfx_text(XF_400_11, lx, 92 + face_baseline(XF_600_11, 13.75f),
+               "No games match this filter. L and R change the filter.", C_FG3);
    }
    else
    {
       game *g = &g_games[gi];
-      int nb[2], nn, lines, st[2], ln[2];
+      int nb[2], nn, lines, st[2], ln[2], tf = XF_M800_19;
       char meta[200], sz[32];
-      float hw = HPV_X - 14 - 24, ty;
+      float hw = pvx - 14 - lx, ty;
+      /* what is said about the selection settles in over .14 s (from a third), so stepping
+       * along the strip does not flash one game's words into the next's */
+      gfx_push(0, 0, 1, v->sel_t == 0 ? 1 : 0.35f + 0.65f * clampf((float)((now_s() - v->sel_t) / 0.14), 0, 1));
       /* title (800 19px, two lines, clamped), meta, chips */
-      lines = text_wrap(XF_800_19, g->title, hw, 2, st, ln);
+      lines = text_wrap(tf, g->title, hw, 2, st, ln);
       ty = 66;
       for (i = 0; i < lines; i++)
       {
          char line[160];
          snprintf(line, sizeof(line), "%.*s", ln[i], g->title + st[i]);
-         gfx_text_ell(XF_800_19, 24, ty + 1 + face_baseline(XF_800_19, 21.85f), hw, line, 0x66000000u);
-         gfx_text_ell(XF_800_19, 24, ty + face_baseline(XF_800_19, 21.85f), hw, line, C_FG);
+         gfx_text_ell(tf, lx, ty + face_baseline(tf, 21.85f), hw, line, C_FG);
          ty += 21.85f;
       }
       if (g->size >= 1024 * 1024)
@@ -494,65 +595,75 @@ static void draw_home(view *v)
       else
          snprintf(sz, sizeof(sz), "%d KB", (int)((g->size + 512) / 1024));
       snprintf(meta, sizeof(meta), "%s \xC2\xB7 %s \xC2\xB7 %s", sys_name(g->sys), g->folder, sz);
-      gfx_text_ell(XF_600_11, 24, ty + 5 + face_baseline(XF_600_11, 13.75f), hw, meta, C_FG2);
-      chips_for(g, 24, ty + 5 + 13.75f + 7, hw, lines > 1 ? 2 : 3);
+      gfx_text_ell(XF_400_11, lx, ty + 5 + face_baseline(XF_600_11, 13.75f), hw, meta, C_FG3);
+      chips_for(g, lx, ty + 5 + 13.75f + 7, hw, lines > 1 ? 2 : 3, 0);
+      gfx_pop();
       /* the XMB preview (fixed: the caption sits under the frame, not on it) */
+
       {
          float k = ease_out(clampf((float)((now_s() - v->sel_t) / 0.3), 0, 1)), s = 0.96f + 0.04f * k;
-         float px = HPV_X + HPV_W / 2 * (1 - s), py = HPV_Y + HPV_H / 2 * (1 - s);
-         if (v->sel_t == 0) s = 1, px = HPV_X, py = HPV_Y;
-         gfx_shadow(px, py, HPV_W * s, HPV_H * s, 7, 0, 10, 28, 0, 0x8C000000u);
+         float px = pvx + HPV_W / 2 * (1 - s), py = HPV_Y + HPV_H / 2 * (1 - s);
+         int cf = XF_500_105;
+         if (v->sel_t == 0) s = 1, px = pvx, py = HPV_Y;
+         /* a short, tight shadow: the caption under the frame stays on clean paper */
+         gfx_shadow(px, py, HPV_W * s, HPV_H * s, 7, 0, 8, 16, -10, g_th->light ? 0x99141028u : 0xB3000000u);
          nn = neighbours(gi, nb);
          kit_xmb(gi, px, py, s * HPV_W / 480.0f, 0, 0, 0, nb, nn);
          kit_corners(px, py, HPV_W * s, HPV_H * s, 7);
-         gfx_rring(px, py, HPV_W * s, HPV_H * s, 7, 1, 0x38FFFFFFu);
-         gfx_text(XF_600_105, HPV_X, HPV_Y + HPV_H + 3 + face_baseline(XF_600_105, 13), "Its place in the XMB", C_FG3);
+         gfx_rring(px, py, HPV_W * s, HPV_H * s, 7, 1, C_LINE2);
+         gfx_text(cf, pvx, HPV_Y + HPV_H + 3 + face_baseline(cf, 13), "Its place in the XMB", C_FG3);
       }
    }
-   /* the filmstrip: 76x42 tiles, gap 8, centred on the selection */
+   /* the filmstrip, centred on the selection: 76x42 tiles 8 apart that grow under it, or
+    * (Woodblock) 80x44.5 tiles 6 apart with a focus ring.  The strip and the ring each
+    * glide to where the selection is; a tile's size and weight follow its distance from
+    * the ring, so nothing jumps however fast the selection moves. */
    {
-      float tw = 76, gap = 8, sx = 24 + g_hsel * (tw + gap), tx = 240 - tw / 2 - sx;
-      float total = 48 + n * (tw + gap) - gap, ttx;
+      float tw = 80, th = 44.5f, gap = 6, pitch = tw + gap;
+      float x0 = 12, y0 = 197.75f;
+      float sx = x0 + g_hsel * pitch, tx = 240 - tw / 2 - sx, total = 2 * x0 + n * pitch - gap;
+      float minx = 480 - total < 0 ? 480 - total : 0, ttx, ring;
       if (tx > 0) tx = 0;
-      if (tx < (480 - total < 0 ? 480 - total : 0)) tx = 480 - total < 0 ? 480 - total : 0;
-      if (!v->inited) { tw_set(&v->track, tx); v->inited = 1; }
-      tw_go(&v->track, tx, 0.32f);
-      ttx = tw_val(&v->track);
-      gfx_clip(0, 194, 480, 54);
+      if (tx < minx) tx = minx;
+      if (!v->inited) { v->gl_scroll.live = v->gl_x.live = 0; v->inited = 1; }
+      ttx = glide_to(&v->gl_scroll, tx, 0.085f) - bump_at(v->bump_t, v->bump_dir);
+      ring = glide_to(&v->gl_x, g_hsel * pitch, 0.05f);
+      gfx_clip(0, 190, 480, 56);
       for (i = 0; i < n; i++)
       {
-         float x0 = ttx + 24 + i * (tw + gap), y0 = 199;
-         float k = 0;
-         int sel = i == g_hsel;
+         float xi = ttx + x0 + i * pitch;
          game *g = &g_games[list[i]];
-         if (x0 + tw * 1.2f < 0 || x0 - tw * 0.2f > 480)
+         if (xi + tw * 1.2f < 0 || xi - tw * 0.2f > 480)
             continue;
-         if (sel) k = ease_out(clampf((float)((now_s() - v->sel_t) / 0.25), 0, 1));
-         else if (i == v->prev_sel) k = 1 - ease_out(clampf((float)((now_s() - v->sel_t) / 0.25), 0, 1));
-         if (v->sel_t == 0 && sel) k = 1;
          {
-            float s = 1 + 0.1f * k, op = 0.55f + 0.45f * k;
-            float cx = x0 + tw / 2, cy = y0 + 21, w = tw * s, h = 42 * s, xx = cx - w / 2, yy = cy - h / 2;
-            gfx_shadow(xx, yy, w, h, 4, 0, 2 + 6 * k, 6 + 14 * k, 0, col_alpha(0x80000000u, 1 + 0.2f * k));
-            if (k > 0.01f)
-            {
-               gfx_rring(xx - 4, yy - 4, w + 8, h + 8, 8, 2, col_alpha(C_FOCUS, k));
-               gfx_rring(xx - 2, yy - 2, w + 4, h + 4, 6, 2, col_alpha(C_FOCUS_IN, k));
-            }
-            kit_icon(list[i], xx, yy, w, h, 4, op);
+            float s = 1, op = 1;
+            float cx = xi + tw / 2, cy = y0 + th / 2, w = tw * s, h = th * s, xx = cx - w / 2, yy = cy - h / 2;
+            kit_icon(list[i], xx, yy, w, h, 3, op);
+            gfx_rring(xx, yy, w, h, 3, 1, C_LINE);
             if (g->marked)
             {
-               gfx_rrect(xx + 4, yy + 4, 14, 14, 3, C_OK);
-               gfx_text_center(XF_800_10, xx + 11, yy + 4 + 10.8f, "\xE2\x9C\x93", C_INK0);
+               gfx_rrect(xx + 4, yy + 4, 14, 14, 3, g_th->ok_fill);
+               gfx_text_center(XF_800_10, xx + 11, yy + 4 + 10.8f, "\xE2\x9C\x93", g_th->on_ok);
             }
             /* status dot ON the tile's top border, not on the art */
-            gfx_circle(xx + w - 9, yy, 4.75f, 0xCC05060Fu);
-            gfx_circle(xx + w - 9, yy, 3.5f, status_colour(game_status(g)));
+            gfx_circle(xx + w - 1.5f, yy + 1.5f, 4.5f, g_th->ground);
+            gfx_circle(xx + w - 1.5f, yy + 1.5f, 3, status_colour(game_status(g)));
+         
          }
       }
+      if (n)
+      {
+         /* the 2-ring, where the selection is on its way to */
+         float s = 1, w = tw * s, h = th * s, xx = ttx + x0 + ring + tw / 2 - w / 2, yy = y0 + th / 2 - h / 2;
+         gfx_rring(xx - 3, yy - 3, w + 6, h + 6, 6, 2, C_FOCUS);
+         gfx_rring(xx - 1, yy - 1, w + 2, h + 2, 4, 1, C_FOCUS_IN);
+      
+      }
       gfx_unclip();
-      gfx_hgrad(0, 194, 28, 54, g_th->strip_fade, g_th->strip_fade & 0xFFFFFFu);
-      gfx_hgrad(452, 194, 28, 54, g_th->strip_fade & 0xFFFFFFu, g_th->strip_fade);
+      if (ttx < -0.5f)
+         gfx_hgrad(0, 194, 16, 54, g_th->strip_fade, g_th->strip_fade & 0xFFFFFFu);
+      if (ttx > minx + 0.5f)
+         gfx_hgrad(464, 194, 16, 54, g_th->strip_fade & 0xFFFFFFu, g_th->strip_fade);
    }
    gfx_pop();
 }
@@ -561,7 +672,6 @@ static void home_select(view *v, int to)
 {
    if (to == g_hsel)
       return;
-   v->prev_sel = g_hsel;
    g_hsel = to;
    v->sel_t = now_s();
 }
@@ -572,15 +682,37 @@ static void key_home(view *v, int k)
 {
    static int list[MAX_GAMES];
    int n = lib_list(g_filter, list);
-   if (k == K_LEFT && g_hsel > 0) home_select(v, g_hsel - 1);
-   else if (k == K_RIGHT && g_hsel + 1 < n) home_select(v, g_hsel + 1);
+   if (!g_ngames)
+   {
+      /* the empty library's two buttons */
+      if (k == K_LEFT || k == K_RIGHT) v->sel = k == K_RIGHT;
+      else if (k == K_CROSS && v->sel == 0)
+      {
+         view *b = push(V_BROWSE);
+         snprintf(b->path, sizeof(b->path), "%s", g_st.dev);
+      }
+      else if (k == K_CROSS) act_rescan();
+      else if (k == K_START) push(V_SETTINGS);
+      return;
+   }
+   if (k == K_LEFT)
+   {
+      if (g_hsel > 0) home_select(v, g_hsel - 1);
+      else { v->bump_t = now_s(); v->bump_dir = -1; }
+   }
+   else if (k == K_RIGHT)
+   {
+      if (g_hsel + 1 < n) home_select(v, g_hsel + 1);
+      else if (n) { v->bump_t = now_s(); v->bump_dir = 1; }
+   }
    else if (k == K_L || k == K_R)
    {
+      /* another list: it fades in place, and the strip starts where its selection is */
       g_filter = (g_filter + (k == K_L ? -1 : 1) + F_COUNT) % F_COUNT;
       g_hsel = 0;
-      v->prev_sel = -1;
       v->sel_t = now_s();
       v->inited = 0;
+      trans(TR_FADE, V_HOME, V_HOME);
    }
    else if (k == K_CROSS && n) open_game(list[g_hsel]);
    else if (k == K_SQ && n) { game *g = &g_games[list[g_hsel]]; g->marked = !g->marked; }
@@ -592,6 +724,12 @@ static int hints_home(hint *h)
 {
    static int list[MAX_GAMES];
    int n = lib_list(g_filter, list);
+   if (!g_ngames)
+   {
+      h[0].g = HG_CROSS; h[0].label = "Select";
+      h[1].g = HG_START; h[1].label = "Settings";
+      return 2;
+   }
    h[0].g = HG_CROSS; h[0].label = "Open";
    h[1].g = HG_SQ; h[1].label = n && g_games[list[g_hsel < n ? g_hsel : 0]].marked ? "Unmark" : "Mark";
    h[2].g = HG_TRI; h[2].label = "Actions";
@@ -793,15 +931,19 @@ static void draw_game(view *v)
    game *g = &g_games[v->game];
    row_t r[8];
    int n = game_rows(g, r), i, nb[2], nn = neighbours(v->game, nb), st = game_status(g);
-   float dx = view_dx(v), y = 40;
+   /* the preview: 204x116 at (12,40), r6; Woodblock: 210x119, r7.  The rows beside it */
+   float dx = view_dx(v), y = 38, pw = 210, ph = 119, pr = 7;
+   float rx = 238, rw = 232, rgap = 1, cy = 40 + ph + (8);
+   float lab_x = rx + (9), val_x = lab_x + 66, val_w = rx + rw - 9 - 14 - val_x;
+   float ry[8], rh[8];
    if (v->sel >= n) v->sel = n - 1;
    if (r[v->sel].sep) v->sel++;
    gfx_push(dx, 0, 1, 1);
-   /* the preview, 204x116 at (12,40), r6 */
-   gfx_shadow(12, 40, 204, 116, 6, 0, 6, 20, 0, 0x99000000u);
-   kit_xmb(v->game, 12, 40, 0.425f, 0, 0, 0, nb, nn);
-   kit_corners(12, 40, 204, 116, 6);
-   gfx_rring(12, 40, 204, 116, 6, 1, 0x24FFFFFFu);
+   gfx_shadow(12, 40, pw, ph, pr, 0, 8, 16, -10, g_th->light ? 0x99141028u : 0xB3000000u);
+
+   kit_xmb(v->game, 12, 40, pw / 480.0f, 0, 0, 0, nb, nn);
+   kit_corners(12, 40, pw, ph, pr);
+   gfx_rring(12, 40, pw, ph, pr, 1, C_LINE2);
    {
       char cap[300];
       uint32_t bg = 0, bd = 0, fg = C_FG3;
@@ -809,17 +951,17 @@ static void draw_game(view *v)
       if (st == ST_MISSING)
       {
          snprintf(cap, sizeof(cap), "Its ROM is not on the %s any more: %s. Remove the entry, or put the ROM back.", g_st.label, g->rel);
-         bg = 0x29EF3F6Du; bd = 0x73EF3F6Du; fg = 0xFFFFC4D3u;
+         bg = g_th->bad_soft; bd = g_th->bad_line; fg = g_th->bad_text2;
       }
       else if (g->entry >= 0 && g_entries[g->entry].rom_moved)
       {
          snprintf(cap, sizeof(cap), "Its ROM moved to %s. Update the entry to point launch.ini there.", g->folder);
-         bg = 0x29EF3F6Du; bd = 0x73EF3F6Du; fg = 0xFFFFC4D3u;
+         bg = g_th->bad_soft; bd = g_th->bad_line; fg = g_th->bad_text2;
       }
       else if (g->entry >= 0 && g_entries[g->entry].gb_moved)
       {
          snprintf(cap, sizeof(cap), "GBAdhoc moved to %s. Update the entry to point launch.ini there.", g_st.install_rel);
-         bg = 0x29EF3F6Du; bd = 0x73EF3F6Du; fg = 0xFFFFC4D3u;
+         bg = g_th->bad_soft; bd = g_th->bad_line; fg = g_th->bad_text2;
       }
       else if (g->custom_msg[0])
       {
@@ -838,76 +980,76 @@ static void draw_game(view *v)
       }
       if (cap[0])
       {
-         int st2[5], ln2[5], nl = text_wrap(XF_400_105, cap, 188, 4, st2, ln2), j;
+         int st2[5], ln2[5], nl = text_wrap(XF_400_105, cap, pw - 16, 4, st2, ln2), j;
          float h = nl * 13.65f + 12;
-         gfx_rrect(12, 162, 204, h, 6, bg);
-         gfx_rring(12, 162, 204, h, 6, 1, bd);
+         gfx_rrect(12, cy, pw, h, 6, bg);
+         gfx_rring(12, cy, pw, h, 6, 1, bd);
          for (j = 0; j < nl; j++)
          {
             char line[200];
             snprintf(line, sizeof(line), "%.*s", ln2[j], cap + st2[j]);
-            gfx_text_ell(XF_400_105, 20, 168 + j * 13.65f + face_baseline(XF_400_105, 13.65f), 190, line, fg);
+            gfx_text_ell(XF_400_105, 20, cy + 6 + j * 13.65f + face_baseline(XF_400_105, 13.65f), pw - 14, line, fg);
          }
       }
-      else
-      {
-         char made[160];
-         if (g->entry >= 0)
-         {
-            char day[24];
-            fmt_day(g_entries[g->entry].made, day, sizeof(day));
-            snprintf(made, sizeof(made), "In the XMB since %s \xC2\xB7 PSP/GAME/%s", day, g_entries[g->entry].folder);
-         }
-         else
-            snprintf(made, sizeof(made), "Not in the XMB yet");
-         {
-            int st2[3], ln2[3], nl = text_wrap(XF_600_105, made, 204, 3, st2, ln2), j;
-            for (j = 0; j < nl; j++)
-            {
-               char line[200];
-               snprintf(line, sizeof(line), "%.*s", ln2[j], made + st2[j]);
-               gfx_text(XF_600_105, 12, 162 + j * 13.65f + face_baseline(XF_600_105, 13.65f), line, C_FG3);
-            }
-         }
-      }
+      else chips_for(g, 12, cy, pw, 2, 1);
    }
-   /* the rows, x 228 w 240 */
+   /* the rows: where each is, then the highlight (it glides between them), then their text */
    for (i = 0; i < n; i++)
    {
-      int on = i == v->sel;
-      float h = 23, ox = on ? 2 : 0;
+      float h = 25;
       if (r[i].sep)
       {
-         gfx_rect(236, y + 3, 224, 1, C_LINE);
-         y += 7 + 2;
+         ry[i] = y;
+         rh[i] = 0;
+         y += 11;
          continue;
       }
       if (r[i].wrap)
       {
-         int st2[2], ln2[2], nl = text_wrap(XF_600_12, r[i].v, 155, 2, st2, ln2), j;
-         h = nl > 1 ? 34.78f : 23;
-         kit_row_bg(228 + ox, y, 240, h, on);
+         int st2[2], ln2[2];
+         if (text_wrap(XF_600_12, r[i].v, val_w, 2, st2, ln2) > 1)
+            h = 36.78f;
+      }
+      ry[i] = y;
+      rh[i] = h;
+      y += h + rgap;
+   }
+   list_hilite(v, rx + (0), 0, ry[v->sel], rw, rh[v->sel]);
+   for (i = 0; i < n; i++)
+   {
+      float h = rh[i], ox = 0;
+      y = ry[i];
+      if (r[i].sep)
+      {
+         gfx_rect(rx + (9), y + (5), rw - (18), 1, C_LINE);
+         continue;
+      }
+      if (r[i].wrap)
+      {
+         int st2[2], ln2[2], nl = text_wrap(XF_600_12, r[i].v, val_w, 2, st2, ln2), j;
+         float top = (nl > 1 ? 4 : 5.3f);
          gfx_push(0, 0, 1, r[i].dim ? 0.45f : 1);
-         gfx_text_n(XF_800_105, 235 + ox, y + 3 + face_baseline(XF_800_105, 15.13f) + 2, "TITLE", -1, 0.42f, on ? C_FG2 : C_FG3);
+         gfx_text_n(XF_700_10, lab_x, y + top + face_baseline(XF_700_10, 14.39f) + 0.5f, "TITLE", -1, 0.9f, C_FG3);
          for (j = 0; j < nl; j++)
          {
             char line[200];
             snprintf(line, sizeof(line), "%.*s", ln2[j], r[i].v + st2[j]);
-            gfx_text_ell(XF_600_12, 295 + ox, y + 3 + j * 14.39f + face_baseline(XF_600_12, 14.39f), 155, line, C_FG);
+            gfx_text_ell(XF_600_12, val_x + ox, y + top + j * 14.39f + face_baseline(XF_600_12, 14.39f), val_w, line, C_FG);
          }
-         gfx_text(XF_400_11, 456.77f + ox, y + 3 + face_baseline(XF_400_11, 13.75f), "\xE2\x80\xBA", C_FG_SMALL);
+         gfx_text(XF_600_11, (rx + rw - 14) + ox, y + top + face_baseline(XF_400_11, 14.39f),
+                  "\xE2\x80\xBA", C_FG);
          gfx_pop();
       }
       else
       {
-         float by = y + face_baseline(XF_600_12, 23);
-         kit_row_bg(228 + ox, y, 240, h, on);
+         float by = y + face_baseline(XF_600_12, h);
          gfx_push(0, 0, 1, r[i].dim ? 0.45f : 1);
          if (r[i].act)
          {
-            uint32_t dc = r[i].danger ? C_BAD : r[i].primary ? C_OK : C_ACCENT;
-            gfx_circle(235 + ox + 4, y + 11.5f, 4, dc);
-            gfx_text_ell(XF_600_12, 235 + ox + 16, by, 210, r[i].v, C_WHITE);
+            /* Woodblock: green for something to do, the seal red for what removes */
+            uint32_t dc = r[i].danger ? C_BAD : C_OK;
+            gfx_circle(lab_x + ox + (3.5f), y + h / 2, 3.5f, dc);
+            gfx_text_ell(XF_600_12, lab_x + ox + (15), by, rw - 30, r[i].v, r[i].danger ? C_BAD_TXT : C_HI);
          }
          else
          {
@@ -916,13 +1058,12 @@ static void draw_game(view *v)
             for (j = 0; r[i].k[j] && j < 23; j++)
                up[j] = (char)(r[i].k[j] >= 'a' && r[i].k[j] <= 'z' ? r[i].k[j] - 32 : r[i].k[j]);
             up[j] = 0;
-            gfx_text_n(XF_800_105, 235 + ox, by - 0.5f, up, -1, 0.42f, on ? C_FG2 : C_FG3);
-            gfx_text_ell(r[i].muted ? XF_500_12 : XF_600_12, 295 + ox, by, 155, r[i].v, r[i].muted ? C_FG3 : C_FG);
-            gfx_text(XF_400_11, 456.77f + ox, by, "\xE2\x80\xBA", C_FG_SMALL);
+            gfx_text_n(XF_700_10, lab_x, by, up, -1, 0.9f, C_FG3);
+            gfx_text_ell(r[i].muted ? XF_500_12 : XF_600_12, val_x + ox, by, val_w, r[i].v, r[i].muted ? C_FG3 : C_FG);
+            gfx_text(XF_600_11, (rx + rw - 14) + ox, by, "\xE2\x80\xBA", C_FG);
          }
          gfx_pop();
       }
-      y += h + 2;
    }
    gfx_pop();
 }
@@ -1304,39 +1445,39 @@ static void draw_pick(view *v)
    game *g = &g_games[v->game];
    pick_c *c = g_pick;
    int n = pick_cands(g, v->which, c), i;
-   float dx = view_dx(v), tx;
+   float dx = view_dx(v), tx, ring;
    char h3[200], sub[200];
    const char *foot;
    char fb[200];
    if (v->sel >= n) v->sel = n - 1;
    gfx_push(dx, 0, 1, 1);
    snprintf(h3, sizeof(h3), "%s for %s", v->which ? "Hero art" : "Box art", g->title);
-   gfx_text_ell(XF_800_13, 12, 38 + face_baseline(XF_800_13, 16.25f), 456, h3, C_FG);
+   gfx_text_ell(XF_M800_15, 12, 38 + face_baseline(XF_M800_15, 16.25f), 456, h3, C_FG);
    snprintf(sub, sizeof(sub), "%s%s", v->which ? "PIC1, 480\xC3\x97" "272: fills the screen behind the column." : "Goes into the 144\xC3\x97" "80 icon.",
             g->fetch == FETCH_NONE && jobs_online() == 1 && g->m.recognised ? " Press \xE2\x96\xA1 to look it up on the internet." : "");
    gfx_text_ell(XF_400_11, 12, 56.25f + face_baseline(XF_400_11, 13.75f), 456, sub, C_FG3);
-   /* the rail: cands 118 wide, gap 10, centred on 181 */
+   /* the rail: cands 118 wide, gap 10, centred on 181; it glides, and so does the selection */
    {
       float x = 24 + v->sel * 128.0f, t = 181 - x, total = 48 + n * 128 - 10;
       if (t > 0) t = 0;
       if (t < (480 - total < 0 ? 480 - total : 0)) t = 480 - total < 0 ? 480 - total : 0;
-      if (!v->inited) { tw_set(&v->track, t); v->inited = 1; }
-      tw_go(&v->track, t, 0.32f);
-      tx = tw_val(&v->track);
+      tx = glide_to(&v->gl_scroll, t, 0.085f) - bump_at(v->bump_t, v->bump_dir);
+      ring = glide_to(&v->gl_x, v->sel * 128.0f, 0.05f);
    }
    for (i = 0; i < n; i++)
    {
       float x0 = tx + 24 + i * 128, y0 = 82;
-      int on = i == v->sel;
-      float k = on ? ease_out(clampf((float)((now_s() - v->sel_t) / 0.22), 0, 1)) : 0, s, w, h, xx, yy;
-      if (on && v->sel_t == 0) k = 1;
+      float k = clampf(1 - fabsf(i * 128.0f - ring) / 128.0f, 0, 1), s, w, h, xx, yy;
       if (x0 > 480 || x0 + 118 < 0) continue;
       s = 1 + 0.08f * k;
       w = 118 * s;
       h = 66 * s;
       xx = x0 + 59 - w / 2;
       yy = y0 + 33 - h / 2;
-      gfx_shadow(xx, yy, w, h, 6, 0, 2 + 6 * k, 8 + 16 * k, 0, 0x80000000u);
+      /* blur 8 away from the selection, 24 under it: the two cross-faded (no tile per step) */
+      gfx_shadow(xx, yy, w, h, 6, 0, 2 + 6 * k, 8, 0, col_alpha(kit_shadow(0x80000000u), 1 - k));
+      gfx_shadow(xx, yy, w, h, 6, 0, 2 + 6 * k, 24, 0, col_alpha(kit_shadow(0x80000000u), k));
+
       if (k > 0.01f)
       {
          gfx_rring(xx - 4, yy - 4, w + 8, h + 8, 10, 2, col_alpha(C_FOCUS, k));
@@ -1358,8 +1499,8 @@ static void draw_pick(view *v)
          {
             gtex t;
             memset(&t, 0, sizeof(t));
-            t.px = th->px; t.w = 120; t.h = 68; t.tw = 128; t.th = 128; t.bw = 120; t.psm = 3;
-            gfx_tex(&t, 1, 1, 118, 66, xx, yy, w, h, C_WHITE, 1);
+            t.px = th->px; t.w = 120; t.h = 68; t.tw = 128; t.th = 128; t.bw = 120; t.psm = 3; t.swz = th->swz;
+            gfx_tex(&t, 1, 1, 118, 66, xx, yy, w, h, col_alpha(C_WHITE, jobs_fade(th)), 1);
             if (!c[i].below)
                kit_corners(xx, yy, w, h, 6);
          }
@@ -1375,15 +1516,15 @@ static void draw_pick(view *v)
          float pw;
          snprintf(pc, sizeof(pc), "%d%%", c[i].conf);
          pw = text_w(XF_800_10, pc) + 10;
-         gfx_rrect(xx + w - 4 - pw, yy + h - 4 - 16.5f, pw, 16.5f, 4, 0xC705060Fu);
+         gfx_rrect(xx + w - 4 - pw, yy + h - 4 - 16.5f, pw, 16.5f, 4, kit_plate(0xC705060Fu));
          gfx_text(XF_800_10, xx + w - 4 - pw + 5, yy + h - 4 - 16.5f + face_baseline(XF_800_10, 16.5f),
                   pc, c[i].below ? C_BAD_TXT : c[i].conf < 80 ? C_LOW_TXT : C_GOOD_TXT);
       }
       if (pick_is_current(g, v->which, &c[i]))
       {
          float pw = text_wt(XF_800_10, "IN USE", 0.6f) + 10;
-         gfx_rrect(xx + 4, yy + h - 4 - 17.8f, pw, 17.8f, 4, C_OK);
-         gfx_text_n(XF_800_10, xx + 9, yy + h - 4 - 17.8f + face_baseline(XF_800_10, 17.8f), "IN USE", -1, 0.6f, C_INK0);
+         gfx_rrect(xx + 4, yy + h - 4 - 17.8f, pw, 17.8f, 4, g_th->ok_fill);
+         gfx_text_n(XF_800_10, xx + 9, yy + h - 4 - 17.8f + face_baseline(XF_800_10, 17.8f), "IN USE", -1, 0.6f, g_th->on_ok);
       }
       /* centred, or cut with an ellipsis at the card's width (long file names) */
       {
@@ -1465,8 +1606,16 @@ static void key_pick(view *v, int k)
    game *g = &g_games[v->game];
    pick_c *c = g_pick;
    int n = pick_cands(g, v->which, c);
-   if (k == K_LEFT && v->sel > 0) { v->sel--; v->sel_t = now_s(); }
-   else if (k == K_RIGHT && v->sel + 1 < n) { v->sel++; v->sel_t = now_s(); }
+   if (k == K_LEFT)
+   {
+      if (v->sel > 0) { v->sel--; v->sel_t = now_s(); }
+      else { v->bump_t = now_s(); v->bump_dir = -1; }
+   }
+   else if (k == K_RIGHT)
+   {
+      if (v->sel + 1 < n) { v->sel++; v->sel_t = now_s(); }
+      else { v->bump_t = now_s(); v->bump_dir = 1; }
+   }
    else if (k == K_CROSS)
    {
       pick_c *s = &c[v->sel];
@@ -1576,7 +1725,7 @@ static void draw_title(view *v)
    if (!v->inited) title_init(v);
    gfx_push(dx, 0, 1, 1);
    /* field */
-   gfx_rrect(12, 38, 456, 28, 7, 0x59000000u);
+   gfx_rrect(12, 38, 456, 28, 7, g_th->field);
    gfx_rring(12, 38, 456, 28, 7, 1.5f, v->zone ? C_FOCUS : C_LINE2);
    x = 22 + gfx_text_ell(XF_700_15, 22, 38 + face_baseline(XF_700_15, 28), 380, v->text, C_FG);
    if (fmod(now_s(), 1.0) < 0.5)
@@ -1592,7 +1741,9 @@ static void draw_title(view *v)
       float w = text_w(XF_700_11, v->sugg[c]) + 16;
       if (x + w > 468) w = 468 - x;
       if (w < 30) break;
-      gfx_rrect(x, 72, w, 19.75f, 5, on ? C_ACCENT : 0x12FFFFFFu);
+      gfx_rrect(x, 72, w, 19.75f, 5, on ? C_ACCENT : C_SOFT);
+      if (!on)
+         gfx_rring(x, 72, w, 19.75f, 5, 1, C_LINE);
       gfx_clip(x, 72, w - 4, 20);
       gfx_text(XF_700_11, x + 8, 72 + face_baseline(XF_700_11, 19.75f), v->sugg[c], on ? C_ACCENT_INK : C_FG2);
       gfx_unclip();
@@ -1615,7 +1766,9 @@ static void draw_title(view *v)
             low[1] = 0;
             lab = low;
          }
-         gfx_rrect(kx, ky, kw, 22, 5, on ? C_ACCENT : 0x14FFFFFFu);
+         gfx_rrect(kx, ky, kw, 22, 5, on ? C_ACCENT : C_SOFT);
+         if (!on)
+            gfx_rring(kx, ky, kw, 22, 5, 1, C_LINE);
          gfx_text_center(fn ? XF_700_105 : XF_700_12, kx + kw / 2, ky + face_baseline(fn ? XF_700_105 : XF_700_12, 22),
                          lab, on ? C_ACCENT_INK : fn ? C_FG2 : C_FG);
          col += span;
@@ -1698,7 +1851,7 @@ static void draw_full(view *v)
       int i;
       for (i = 0; i < 3; i++) w += text_w(XF_600_105, t[i]) + (i ? 12 : 0);
       gfx_push(0, 0, 1, a);
-      gfx_rrect(470 - w, 238, w, 24, 7, 0xB805060Fu);
+      gfx_rrect(470 - w, 238, w, 24, 7, kit_plate(0xB805060Fu));
       x = 480 - w;
       for (i = 0; i < 3; i++)
          x += gfx_text(XF_600_105, x, 238 + face_baseline(XF_600_105, 24), t[i], C_FG2) + 12;
@@ -1749,7 +1902,7 @@ static void draw_arrive(view *v)
       w = text_w(XF_700_11, s) + 20;
       if (t >= 1.4f)
       {
-         gfx_rrect(14, 236 + 8 * (1 - k), w, 24, 7, 0xB805060Fu);
+         gfx_rrect(14, 236 + 8 * (1 - k), w, 24, 7, col_alpha(kit_plate(0xB805060Fu), k));
          gfx_text(XF_700_11, 24, 236 + 8 * (1 - k) + face_baseline(XF_700_11, 24), s, C_GOOD_TXT);
       }
    }
@@ -1759,7 +1912,7 @@ static void draw_arrive(view *v)
       float k = clampf((t - 1.8f) / 0.3f, 0, 1);
       float w = 20 + (v->nlist > 1 ? text_w(XF_600_105, a) + 12 : 0) + text_w(XF_600_105, b), x;
       gfx_push(0, 0, 1, k);
-      gfx_rrect(470 - w, 238, w, 24, 7, 0xB805060Fu);
+      gfx_rrect(470 - w, 238, w, 24, 7, kit_plate(0xB805060Fu));
       x = 480 - w;
       if (v->nlist > 1) x += gfx_text(XF_600_105, x, 238 + face_baseline(XF_600_105, 24), a, C_FG2) + 12;
       gfx_text(XF_600_105, x, 238 + face_baseline(XF_600_105, 24), b, C_FG2);
@@ -1816,15 +1969,14 @@ static void draw_batch(view *v)
    else
       snprintf(h3, sizeof(h3), "%s\xE2\x80\xA6 %d of %d", v->mode ? "Making entries" : "Getting art", nok + nbad + nwarn, n);
    gfx_push(dx, 0, 1, 1);
-   gfx_text(XF_800_13, 12, 38 + face_baseline(XF_800_13, 16.25f), h3, C_FG);
+   gfx_text(XF_M800_15, 12, 38 + face_baseline(XF_M800_15, 16.25f), h3, C_FG);
    kit_bar(12, 60.25f, 456, n ? (float)(nok + nbad + nwarn) / n : 0);
-   /* rows: keep the current one in view */
-   top = 0;
+   /* rows: the current one stays in view; the list glides to it */
    {
       int vis = 7, first = cur_i - 3;
       if (first > n - vis) first = n - vis;
       if (first < 0) first = 0;
-      top = first * 24.0f;
+      top = glide_to(&v->gl_scroll, first * 24.0f, 0.09f);
    }
    gfx_clip(0, 68.25f, 480, 7 * 24);
    y = 68.25f - top;
@@ -1913,14 +2065,16 @@ static void act_about(int a)
    add_btn("OK", act_close, 0, 0);
 }
 
-typedef struct { char v[64], small[160]; int tog, st, arrow, pick; uint32_t stc; char stt[16]; } srow;
+typedef struct { char v[64], small[160]; int tog, st, arrow, pick; uint32_t stc; char stt[24]; } srow;
 
-#define NSET 10
+#define NSET 12
 #define SET_KEEP 5
 #define SET_THEME 6
-#define SET_NET 7
-#define SET_GB 8
-#define SET_ABOUT 9
+#define SET_ICONFONT 7
+#define SET_WOODBG 8
+#define SET_NET 9
+#define SET_GB 10
+#define SET_ABOUT 11
 
 static int settings_rows(srow *r)
 {
@@ -1946,7 +2100,14 @@ static int settings_rows(srow *r)
    snprintf(r[SET_THEME].v, 64, "Theme");
    snprintf(r[SET_THEME].small, 160, "the app's colours \xC2\xB7 left or right to change");
    r[SET_THEME].pick = 1;
-   snprintf(r[SET_THEME].stt, 16, "%s", g_th->name);
+   snprintf(r[SET_THEME].stt, sizeof(r[0].stt), "%s", g_th->name);
+   snprintf(r[SET_ICONFONT].v, 64, "Icon titles");
+   snprintf(r[SET_ICONFONT].small, 160, "the letters on the icons made for the XMB");
+   r[SET_ICONFONT].pick = 2;
+   snprintf(r[SET_ICONFONT].stt, sizeof(r[0].stt), "%s", g_prefs.icon_serif ? "Serif" : "Inter");
+   snprintf(r[SET_WOODBG].v, 64, "Woodblock background");
+   snprintf(r[SET_WOODBG].small, 160, "behind an entry whose game has no hero art");
+   r[SET_WOODBG].tog = 1 + g_prefs.wood_pic1;
    snprintf(r[SET_NET].v, 64, "Network");
    jobs_net_info(ssid, sizeof(ssid));
    if (on == 1) snprintf(r[SET_NET].small, 160, "Wi-Fi \"%s\" \xC2\xB7 connected", ssid);
@@ -1963,7 +2124,7 @@ static int settings_rows(srow *r)
       else snprintf(r[SET_NET].small, 160, "not connected%s%s", ne[0] ? " \xC2\xB7 " : "", ne);
    }
    r[SET_NET].st = 1;
-   snprintf(r[SET_NET].stt, 16, "%s", on == 1 ? "Online" : on < 0 ? "Connecting" : "Offline");
+   snprintf(r[SET_NET].stt, sizeof(r[0].stt), "%s", on == 1 ? "Online" : on < 0 ? "Connecting" : "Offline");
    r[SET_NET].stc = on == 1 ? C_GOOD_TXT : on < 0 ? C_LOW_TXT : C_BAD_TXT;
    snprintf(r[SET_GB].v, 64, "GBAdhoc");
    if (g_st.found) snprintf(r[SET_GB].small, 160, "%s%s%s", g_st.version, g_st.version[0] ? " \xC2\xB7 " : "", g_st.install);
@@ -1973,69 +2134,118 @@ static int settings_rows(srow *r)
    return NSET;
 }
 
+/* the two triangles of a theme's swatch: its ground and its ink */
+static void swatch(float x, float y)
+{
+   gfx_rrect(x - 1, y - 1, 12, 12, 3, C_LINE2);
+   gfx_tri(x, y, x + 10, y, x, y + 10, g_th->ground);
+   gfx_tri(x + 10, y, x + 10, y + 10, x, y + 10, C_FG);
+}
+
 static void draw_list_rows_settings(view *v)
 {
    srow r[NSET];
-   int n = settings_rows(r), i, first = 0;
-   float y, dx = view_dx(v);
-   /* 7 rows fit above the hint bar (58..247) */
-   if (v->sel > 6) first = v->sel - 6;
+   int n = settings_rows(r), i, vis = 8;
+   float y, dx = view_dx(v), top = 38, x0 = 10, w = 460, rh = 25, scroll;
    gfx_push(dx, 0, 1, 1);
-   gfx_text(XF_800_13, 12, 38 + face_baseline(XF_800_13, 16.25f), "Settings", C_FG);
-   gfx_clip(0, 58, 480, 190);
-   y = 58.25f - first * 26;
+   scroll = list_scroll(v, n, vis, 26);
+   gfx_clip(0, 31, 480, 215);
+   list_hilite(v, x0 + (0), top - scroll, v->sel * 26.0f, w, rh);
+   y = top - scroll;
    for (i = 0; i < n; i++, y += 26)
    {
       int on = i == v->sel;
-      float x = 19 + (on ? 2 : 0), by = y + face_baseline(XF_600_12, 24);
-      kit_row_bg(12 + (on ? 2 : 0), y, 456, 24, on);
-      x += gfx_text(XF_600_12, x, by, r[i].v, C_FG) + 6;
-      gfx_text_ell(XF_500_105, x, by - 0.5f, (r[i].tog || r[i].st ? 420 : r[i].pick ? 372 : 445) - x, r[i].small, C_FG3);
-      if (r[i].tog) kit_toggle(435 + (on ? 2 : 0), y + 5, r[i].tog == 2);
+      float ox = 0, x = x0 + (9) + ox, by = y + face_baseline(XF_600_12, rh);
+      float right = 461 + ox, limit = 445;
+      if (y < 0 || y > SCR_H)
+         continue;
+      if (r[i].tog)
+      {
+         kit_toggle(435 + ox, y + (5.5f), r[i].tog == 2);
+         limit = 420;
+      }
       else if (r[i].pick)
       {
-         /* < Graphite >: the theme's accent as a swatch, its name, the arrows */
-         float rx = 461 + (on ? 2 : 0), nw = text_w(XF_700_11, r[i].stt);
+         /* < Woodblock >: the theme's swatch, its name (or a value's), the arrows */
+         float rx = right, nw = text_w(XF_700_11, r[i].stt);
          gfx_text_right(XF_700_10, rx, by - 0.5f, "\xE2\x96\xB6", on ? C_FG2 : C_FG_SMALL);
          rx -= text_w(XF_700_10, "\xE2\x96\xB6") + 5;
          gfx_text_right(XF_700_11, rx, by - 0.5f, r[i].stt, C_FG);
          rx -= nw + 6;
-         gfx_rrect(rx - 10, y + 7, 10, 10, 3, C_ACCENT);
-         rx -= 10 + 5;
+         if (r[i].pick == 1)
+         {
+            swatch(rx - 10, y + (7.5f));
+            rx -= 10 + 5;
+         }
          gfx_text_right(XF_700_10, rx, by - 0.5f, "\xE2\x97\x80", on ? C_FG2 : C_FG_SMALL);
+         limit = rx - text_w(XF_700_10, "\xE2\x97\x80") - 10;
       }
-      else if (r[i].st) gfx_text_right(XF_700_11, 461 + (on ? 2 : 0), by - 0.5f, r[i].stt, r[i].stc);
-      else if (r[i].arrow) gfx_text(XF_400_11, 458.77f + (on ? 2 : 0), by, "\xE2\x80\xBA", C_FG_SMALL);
+      else if (r[i].st)
+      {
+         gfx_text_right(XF_700_11, right, by - 0.5f, r[i].stt, r[i].stc);
+         limit = 420;
+      }
+      else if (r[i].arrow) gfx_text(XF_600_11, 458.77f + ox, by, "\xE2\x80\xBA", C_FG);
+      x += gfx_text(XF_600_12, x, by, r[i].v, C_FG) + (8);
+      gfx_text_ell(XF_400_11, x, by - (0), limit - x, r[i].small, C_FG3);
    }
    gfx_unclip();
    gfx_pop();
 }
 
+static void act_rescan(void)
+{
+   int from = cur() ? cur()->kind : -1;
+   g_nv = 0;
+   push(V_BOOT);
+   trans(TR_FADE, from, V_BOOT);
+   jobs_scan();
+}
+
 static void key_settings(view *v, int k)
 {
-   if (k == K_UP && v->sel > 0) v->sel--;
-   else if (k == K_DOWN && v->sel < NSET - 1) v->sel++;
+   if (k == K_UP || k == K_DOWN) list_move(v, k, NSET);
    else if (k == K_CIRCLE || k == K_START) pop();
    else if (v->sel == SET_THEME && (k == K_LEFT || k == K_RIGHT))
    {
+      /* the whole screen changes colour: it fades from the one to the other */
       g_prefs.theme = (g_prefs.theme + (k == K_LEFT ? TH_COUNT - 1 : 1)) % TH_COUNT;
       kit_theme(g_prefs.theme);
       prefs_save();
+      trans(TR_FADE, V_SETTINGS, V_SETTINGS);
+   }
+   else if (v->sel == SET_ICONFONT && (k == K_LEFT || k == K_RIGHT || k == K_CROSS))
+   {
+      art_icon_serif = g_prefs.icon_serif = !g_prefs.icon_serif;
+      prefs_save();
+      kit_remake_icons();
    }
    else if (k == K_CROSS)
    {
       switch (v->sel)
       {
       case 0: push(V_FOLDERS); break;
-      case 1: g_nv = 0; push(V_BOOT); jobs_scan(); break;
+      case 1: act_rescan(); break;
       case 2: g_prefs.prefer_own = !g_prefs.prefer_own; prefs_save(); break;
       case 3: g_prefs.region = (g_prefs.region + 1) % 3; prefs_save(); break;
       case 4: g_prefs.heroes = !g_prefs.heroes; prefs_save(); break;
       case SET_KEEP: g_prefs.keep_art = !g_prefs.keep_art; prefs_save(); break;
+      case SET_WOODBG:
+      {
+         /* every game without hero art shows it, or the XMB's wave, from now on */
+         int i;
+         g_prefs.wood_pic1 = !g_prefs.wood_pic1;
+         prefs_save();
+         for (i = 0; i < g_ngames; i++)
+            if (g_games[i].bg.kind == ART_NONE)
+               game_touch(&g_games[i]);
+         break;
+      }
       case SET_THEME:
          g_prefs.theme = (g_prefs.theme + 1) % TH_COUNT;
          kit_theme(g_prefs.theme);
          prefs_save();
+         trans(TR_FADE, V_SETTINGS, V_SETTINGS);
          break;
       case SET_NET:
          if (jobs_online() == 1)
@@ -2060,14 +2270,16 @@ static void key_settings(view *v, int k)
 static void draw_folders(view *v)
 {
    int n = 1 + g_st.nfolders + 1, i;
-   float y = 58.25f, dx = view_dx(v);
+   float top = 38, x0 = 10, w = 460, rh = 25, y = top, dx = view_dx(v);
+   if (v->sel >= n) v->sel = n - 1;
    gfx_push(dx, 0, 1, 1);
-   gfx_text(XF_800_13, 12, 38 + face_baseline(XF_800_13, 16.25f), "Folders to scan", C_FG);
+   list_hilite(v, x0 + (0), top + bump_at(v->bump_t, -v->bump_dir), v->sel * 26.0f, w, rh);
+   y += bump_at(v->bump_t, -v->bump_dir);
    for (i = 0; i < n; i++, y += 26)
    {
-      int on = i == v->sel, c = 0, j;
+      int c = 0, j;
       char v1[PATHCAP], sm[64];
-      float x = 19 + (on ? 2 : 0), by = y + face_baseline(XF_600_12, 24);
+      float x = x0 + (9), by = y + face_baseline(XF_600_12, rh);
       if (i == 0)
       {
          snprintf(v1, sizeof(v1), "%s/roms", g_st.found ? g_st.install_rel : "PSP/GAME/GBAdhoc");
@@ -2085,14 +2297,13 @@ static void draw_folders(view *v)
          snprintf(v1, sizeof(v1), "Add a folder\xE2\x80\xA6");
          snprintf(sm, sizeof(sm), "anywhere on %s", g_st.dev);
       }
-      kit_row_bg(12 + (on ? 2 : 0), y, 456, 24, on);
       if (i == n - 1)
       {
-         gfx_circle(x + 4, y + 12, 4, C_ACCENT);
+         gfx_circle(x + 4, y + rh / 2, 3.5f, C_OK);
          x += 16;
       }
-      x += gfx_text_ell(XF_600_12, x, by, 300, v1, i == n - 1 ? C_WHITE : C_FG) + 6;
-      gfx_text(XF_500_105, x, by - 0.5f, sm, C_FG3);
+      x += gfx_text_ell(XF_600_12, x, by, 300, v1, i == n - 1 ? C_HI : C_FG) + (8);
+      gfx_text(XF_400_11, x, by - (0), sm, C_FG3);
       if (i == 0) gfx_text_right(XF_700_11, 461, by - 0.5f, "GBAdhoc", C_GOOD_TXT);
    }
    {
@@ -2104,7 +2315,7 @@ static void draw_folders(view *v)
          {
             char line[220];
             snprintf(line, sizeof(line), "%.*s", ln2[j], foot + st2[j]);
-            gfx_text(XF_400_105, 12, y + 4 + j * 13.65f + face_baseline(XF_400_105, 13.65f), line, C_FG3);
+            gfx_text(XF_400_105, 12, top + n * 26 + 4 + j * 13.65f + face_baseline(XF_400_105, 13.65f), line, C_FG3);
          }
       }
    }
@@ -2114,8 +2325,7 @@ static void draw_folders(view *v)
 static void key_folders(view *v, int k)
 {
    int n = 1 + g_st.nfolders + 1;
-   if (k == K_UP && v->sel > 0) v->sel--;
-   else if (k == K_DOWN && v->sel + 1 < n) v->sel++;
+   if (k == K_UP || k == K_DOWN) list_move(v, k, n);
    else if (k == K_CIRCLE) pop();
    else if (k == K_CROSS)
    {
@@ -2205,24 +2415,26 @@ static int folder_scanned(const char *p)
 
 static void draw_browse(view *v)
 {
-   int i, first;
-   float y, dx = view_dx(v);
+   int i, vis = 7;
+   float y, dx = view_dx(v), x0 = 10, w = 460, rh = 25, scroll;
    char h[32];
    if (g_nbr < 0) browse_list();
    gfx_push(dx, 0, 1, 1);
    snprintf(h, sizeof(h), "%s/", g_st.dev);
-   gfx_text(XF_800_13, 12, 38 + face_baseline(XF_800_13, 16.25f), h, C_FG);
+   gfx_text(XF_M800_15, 12, 38 + face_baseline(XF_M800_15, 16.25f), h, C_FG);
    if (!g_nbr)
       gfx_text(XF_400_11, 12, 70, "No folders outside PSP/ on the card.", C_FG3);
-   first = v->sel > 6 ? v->sel - 6 : 0;
-   gfx_clip(0, 58, 480, 190);
-   y = 58.25f - first * 26;
+   scroll = list_scroll(v, g_nbr, vis, 26);
+   gfx_clip(0, 58, 480, 188);
+   if (g_nbr)
+      list_hilite(v, x0 + (0), 58.25f - scroll, v->sel * 26.0f, w, rh);
+   y = 58.25f - scroll;
    for (i = 0; i < g_nbr; i++, y += 26)
    {
-      int on = i == v->sel;
-      float by = y + face_baseline(XF_600_12, 24);
-      kit_row_bg(12 + (on ? 2 : 0), y, 456, 24, on);
-      gfx_text_ell(XF_600_12, 19 + (on ? 2 : 0), by, 360, g_br[i], C_FG);
+      float by = y + face_baseline(XF_600_12, rh);
+      if (y < 20 || y > SCR_H)
+         continue;
+      gfx_text_ell(XF_600_12, x0 + (9), by, 360, g_br[i], C_FG);
       if (folder_scanned(g_br[i])) gfx_text_right(XF_700_11, 461, by - 0.5f, "Scanned", C_GOOD_TXT);
    }
    gfx_unclip();
@@ -2231,8 +2443,7 @@ static void draw_browse(view *v)
 
 static void key_browse(view *v, int k)
 {
-   if (k == K_UP && v->sel > 0) v->sel--;
-   else if (k == K_DOWN && v->sel + 1 < g_nbr) v->sel++;
+   if (k == K_UP || k == K_DOWN) list_move(v, k, g_nbr > 0 ? g_nbr : 1);
    else if (k == K_CIRCLE) { g_nbr = -1; pop(); }
    else if (k == K_CROSS && g_nbr > 0)
    {
@@ -2264,7 +2475,7 @@ static void draw_steps(float x, float y, float w, int maxn)
          char line[200];
          snprintf(line, sizeof(line), "%.*s", ln2[j], g_task.steps[i].msg + st2[j]);
          gfx_text_ell(XF_400_115, x + 20, y + j * 14.94f + face_baseline(XF_400_115, 14.94f), w - 20, line,
-                      g_task.steps[i].st == STEP_PEND ? C_WHITE : C_FG2);
+                      g_task.steps[i].st == STEP_PEND ? C_HI : C_FG2);
       }
       y += nl * 14.94f + 3;
    }
@@ -2290,11 +2501,12 @@ static void draw_btns(float right, float y)
 {
    int i;
    float w = 0, x;
+   float gap = 8;
    for (i = 0; i < g_o.nb; i++)
-      w += kit_button_w(g_o.b[i].label) + (i == g_o.sel ? 21 : 0) + (i ? 6 : 0);
+      w += kit_button_w(g_o.b[i].label) + (i == g_o.sel ? 21 : 0) + (i ? gap : 0);
    x = right - w;
    for (i = 0; i < g_o.nb; i++)
-      x += kit_button(x, y, g_o.b[i].label, i == g_o.sel, g_o.b[i].danger) + 6;
+      x += kit_button(x, y, g_o.b[i].label, i == g_o.sel, g_o.b[i].danger) + gap;
 }
 
 static void fill_fetch_buttons(void)
@@ -2345,7 +2557,7 @@ static void draw_overlay(void)
       }
       h = 11 + 17.75f + (g_o.sub[0] ? 13.75f + 6 : 6) + bodyh + 8 + 26 + 10;
       kit_panel(240 - w / 2, 136 - h / 2, w, h, pop_t);
-      gfx_text(XF_800_14, 14, 11 + face_baseline(XF_800_14, 17.75f), g_o.title, C_FG);
+      gfx_text(XF_M800_15, 14, 11 + face_baseline(XF_M800_15, 17.75f), g_o.title, C_FG);
       {
          float y = 11 + 17.75f;
          if (g_o.sub[0])
@@ -2397,16 +2609,31 @@ static void draw_overlay(void)
       h += 8 + 26 + 10;
       if (h > 250) h = 250;
       kit_panel(240 - w / 2, 136 - h / 2, w, h, pop_t);
-      gfx_text(XF_800_14, 14, 11 + face_baseline(XF_800_14, 17.75f), g_o.title, C_FG);
+      gfx_text(XF_M800_15, 14, 11 + face_baseline(XF_M800_15, 17.75f), g_o.title, C_FG);
       y = 11 + 17.75f + 6 + 2;
+      {
+         /* the highlight glides down the sheet's rows (their heights differ) */
+         static glide gy, gh;
+         static double shown;
+         float yy = y, sy = y, sh = 23;
+         for (i = 0; i < g_o.nb; i++)
+         {
+            int st2[2], ln2[2], nl = g_o.b[i].small[0] ? text_wrap(XF_500_105, g_o.b[i].small, w - 28 - 22, 2, st2, ln2) : 0;
+            float rh = 8 + 15 + nl * 13.1f;
+            if (i == g_o.sel) { sy = yy; sh = rh; }
+            yy += rh + 2;
+         }
+         if (shown != g_o.t0) { gy.live = gh.live = 0; shown = g_o.t0; }
+         sy = glide_to(&gy, sy, 0.045f);
+         kit_row_bg(17, sy, w - 34, glide_to(&gh, sh, 0.045f), 1);
+      }
       for (i = 0; i < g_o.nb; i++)
       {
          int st2[2], ln2[2], nl = g_o.b[i].small[0] ? text_wrap(XF_500_105, g_o.b[i].small, w - 28 - 22, 2, st2, ln2) : 0, j;
          float rh = 8 + 15 + nl * 13.1f;
          gfx_push(0, 0, 1, g_o.b[i].dim ? 0.45f : 1);
-         kit_row_bg(17, y, w - 34, rh, i == g_o.sel);
-         gfx_circle(25 + 4, y + 4 + 7.5f, 4, C_ACCENT);
-         gfx_text(XF_600_12, 41, y + 4 + face_baseline(XF_600_12, 15), g_o.b[i].label, C_WHITE);
+         gfx_circle(25 + 4, y + 4 + 7.5f, 3.5f, C_OK);
+         gfx_text(XF_600_12, 41, y + 4 + face_baseline(XF_600_12, 15), g_o.b[i].label, C_HI);
          for (j = 0; j < nl; j++)
          {
             char line[200];
@@ -2455,7 +2682,7 @@ static void draw_overlay(void)
       if (h < 90) h = 90;
       if (h > 244) h = 244;
       kit_panel(240 - w / 2, 136 - h / 2, w, h, pop_t);
-      gfx_text(XF_800_14, 14, 11 + face_baseline(XF_800_14, 17.75f), title, C_FG);
+      gfx_text(XF_M800_15, 14, 11 + face_baseline(XF_M800_15, 17.75f), title, C_FG);
       gfx_text_right(XF_600_11, w - 14, 11 + 4 + face_baseline(XF_600_11, 13.75f), g->title, C_FG3);
       gfx_text_ell(XF_400_11, 14, 11 + 17.75f + face_baseline(XF_400_11, 13.75f), w - 28, sub, C_FG3);
       y = 11 + 17.75f + 13.75f + 6;
@@ -2474,18 +2701,19 @@ static void draw_overlay(void)
             if (!c->cache[0]) continue;
             th = jobs_thumb(c->cache, 0, 64, 40, 0);
             gfx_push(0, 0, 1, c->below ? 0.5f : 1);
-            gfx_rrect(tx, y, 64, 40, 4, 0xFF000000u);
+            gfx_rrect(tx, y, 64, 40, 4, C_INK0);
             if (th && th->px)
             {
                gtex t;
                memset(&t, 0, sizeof(t));
-               t.px = th->px; t.w = 64; t.h = 40; t.tw = 64; t.th = 64; t.bw = 64; t.psm = 3;
-               gfx_tex_rounded(&t, 0, 0, 64, 40, tx, y, 64, 40, 4, C_WHITE, 1, c->below ? 0 : kit_panel_colour());
+               t.px = th->px; t.w = 64; t.h = 40; t.tw = 64; t.th = 64; t.bw = 64; t.psm = 3; t.swz = th->swz;
+
+               gfx_tex_rounded(&t, 0, 0, 64, 40, tx, y, 64, 40, 4, col_alpha(C_WHITE, jobs_fade(th)), 1, c->below ? 0 : kit_panel_colour());
             }
             gfx_pop();
             snprintf(pc, sizeof(pc), "%d%%", c->conf);
             pw = text_w(XF_800_10, pc) + 8;
-            gfx_rrect(tx + 64 - 2 - pw, y + 40 - 2 - 16, pw, 16, 3, 0xBF000000u);
+            gfx_rrect(tx + 64 - 2 - pw, y + 40 - 2 - 16, pw, 16, 3, kit_plate(0xBF000000u));
             gfx_text(XF_800_10, tx + 64 - 2 - pw + 4, y + 40 - 2 - 16 + face_baseline(XF_800_10, 16), pc, c->below ? C_BAD_TXT : C_GOOD_TXT);
             tx += 70;
          }
@@ -2532,31 +2760,37 @@ static void draw_overlay(void)
    }
    else if (g_o.kind == O_BATCHCONFIRM)
    {
-      float w = 430, h, y;
-      int i, per = 6, rows = (g_o.nlist + per - 1) / per, st2[3], ln2[3], nl;
+      /* the icons as they will be written, half size: 58x32, six to a row, the title in two
+       * lines under each; Woodblock: 72x40, five to a row, the title in one */
+      float w = 432, h, y, iw = 72, ih = 40, cp = 82, rp = 64;
+      int i, per = 5, rows = (g_o.nlist + per - 1) / per, st2[3], ln2[3], nl;
       if (rows > 2) rows = 2;
       nl = text_wrap(XF_400_12, g_o.body, w - 28, 3, st2, ln2);
-      h = 11 + 17.75f + 13.75f + 6 + rows * (32 + 3 + 24 + 4) + 2 + nl * 16.8f + 8 + 26 + 10;
+      h = 11 + 17.75f + 13.75f + 6 + rows * rp + 2 + nl * 16.8f + 8 + 26 + 10;
       if (h > 256) h = 256;
       kit_panel(240 - w / 2, 136 - h / 2, w, h, pop_t);
-      gfx_text(XF_800_14, 14, 11 + face_baseline(XF_800_14, 17.75f), g_o.title, C_FG);
+      gfx_text(XF_M800_15, 14, 11 + face_baseline(XF_M800_15, 17.75f), g_o.title, C_FG);
       gfx_text_ell(XF_400_11, 14, 11 + 17.75f + face_baseline(XF_400_11, 13.75f), w - 28, g_o.sub, C_FG3);
       y = 11 + 17.75f + 13.75f + 6 + 4;
       for (i = 0; i < g_o.nlist && i < per * rows; i++)
       {
          int gi = g_o.list[i], col = i % per, row = i / per, s2[2], l2[2], m, j;
-         float x = 14 + col * 67, yy = y + row * 63;
+         float x = 14 + col * cp, yy = y + row * rp;
          game *g = &g_games[gi];
          if (i == per * rows - 1 && g_o.nlist > per * rows)
          {
             char more[16];
             snprintf(more, sizeof(more), "+%d", g_o.nlist - per * rows + 1);
-            gfx_rrect(x + 1, yy, 58, 32, 3, 0x14FFFFFFu);
-            gfx_text_center(XF_700_12, x + 30, yy + 20, more, C_FG2);
+            gfx_rrect(x + 1, yy, iw, ih, 3, C_SOFT);
+            gfx_rring(x + 1, yy, iw, ih, 3, 1, C_LINE2);
+            gfx_text_center(XF_700_12, x + 1 + iw / 2, yy + ih / 2 + 4, more, C_FG2);
             break;
          }
-         kit_icon(gi, x + 1, yy, 58, 32, 3, 1);
-         gfx_rring(x + 1, yy, 58, 32, 3, game_has_icon(g) ? 1 : 1.5f, game_has_icon(g) ? 0x1FFFFFFFu : C_WARN);
+         kit_icon(gi, x + 1, yy, iw, ih, 3, 1);
+         gfx_rring(x + 1, yy, iw, ih, 3, game_has_icon(g) ? 1 : 1.5f, game_has_icon(g) ? (C_LINE2) : C_WARN);
+         gfx_text_ell(XF_500_105, x + 1, yy + ih + 4 + face_baseline(XF_500_105, 11), iw, g->title, C_FG3);
+         continue;
+      
          m = text_wrap(XF_600_10, g->title, 60, 2, s2, l2);
          for (j = 0; j < m; j++)
          {
@@ -2568,8 +2802,9 @@ static void draw_overlay(void)
                gfx_text_center(XF_600_10, x + 30, yy + 35 + j * 12 + face_baseline(XF_600_10, 12), line, C_FG2);
          }
       }
-      y += rows * 63 + 2;
+      y += rows * rp + 2;
       for (i = 0; i < nl; i++)
+
       {
          char line[300];
          snprintf(line, sizeof(line), "%.*s", ln2[i], g_o.body + st2[i]);
@@ -2669,11 +2904,6 @@ static int hints_for(view *v, hint *h)
    return 0;
 }
 
-static int immersive(int kind)
-{
-   return kind == V_BOOT || kind == V_FULL || kind == V_ARRIVE;
-}
-
 /* ------------------------------------------------------------ entry points ---- */
 
 void ui_toast_ext(const char *msg, int tone)
@@ -2689,14 +2919,91 @@ void ui_init(void)
    jobs_scan();
 }
 
+/* the frame that was showing, over the new one, fading out (so the two cross-fade exactly);
+ * for a push or a pop the part between the two bars slides away as it goes */
+static void tr_overlay(float e)
+{
+   const gtex *t = gfx_target_tex();
+   float a = 1 - tr_fade();
+   if (a < 0.004f)
+      return;
+
+   if (g_tr.kind == TR_PUSH || g_tr.kind == TR_POP)
+   {
+      float dx = (g_tr.kind == TR_PUSH ? -18.0f : 18.0f) * e;
+      gfx_push(0, 0, 1, a);
+      gfx_tex_opaque(t, 0, 0, SCR_W, 31, 0, 0, SCR_W, 31, 0);
+      gfx_tex_opaque(t, 0, 246, SCR_W, 26, 0, 246, SCR_W, 26, 0);
+      gfx_clip(0, 31, SCR_W, 215);
+      gfx_tex_opaque(t, 0, 31, SCR_W, 215, floorf(dx + 0.5f), 31, SCR_W, 215, 0);
+      gfx_unclip();
+      gfx_pop();
+   }
+   else if (g_tr.kind == TR_ZOOM_OUT)
+   {
+      float s = 1 - 0.04f * e;
+      gfx_push(240 * (1 - s), 136 * (1 - s), s, a);
+      gfx_tex_opaque(t, 0, 0, SCR_W, SCR_H, 0, 0, SCR_W, SCR_H, 1);
+      gfx_pop();
+   }
+   else
+   {
+      gfx_push(0, 0, 1, a);
+      gfx_tex_opaque(t, 0, 0, SCR_W, SCR_H, 0, 0, SCR_W, SCR_H, 0);
+      gfx_pop();
+   }
+}
+
+#ifdef XMB_LAB_PERF
+/* the profiling kit: when ui_draw reached each of its parts (0 start, 1 ground drawn,
+ * 2 the view, 3 the top bar, 4 the hints, 5 a dialog) */
+unsigned ui_perf_at[6];
+#define UI_PERF(i) (ui_perf_at[i] = sceKernelGetSystemTimeLow())
+#else
+#define UI_PERF(i) ((void)0)
+#endif
+
 void ui_draw(void)
 {
+
+   static double last;
+   static int last_o;
    view *v = cur();
    char dim[160], bold[160];
    hint h[6];
-   int nh;
-   kit_background();
+   int nh = 0, chrome, zoom;
+   double now = now_s();
+   float e;
+   g_dt = last > 0 ? clampf((float)(now - last), 0, 0.05f) : 0;
+   last = now;
+   /* a dialog came or went: that fades too */
+   if (g_o.kind != last_o && !g_tr.snap && v)
+      trans(TR_FADE, v->kind, v->kind);
+   last_o = g_o.kind;
+   if (g_tr.snap)
+   {
+      gfx_snapshot();
+      g_tr.snap = 0;
+   }
+   if (g_tr.kind != TR_NONE && now - g_tr.t0 >= TR_DUR)
+      g_tr.kind = TR_NONE;
+   e = tr_k();
+   UI_PERF(0);
+   UI_PERF(1);
    if (!v) return;
+   /* the bars are this view's, whatever it turns into while it draws */
+   chrome = !immersive(v->kind);
+   if (chrome)
+   {
+      crumb(v, dim, bold);
+      nh = hints_for(v, h);
+   }
+   zoom = g_tr.kind == TR_ZOOM_IN;
+   if (zoom)
+   {
+      float s = 0.96f + 0.04f * e;
+      gfx_push(240 * (1 - s), 136 * (1 - s), s, 1);
+   }
    switch (v->kind)
    {
    case V_BOOT: draw_boot(v); break;
@@ -2711,17 +3018,22 @@ void ui_draw(void)
    case V_FOLDERS: draw_folders(v); break;
    case V_BROWSE: draw_browse(v); break;
    }
-   v = cur();
-   if (!immersive(v->kind))
+   if (zoom)
+      gfx_pop();
+   UI_PERF(2);
+   if (chrome)
    {
-      crumb(v, dim, bold);
       kit_top(dim, bold);
-      nh = hints_for(v, h);
+      UI_PERF(3);
       kit_hints(h, nh);
    }
+   UI_PERF(4);
    draw_overlay();
-   if (now_s() - g_toast_t < 2.4 && !immersive(cur()->kind))
+   UI_PERF(5);
+   if (now_s() - g_toast_t < 2.4 && chrome)
       kit_toast(g_toast, g_toast_col, (float)(now_s() - g_toast_t));
+   if (g_tr.kind != TR_NONE && !g_tr.snap)
+      tr_overlay(e);
 }
 
 void ui_key(int k)

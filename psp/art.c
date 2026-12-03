@@ -11,6 +11,7 @@
 #include "xf.h"
 #include "gfx.h"
 #include "gen/xmb_font_ids.h"
+#include "gen/xmb_plate.h"
 #include "../shared/xw_core.h"
 #define STBI_NO_STDIO
 #include "../shared/third_party/stb_image.h"
@@ -501,24 +502,6 @@ static uint32_t rgba(int r, int g, int b, int a)
    return (uint32_t)r | (uint32_t)g << 8 | (uint32_t)b << 16 | (uint32_t)a << 24;
 }
 
-static uint32_t hsl(float h, float s, float l, int a)
-{
-   float c, x, m, r = 0, g = 0, b = 0;
-   h = fmodf(h, 360.0f);
-   if (h < 0) h += 360;
-   s /= 100;
-   l /= 100;
-   c = (1 - fabsf(2 * l - 1)) * s;
-   x = c * (1 - fabsf(fmodf(h / 60.0f, 2) - 1));
-   m = l - c / 2;
-   if (h < 60) { r = c; g = x; }
-   else if (h < 120) { r = x; g = c; }
-   else if (h < 180) { g = c; b = x; }
-   else if (h < 240) { g = x; b = c; }
-   else if (h < 300) { r = x; b = c; }
-   else { r = c; b = x; }
-   return rgba((int)((r + m) * 255 + 0.5f), (int)((g + m) * 255 + 0.5f), (int)((b + m) * 255 + 0.5f), a);
-}
 
 static void blend(image *im, int x, int y, uint32_t c, float cov)
 {
@@ -552,25 +535,6 @@ static int in_circle(float x, float y, const float *p)
    return dx * dx + dy * dy <= p[2] * p[2];
 }
 
-static int in_ring(float x, float y, const float *p)
-{
-   float dx = x - p[0], dy = y - p[1], d = sqrtf(dx * dx + dy * dy);
-   return d >= p[2] - p[3] / 2 && d <= p[2] + p[3] / 2;
-}
-
-static int in_quad(float x, float y, const float *p)
-{
-   /* convex quad p[0..7], either winding */
-   int i, pos = 0, neg = 0;
-   for (i = 0; i < 4; i++)
-   {
-      float ax = p[2 * i], ay = p[2 * i + 1], bx = p[(2 * i + 2) % 8], by = p[(2 * i + 3) % 8];
-      float cr = (bx - ax) * (y - ay) - (by - ay) * (x - ax);
-      if (cr > 0) pos++;
-      else if (cr < 0) neg++;
-   }
-   return !(pos && neg);
-}
 
 static int in_rect(float x, float y, const float *p)
 {
@@ -587,7 +551,8 @@ static float cpu_text(image *im, int face, float x, float y, const char *s, int 
    while (s < end && *s)
    {
       unsigned cp = xf_utf8(&s);
-      const xf_glyph *g = xf_find(f, cp);
+      const xf_face *own;                       /* the face, or the one it leaves symbols to */
+      const xf_glyph *g = xf_glyph_of(f, cp, &own);
       int i, j;
       if (prev) pen += xf_kerning(f, prev, cp) / 64.0f;
       prev = cp;
@@ -597,7 +562,7 @@ static float cpu_text(image *im, int face, float x, float y, const char *s, int 
          for (j = 0; j < g->h; j++)
             for (i = 0; i < g->w; i++)
             {
-               unsigned char a = f->atlas[(g->y + j) * f->aw + g->x + i];
+               unsigned char a = own->atlas[(g->y + j) * own->aw + g->x + i];
                if (a)
                   blend(im, gx + i, gy + j, c, a / 255.0f);
             }
@@ -607,18 +572,38 @@ static float cpu_text(image *im, int face, float x, float y, const char *s, int 
    return pen;
 }
 
-/* faces for the title card's title, largest first (data.js layout()) */
-static const struct { int face; float px; } TC_SIZES[] = {
-   { XF_800_19, 19 }, { XF_800_17, 17 }, { XF_800_16, 16 }, { XF_800_15, 15 },
-   { XF_800_14, 14 }, { XF_800_13, 13 }, { XF_800_12, 12 }, { XF_800_11, 11 },
-};
+/* ---- the paper cards: what an ICON0 is drawn on ----
+ * The brand's icon, the same whatever theme the app is in (it goes on the Memory Stick
+ * and sits in the XMB beside every other entry): warm paper, indigo ink, a 3 px rule in
+ * the system's colour along the foot.  The title is Shippori Mincho ExtraBold, or Inter
+ * 800 (Settings > Icon titles).  desktop/ui/model.js titleCard() paints the same card. */
+#define CARD_BG rgba(0xEF, 0xE7, 0xD2, 255)
+#define CARD_MOON rgba(0xF8, 0xF2, 0xDF, 255)
+#define CARD_INK(a) rgba(0x25, 0x21, 0x3B, (a))
+#define CARD_SHADE(a) rgba(0x14, 0x10, 0x28, (a))
 
-/* greedy wrap at width maxw; returns line count or -1 (a word too wide) */
-static int tc_wrap(int face, const char *t, float maxw, float track, int *st, int *ln, int cap)
+static uint32_t card_rule(int sys)
+{
+   return sys == SYS_GBC ? rgba(0x0B, 0x7D, 0x77, 255) : sys == SYS_GB ? rgba(0x6F, 0x94, 0x14, 255) : rgba(0x4F, 0x3F, 0xC4, 255);
+}
+
+int art_icon_serif = 1;
+
+static int card_face(int px)
+{
+   if (art_icon_serif)
+      return px >= 19 ? XF_M800_19 : px >= 15 ? XF_M800_15 : px >= 12 ? XF_M800_12 : XF_M800_11;
+   return px >= 19 ? XF_800_19 : px >= 15 ? XF_800_15 : px >= 12 ? XF_800_12 : XF_800_11;
+}
+
+/* Wrap as CSS does with overflow-wrap: anywhere -- at spaces, and inside a word only when
+ * the word alone is wider than the line.  Fills at most `cap` lines; returns how many the
+ * text needs (more than cap = it does not fit). */
+static int card_wrap(int face, const char *t, float maxw, float track, int *st, int *ln, int cap)
 {
    const xf_face *f = face_get(face);
-   int n = 0;
    const char *p = t;
+   int n = 0;
    while (*p)
    {
       const char *ls, *q, *brk = NULL;
@@ -630,136 +615,137 @@ static int tc_wrap(int face, const char *t, float maxw, float track, int *st, in
          const char *we = q;
          while (*we && *we != ' ') we++;
          if (xf_width(f, ls, (int)(we - ls), track) > maxw)
-         {
-            if (!brk)
-               return -1;
             break;
-         }
          brk = we;
          q = *we ? we + 1 : we;
       }
-      if (!brk) brk = q;
-      if (n >= cap)
-         return cap + 1;
-      st[n] = (int)(ls - t);
-      ln[n] = (int)(brk - ls);
+      if (!brk)
+      {
+         /* one word, too wide: as many of its letters as fit (at least one) */
+         const char *c = ls;
+         xf_utf8(&c);
+         brk = c;
+         while (*c && *c != ' ')
+         {
+            const char *nx = c;
+            xf_utf8(&nx);
+            if (xf_width(f, ls, (int)(nx - ls), track) > maxw)
+               break;
+            brk = c = nx;
+         }
+      }
+      if (n < cap)
+      {
+         st[n] = (int)(ls - t);
+         ln[n] = (int)(brk - ls);
+      }
       n++;
       p = brk;
    }
    return n;
 }
 
+/* one line; `more`: text follows that has no line of its own, so it ends in an ellipsis */
+static void card_line(image *im, int face, float x, float y, const char *s, int n, float track, float maxw, int more)
+{
+   const xf_face *f = face_get(face);
+   if (more)
+   {
+      float ew = xf_width(f, "\xE2\x80\xA6", -1, track);
+      while (n > 0 && xf_width(f, s, n, track) + ew > maxw)
+      {
+         n--;
+         while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) n--;
+      }
+      while (n > 0 && s[n - 1] == ' ') n--;
+   }
+   x += cpu_text(im, face, x, y, s, n, track, CARD_INK(255));
+   if (more)
+      cpu_text(im, face, x, y, "\xE2\x80\xA6", -1, track, CARD_INK(255));
+}
+
+static float card_baseline(int face, float lh)
+{
+   const xf_face *f = face_get(face);
+   return (lh - (f->asc + f->desc)) / 2 + f->asc;
+}
+
+/* The title in a box: the first of `sizes` (px, line height, letter-spacing; 0 ends) that
+ * fits the box's height, else the last with its final line cut.  valign: 0 centred in the
+ * box, 1 standing on its foot. */
+typedef struct { int px; float lh, track; } card_size;
+
+static void card_title(image *im, const char *title, float x, float y, float w, float h, const card_size *sizes, int valign)
+{
+   int st[8], ln[8], n = 0, cap = 1, i, face = 0;
+   const card_size *s;
+   for (s = sizes; s->px; s++)
+   {
+      face = card_face(s->px);
+      cap = (int)(h / s->lh);
+      if (cap < 1) cap = 1;
+      if (cap > 8) cap = 8;
+      n = card_wrap(face, title, w, s->track, st, ln, cap);
+      if (n <= cap || !s[1].px)
+         break;
+   }
+   {
+      int shown = n < cap ? n : cap;
+      float top = valign ? y + h - shown * s->lh : y + (h - shown * s->lh) / 2;
+      for (i = 0; i < shown; i++)
+         card_line(im, face, x, top + i * s->lh + card_baseline(face, s->lh), title + st[i], ln[i], s->track, w,
+                   i == shown - 1 && n > cap);
+   }
+}
+
+static int has_long_word(const char *t, int len)
+{
+   int run = 0;
+   for (; *t; t++)
+   {
+      if (*t == ' ') run = 0;
+      else if (((unsigned char)*t & 0xC0) != 0x80 && ++run >= len) return 1;
+   }
+   return 0;
+}
+
+static int utf8_len(const char *t)
+{
+   int n = 0;
+   for (; *t; t++)
+      n += ((unsigned char)*t & 0xC0) != 0x80;
+   return n;
+}
+
+static void card_ground(image *out, int sys)
+{
+   float r[4] = { 0, 77, 144, 80 };
+   int i;
+   for (i = 0; i < 144 * 80; i++)
+      out->px[i] = CARD_BG;
+   paint(out, in_rect, r, 0, 77, 144, 80, card_rule(sys));
+}
+
+/* The title card (no art): the moon's quarter at the top right, the system above, the
+ * title standing on the foot: 19 px up to 9 letters, 15 up to 24, else 12 (or when one
+ * word is 11 letters or more); a size too tall for the card gives way to the next. */
 int art_title_card(const char *title, int sys, image *out)
 {
-   unsigned h = 0;
-   const unsigned char *s;
-   float fam[3], hue, light;
-   unsigned spread;
-   uint32_t p0, p1, p2;
-   int motif, x, y, k;
-   float mx, my;
-   const char *sysname;
+   static const card_size L[] = { { 19, 19.95f, 0 }, { 15, 15.75f, 0 }, { 12, 13.2f, 0 }, { 0, 0, 0 } };
+   const char *sysname = sys == SYS_GBA ? "GAME BOY ADVANCE" : sys == SYS_GBC ? "GAME BOY COLOR" : "GAME BOY";
+   float moon[3] = { 129, 17, 37 };
+   int n = utf8_len(title), from = n > 24 || has_long_word(title, 11) ? 2 : n > 9 ? 1 : 0;
    if (img_alloc(out, 144, 80) != 0)
       return -1;
-   for (s = (const unsigned char *)title; *s; s++)
-      h = h * 31 + *s;
-   if (sys == SYS_GBA) { fam[0] = g_th->card_hue; fam[1] = g_th->card_sat; fam[2] = g_th->card_light; }
-   else if (sys == SYS_GBC) { fam[0] = 180; fam[1] = 55; fam[2] = 36; }
-   else { fam[0] = 110; fam[1] = 24; fam[2] = 38; }
-   /* a spread inside the family (Classic: 110 degrees) */
-   spread = (unsigned)g_th->card_spread;
-   hue = fmodf(fam[0] + (float)(h % (spread + 1)) - (float)(spread / 2) + 360, 360);
-   light = fam[2] + (float)((h >> 5) % 5) * 4 - 6;
-   p0 = hsl(hue, fam[1], light, 255);
-   p1 = hsl(hue + 14, fam[1] + 8, fmaxf(10, light - 24), 255);
-   p2 = hsl(hue + 40, 70, 84, 255);
-   motif = (int)(h % 3);
-   mx = 96 + (float)((h >> 3) % 40);
-   my = 44 + (float)((h >> 7) % 30);
-   /* the diagonal gradient (objectBoundingBox 0,0 -> 1,1) */
-   for (y = 0; y < 80; y++)
-      for (x = 0; x < 144; x++)
-      {
-         float t = ((x + 0.5f) / 144 + (y + 0.5f) / 80) / 2;
-         uint32_t c = 0;
-         for (k = 0; k < 24; k += 8)
-         {
-            float a = (float)(p0 >> k & 0xFF), b = (float)(p1 >> k & 0xFF);
-            c |= (uint32_t)(a + (b - a) * t + 0.5f) << k;
-         }
-         out->px[y * 144 + x] = c | 0xFF000000u;
-      }
-   if (motif == 0)
-   {
-      float a[3] = { mx, my, 34 }, b[3] = { mx, my, 18 };
-      paint(out, in_circle, a, mx - 35, my - 35, mx + 35, my + 35, rgba(255, 255, 255, 18));
-      paint(out, in_circle, b, mx - 19, my - 19, mx + 19, my + 19, rgba(255, 255, 255, 15));
-   }
-   else if (motif == 1)
-   {
-      float q1[8] = { mx - 60, 80, mx, 0, mx + 26, 0, mx - 34, 80 };
-      float q2[8] = { mx - 20, 80, mx + 40, 0, mx + 50, 0, mx - 10, 80 };
-      paint(out, in_quad, q1, mx - 60, 0, mx + 26, 80, rgba(255, 255, 255, 18));
-      paint(out, in_quad, q2, mx - 20, 0, mx + 50, 80, rgba(255, 255, 255, 13));
-   }
-   else
-   {
-      float a[4] = { mx, my, 36, 6 }, b[4] = { mx, my, 20, 6 };
-      paint(out, in_ring, a, mx - 40, my - 40, mx + 40, my + 40, rgba(255, 255, 255, 23));
-      paint(out, in_ring, b, mx - 24, my - 24, mx + 24, my + 24, rgba(255, 255, 255, 18));
-   }
-   sysname = sys == SYS_GBA ? "GAME BOY ADVANCE" : sys == SYS_GBC ? "GAME BOY COLOR" : "GAME BOY";
-   cpu_text(out, XF_800_75, 12, 19, sysname, -1, 1.6f, p2);
-   /* the title: the largest size that fits in three lines above the band,
-    * lines balanced to even widths */
-   {
-      int st[4], ln[4], n = -1, i, fi;
-      const float W = 122;
-      for (fi = 0; fi < (int)(sizeof(TC_SIZES) / sizeof(TC_SIZES[0])); fi++)
-      {
-         float fs = TC_SIZES[fi].px;
-         n = tc_wrap(TC_SIZES[fi].face, title, W, -0.2f, st, ln, 3);
-         if (n < 1 || n > 3)
-            continue;
-         if (63 - (n - 1) * fs * 1.06f - fs * 0.78f < 29)
-            continue;
-         if (n > 1)
-         {
-            float lo = xf_width(face_get(TC_SIZES[fi].face), title, -1, -0.2f) / n, hi = W;
-            int it, s2[4], l2[4];
-            for (it = 0; it < 12; it++)
-            {
-               float mid = (lo + hi) / 2;
-               int m2 = tc_wrap(TC_SIZES[fi].face, title, mid, -0.2f, s2, l2, 3);
-               if (m2 == n)
-               {
-                  hi = mid;
-                  memcpy(st, s2, sizeof(st));
-                  memcpy(ln, l2, sizeof(ln));
-               }
-               else
-                  lo = mid;
-            }
-         }
-         break;
-      }
-      if (fi == (int)(sizeof(TC_SIZES) / sizeof(TC_SIZES[0])))
-      {
-         /* nothing fits: the smallest size, cut */
-         fi = 7;
-         n = tc_wrap(XF_800_11, title, W, -0.2f, st, ln, 3);
-         if (n < 1 || n > 3) { n = 1; st[0] = 0; ln[0] = (int)strlen(title) > 20 ? 20 : (int)strlen(title); }
-      }
-      for (i = 0; i < n; i++)
-      {
-         float fs = TC_SIZES[fi].px, lh = fs * 1.06f;
-         cpu_text(out, TC_SIZES[fi].face, 12, 63 - (n - 1 - i) * lh, title + st[i], ln[i], -0.2f, rgba(255, 255, 255, 255));
-      }
-   }
+   card_ground(out, sys);
+   paint(out, in_circle, moon, 92, 0, 144, 54, CARD_MOON);
    {
       float r[4] = { 0, 77, 144, 80 };
-      paint(out, in_rect, r, 0, 77, 144, 80, (p2 & 0xFFFFFF) | (uint32_t)(0.85f * 255) << 24);
+      paint(out, in_rect, r, 0, 77, 144, 80, card_rule(sys));     /* the moon does not cross the rule */
    }
+   cpu_text(out, XF_800_75, 9, 9 + card_baseline(XF_800_75, 7.5f), sysname, -1, 1.5f, CARD_INK(184));
+   /* left 9; right 12 (22 at the smallest size); from the eyebrow's foot (y 21) to y 69 */
+   card_title(out, title, 9, 21, from == 2 ? 113 : 123, 48, L + from, 1);
    return 0;
 }
 
@@ -897,6 +883,12 @@ static void img_darken(image *im, float k)
    }
 }
 
+size_t art_plate_png(const unsigned char **d)
+{
+   *d = xwood_pic1_png;
+   return sizeof(xwood_pic1_png);
+}
+
 /* A soft backdrop: src covering w x h, blurred at quarter size (cheap: a
  * 36x20 blur, then a bilinear enlarge), saturated a little and darkened. */
 static void soft_backdrop(image *out, const image *src, float dark)
@@ -914,7 +906,7 @@ static void soft_backdrop(image *out, const image *src, float dark)
 }
 
 /* a soft shadow under a w x h card at (x, y) */
-static void drop_shadow(image *out, int x, int y, int w, int h)
+static void drop_shadow_c(image *out, int x, int y, int w, int h, uint32_t c)
 {
    image s;
    int i, j, m = 6;
@@ -922,10 +914,15 @@ static void drop_shadow(image *out, int x, int y, int w, int h)
       return;
    for (j = m; j < m + h; j++)
       for (i = m; i < m + w; i++)
-         s.px[j * s.w + i] = 0xA0000000u;
+         s.px[j * s.w + i] = c;
    img_blur(&s, 2.5f);
    img_draw(out, &s, (float)(x - m), (float)(y - m + 2), (float)s.w, (float)s.h);
    img_free(&s);
+}
+
+static void drop_shadow(image *out, int x, int y, int w, int h)
+{
+   drop_shadow_c(out, x, y, w, h, 0xA0000000u);
 }
 
 /* the part of r that covers a w:h frame: the full width, anchored at the
@@ -1013,56 +1010,26 @@ static int icon_layout(const game *g, const image *ic, const image *bg, image *o
       draw_rect(out, ic, r, (144 - w) / 2, (80 - h) / 2, w, h, 1);
       return 0;
    }
-   for (i = 0; i < 144 * 80; i++)
-      out->px[i] = 0xFF1E0C0Au;            /* #0a0c1e */
    if (g->fit == FIT_SIDE)
    {
-      /* box art left (70 tall), the title right, over the art blurred */
-      int bh = 70, bw, tx, fi, n = -1, st[4], ln[4], k;
-      float sc;
-      for (k = 0; k < 2; k++, bh -= 10)
-      {
-         sc = bh / (r.y1 - r.y0);
-         bw = (int)((r.x1 - r.x0) * sc + 0.5f);
-         if (bw > 76) { bw = 76; sc = bw / (r.x1 - r.x0); }
-         tx = 5 + bw + 7;
-         for (fi = 2; fi < (int)(sizeof(TC_SIZES) / sizeof(TC_SIZES[0])); fi++)
-         {
-            float fs = TC_SIZES[fi].px;
-            n = tc_wrap(TC_SIZES[fi].face, g->title, 144 - tx - 5, -0.2f, st, ln, 4);
-            if (n >= 1 && n <= 4 && n * fs * 1.08f <= 72)
-               break;
-         }
-         if (fi < (int)(sizeof(TC_SIZES) / sizeof(TC_SIZES[0])))
-            break;
-      }
-      if (k == 2)
-      {
-         /* nothing fits: the smallest size, cut to one line */
-         bh += 10;
-         fi = 7;
-         n = 1;
-         st[0] = 0;
-         ln[0] = (int)strlen(g->title) > 9 ? 9 : (int)strlen(g->title);
-      }
-      sc = bh / (r.y1 - r.y0);
-      bw = (int)((r.x1 - r.x0) * sc + 0.5f);
-      if (bw > 76) { bw = 76; bh = (int)((r.y1 - r.y0) * bw / (r.x1 - r.x0) + 0.5f); }
-      tx = 5 + bw + 7;
-      soft_backdrop(out, bg ? bg : ic, 0.42f);
-      drop_shadow(out, 5, (80 - bh) / 2, bw, bh);
-      draw_rect(out, ic, r, 5, (80 - bh) / 2, bw, bh, 1);
-      {
-         float fs = TC_SIZES[fi].px, lh = fs * 1.08f, y0 = 40 - n * lh / 2 + fs * 0.78f;
-         int j;
-         for (j = 0; j < n; j++)
-         {
-            cpu_text(out, TC_SIZES[fi].face, (float)tx + 1, y0 + j * lh + 1, g->title + st[j], ln[j], -0.2f, rgba(0, 0, 0, 150));
-            cpu_text(out, TC_SIZES[fi].face, (float)tx, y0 + j * lh, g->title + st[j], ln[j], -0.2f, rgba(255, 255, 255, 255));
-         }
-      }
+      /* Box + title, the paper card: the box art 62x62 at (7,8), covering it (the window
+       * with the logo), a 1 px ink outline and a soft shadow; the title in (75..142,
+       * 6..71), centred: 15 px under 11 letters, 11 px when one word is 11 or more, else
+       * 12; a size too tall gives way to the next */
+      static const card_size L[] = { { 15, 16.8f, 0 }, { 12, 13.44f, 0 }, { 11, 12.1f, -0.385f }, { 0, 0, 0 } };
+      static const card_size M[] = { { 12, 13.2f, 0 }, { 11, 12.1f, -0.385f }, { 0, 0, 0 } };
+      static const card_size S[] = { { 11, 12.1f, -0.385f }, { 0, 0, 0 } };
+      int n = utf8_len(g->title);
+      float o[4] = { 6, 7, 70, 71 };
+      card_ground(out, g->sys);
+      drop_shadow_c(out, 9, 10, 58, 58, CARD_SHADE(128));
+      paint(out, in_rect, o, 6, 7, 70, 71, CARD_SHADE(89));
+      draw_rect(out, ic, cover_title(ic, r, 62, 62, 1), 7, 8, 62, 62, 1);
+      card_title(out, g->title, 75, 6, 67, 65, has_long_word(g->title, 11) ? S : n > 22 ? M : n < 11 ? L : L + 1, 0);
       return 0;
    }
+   for (i = 0; i < 144 * 80; i++)
+      out->px[i] = 0xFF1E0C0Au;            /* #0a0c1e */
    /* FIT_TILE, the blur frame: the box art as large as the icon allows, over
     * a blurred, darkened copy of the hero (or of the box art itself) */
    {
@@ -1113,7 +1080,9 @@ int art_pic1(const game *g, image *out)
    image bg = { 0 };
    int rc;
    if (load_bg_src(g, &bg) != 0)
+
       return -1;
+
    if (art_pic1_is_hero(g))
    {
       float uh = bg.h * HERO_KEEP, uw = uh * 480.0f / 272.0f, x0 = bg.w - uw;

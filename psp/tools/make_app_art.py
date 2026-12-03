@@ -1,30 +1,36 @@
 #!/usr/bin/env python3
 """The app's own XMB art: assets/ICON0.PNG (144x80) and assets/PIC1.PNG (480x272).
 
-    python tools/make_app_art.py [graphite|classic]   (from psp/)
+    python tools/make_app_art.py          (from psp/; needs headless Chrome: CHROME=path, numpy, Pillow)
 
-Drawn from the design's tokens (desktop/ui/brand.css, psp/theme.c): the app's
-ground with its glow (psp.css .app), the GBAdhoc logo (the repo's own) and
-the XMB plate in the accent.  The app's own icon is baked at build time, so
-it is drawn in the default theme, Graphite; `classic` draws 0.1.0-beta.1's
-indigo and violet.
+Both are the Woodblock brand's, made from assets/brand/ (README.md there) and nothing
+drawn by hand: the wordmark is the real SVG, rasterised by Chrome as tools/bake_wood.py
+does it.
+
+ICON0, as the design draws it: the paper ground, the moon (56 px, centred at 72,33), the
+foot of the 5.0.0 print squeezed into the lowest 26 px (multiplied onto the paper, fading
+in from the top), the ink wordmark 108 px wide at (18,14), and the outline "XMB" badge
+centred under it at y 54.
+
+PIC1: the night plate with the light wordmark at nine tenths, 120 px wide, 20 px from the
+right edge, standing on the dark sheet just above the banks of cloud (WORDMARK_XY below).
+The design put it 18 px from the foot; in the plate as painted a bank of cloud is there and
+the letters would have 2:1 against it.  Where it stands they have 12:1.
 """
-import math, os
+import os, sys
+import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-REPO = os.path.abspath(os.path.join(ROOT, '..'))
-LOGO = os.path.join(REPO, 'desktop', 'ui', 'assets', 'logo-dark@2x.png')
+sys.path.insert(0, HERE)
+from bake_wood import BRAND, CROP_H, CROP_W, SS, chrome_shots, premul_down, snapped, wordmark_page   # noqa: E402
+
 FONT = os.path.join(ROOT, 'gen', '.inst', 'Inter-800.ttf')
 FONT_VAR = os.path.join(ROOT, 'fonts', 'InterVariable.ttf')
-
-# ground stops (0 / 42 / 100 %), glow colour and alpha, plate, plate ink
-THEMES = {
-    'graphite': ((0x2a, 0x2a, 0x2e), (0x17, 0x17, 0x19), (0x0d, 0x0d, 0x0e), (0xff, 0xff, 0xff), .07, (0xf5, 0xc5, 0x18), (0x14, 0x10, 0x04)),
-    'classic': ((0x26, 0x22, 0x66), (0x14, 0x17, 0x40), (0x0c, 0x0e, 0x26), (0x8d, 0x7b, 0xf3), .28, (0x8d, 0x7b, 0xf3), (0x0c, 0x0b, 0x20)),
-}
-TH = THEMES['graphite']
+PAPER, MOON, INK = (0xEB, 0xE2, 0xCB), (0xF5, 0xEE, 0xD9), (0x25, 0x21, 0x3B)
+WORDMARK_XY = (340, 162)        # PIC1: the wordmark's top left (right 20; its foot at 197, the clouds start at 204)
+K = 4                           # the icon is composed at 4x and box-filtered down
 
 
 def font(size):
@@ -35,62 +41,62 @@ def font(size):
     return f
 
 
-def ground(w, h, cx, cy, rx, ry, glow):
-    im = Image.new('RGB', (w, h))
-    px = im.load()
-    stops = [(0, TH[0]), (0.42, TH[1]), (1, TH[2])]
-    for y in range(h):
-        for x in range(w):
-            t = math.hypot((x + .5 - cx) / rx, (y + .5 - cy) / ry)
-            c = stops[-1][1]
-            for (a, ca), (b, cb) in zip(stops, stops[1:]):
-                if t <= b:
-                    k = (t - a) / (b - a)
-                    c = tuple(int(ca[i] + (cb[i] - ca[i]) * k) for i in range(3))
-                    break
-            gx, gy, gr = glow
-            d = math.hypot(x + .5 - gx, y + .5 - gy) / gr
-            if d < .62:
-                a = TH[4] * (1 - d / .62)
-                c = tuple(int(c[i] * (1 - a) + TH[3][i] * a) for i in range(3))
-            px[x, y] = c
+def wordmark(svg, width, scale=1):
+    """the SVG's letters box, `width` px wide (times `scale`), premultiplied box filter from 8x"""
+    html, w, h = wordmark_page(open(os.path.join(BRAND, svg), encoding='utf-8').read(), width)
+    big = chrome_shots([(html, w, h)])[0]
+    k = SS // scale
+    im = premul_down(big, (w // k, h // k))
+    return snapped(im) if scale == 1 else im
+
+
+def badge(draw, cx, top, px, colour):
+    """the outline badge: Inter 800, letter-spacing .18em, padding 2 3 2 5, a 1.5 px stroke, radius 4"""
+    f = font(px * K)
+    tr = px * 0.18 * K
+    widths = [f.getlength(c) for c in 'XMB']
+    tw = sum(widths) + tr * 3
+    w, h = (1.5 + 5 + 3 + 1.5) * K + tw, (1.5 + 2 + px + 2 + 1.5) * K
+    x0, y0 = cx * K - w / 2, top * K
+    draw.rounded_rectangle((x0, y0, x0 + w - 1, y0 + h - 1), radius=4 * K, outline=colour, width=int(1.5 * K))
+    x = x0 + 6.5 * K
+    for c, cw in zip('XMB', widths):
+        draw.text((x, y0 + h / 2), c, font=f, fill=colour, anchor='lm')
+        x += cw + tr
+
+
+def icon0():
+    im = Image.new('RGB', (144 * K, 80 * K), PAPER)
+    d = ImageDraw.Draw(im)
+    d.ellipse((44 * K, 5 * K, 100 * K - 1, 61 * K - 1), fill=MOON)
+    # the strip, 480x87 -> 144x26, multiplied onto what is there at .9, its mask transparent -> opaque at 70 %
+    a = np.asarray(im).astype(np.float64)
+    s = np.asarray(Image.open(os.path.join(BRAND, 'strip-day-480x87.png')).convert('RGB')
+                   .resize((144 * K, 26 * K), Image.LANCZOS)).astype(np.float64)
+    y0 = (80 - 26) * K
+    t = (np.arange(26 * K) + 0.5) / (26 * K)
+    m = (np.clip(t / 0.70, 0, 1) * 0.9)[:, None, None]
+    a[y0:] = a[y0:] * (1 - m) + (a[y0:] * s / 255.0) * m
+    im = Image.fromarray(np.clip(a + 0.5, 0, 255).astype(np.uint8), 'RGB')
+    wm = wordmark('gbadhoc-logo-ink.svg', 108, K)
+    im.paste(wm, (18 * K, 14 * K), wm)
+    badge(ImageDraw.Draw(im), 72, 54, 10, INK)
+    a = np.asarray(im).astype(np.float64).reshape(80, K, 144, K, 3).mean(axis=(1, 3))
+    return Image.fromarray(np.clip(a + 0.5, 0, 255).astype(np.uint8), 'RGB')
+
+
+def pic1():
+    im = Image.open(os.path.join(BRAND, 'pic1-night-480x272.png')).convert('RGB')
+    wm = wordmark('gbadhoc-logo-dark.svg', 120)
+    wm.putalpha(wm.getchannel('A').point(lambda v: int(v * 0.9 + 0.5)))
+    im.paste(wm, WORDMARK_XY, wm)
     return im
 
 
-def plate(draw, cx, top, size, track):
-    f = font(size)
-    text = 'XMB'
-    widths = [f.getlength(ch) for ch in text]
-    tw = sum(widths) + track * (len(text) - 1)
-    pw, ph = tw + size * 0.9, size * 1.55
-    x0 = cx - pw / 2
-    draw.rounded_rectangle((x0, top, x0 + pw, top + ph), radius=size * 0.4, fill=TH[5])
-    x = cx - tw / 2
-    for ch, w in zip(text, widths):
-        draw.text((x, top + ph / 2), ch, font=f, fill=TH[6], anchor='lm')
-        x += w + track
-
-
 def main():
-    global TH
-    import sys
-    TH = THEMES[sys.argv[1] if len(sys.argv) > 1 else 'graphite']
-    logo = Image.open(LOGO).convert('RGBA')
-    # ICON0: logo over the plate, 4x then down
-    S = 4
-    ic = ground(144 * S, 80 * S, 144 * S, 0, 130 * S, 56 * S, (120 * S, 10 * S, 90 * S)).convert('RGBA')
-    lw = 112 * S
-    lg = logo.resize((lw, int(lw * logo.height / logo.width)), Image.LANCZOS)
-    ic.alpha_composite(lg, ((144 * S - lw) // 2, 10 * S))
-    plate(ImageDraw.Draw(ic), 72 * S, 52 * S, 12 * S, 3.4 * S)
-    ic.resize((144, 80), Image.LANCZOS).convert('RGB').save(os.path.join(ROOT, 'assets', 'ICON0.PNG'))
-    # PIC1: the app's ground, wide and quiet (the XMB draws the column on it)
-    pic = ground(480, 272, 480, 0, 432, 190, (420, 30, 212)).convert('RGBA')
-    lw = 220
-    lg = logo.resize((lw, int(lw * logo.height / logo.width)), Image.LANCZOS)
-    lg.putalpha(lg.getchannel('A').point(lambda a: int(a * 0.14)))
-    pic.alpha_composite(lg, (480 - lw - 28, 272 - lg.height - 34))
-    pic.convert('RGB').save(os.path.join(ROOT, 'assets', 'PIC1.PNG'))
+    out = os.path.join(ROOT, 'assets')
+    icon0().save(os.path.join(out, 'ICON0.PNG'), optimize=True)
+    pic1().save(os.path.join(out, 'PIC1.PNG'), optimize=True)
     print('assets/ICON0.PNG, assets/PIC1.PNG')
 
 

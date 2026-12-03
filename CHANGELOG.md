@@ -2,6 +2,46 @@
 
 ## Unreleased (planned 0.3.0-beta.1)
 
+**The PSP app wears the GBAdhoc 5.0.0 print: the Woodblock theme.**
+
+- **Woodblock is the new look, and the default**: warm paper, indigo ink, the moon and the
+  mountains of the 5.0.0 print on the start screen and on an empty library, game and screen
+  names in Shippori Mincho. **Woodblock Night** is its dark side, on the GBAdhoc site's
+  ground. The ground is one flat colour (nothing to band on the LCD), every piece of text is
+  4.5:1 or better against what it sits on, and status is the lobby's: green is in the XMB,
+  amber is waiting for art, the seal red is something wrong. The wordmark is the real one,
+  from its SVG.
+- **Two themes: Woodblock and Woodblock Night.** Mono, Graphite, Slate, Teal and Classic are
+  gone. A PSP that had one of them chosen starts in Woodblock.
+- **The icons it writes are paper cards.** The title card (a game with no art) and *Box +
+  title* are drawn on the print's paper with an ink title and a 3 px rule in the system's
+  colour, the same in every theme: an icon belongs to the XMB, not to the app's colours.
+  Titles are set in Shippori Mincho; *Settings › Icon titles* switches them to Inter. The
+  other layouts (Blur frame, Smart fill, Stretch, Fitted) are unchanged. Entries already in
+  the XMB keep the icon they have until you update them.
+- **A game with no hero art gets the woodblock night plate behind it in the XMB**, instead of
+  nothing: a night view of the print, painted dark where the XMB puts its own text. On by
+  default; *Settings › Woodblock background* turns it off (the XMB's own wave shows, as
+  before). When hero art is found for the game later, updating the entry uses it.
+- **The app's own icon and background in the XMB** are the brand's too: the wordmark over the
+  moon on paper, and the night plate. The amber pill is gone.
+- **It moves.** A change of screen cross-fades in a fifth of a second with a short slide in
+  the direction you went (forward to the left, back to the right); the art pickers come up
+  from a little smaller; dialogs fade in and out. In every list the highlight glides to the
+  row and the list scrolls to keep a row of margin around it; the library's strip and its
+  focus ring do the same sideways. A held button repeats faster the longer you hold it, the
+  list eases to a stop when you let go, and it gives a little at either end. Icons and
+  backgrounds fade in as they load. All of it follows the clock, not the frame count, and a
+  press is never held up by an animation: it bends it.
+- An empty library says what to do and offers *Add a folder* and *Rescan* on the spot.
+- **60 frames a second on a PSP-1000 and a PSP-3000**, measured on both: the library takes
+  9 ms of a frame's 16.7 (the old app took 22 ms there and ran at 30). What a PSP was slow
+  at turned out to be pictures stored in plain rows, measuring the same text every frame,
+  and painting the screen twice.
+- About 0.6 MB more memory free while the app runs (the ground is one colour and needs no
+  full-screen picture). The app file is 0.5 MB larger (the serif faces and the print).
+
+
 **Art you get in the app shows in GBAdhoc, and arrives faster.**
 
 - **Art goes into GBAdhoc's folders when it is fetched**, in both apps, for one game or a

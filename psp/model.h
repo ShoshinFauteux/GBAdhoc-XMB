@@ -51,7 +51,19 @@ typedef struct
    uint32_t *px;             /* w x h RGBA, stride w */
    int w, h;
    int ver;                  /* the choice version it was made from */
+   double born;              /* when the picture arrived: the screen fades it in from then */
+   int swz;                  /* px is in the GE's swizzled order (jobs.c, publish): read it with img_slot_px */
 } img_slot;
+
+/* A pixel of a published picture.  A swizzled one is stored in blocks 4 pixels wide and
+ * 8 rows tall (16 bytes by 8 lines), band after band of 8 rows. */
+static inline uint32_t img_slot_px(const img_slot *s, int x, int y)
+{
+   if (s->swz)
+      return s->px[(y >> 3) * (s->w * 8) + (x >> 2) * 32 + (y & 7) * 4 + (x & 3)];
+   return s->px[y * s->w + x];
+}
+
 
 typedef struct game
 {
@@ -124,7 +136,11 @@ typedef struct
 {
    int prefer_own, region, heroes;
    int keep_art;             /* downloaded art goes into GBAdhoc's hero/ and boxart/ folders */
-   int theme;                /* TH_* (theme.h); ini: theme = mono|graphite|slate|teal|classic */
+   int theme;                /* TH_* (theme.h); ini: theme = woodblock|night */
+   int icon_serif;           /* titles on the icons written for the XMB: Shippori Mincho (1) or Inter;
+                                ini: icon_font = serif|inter */
+   int wood_pic1;            /* an entry whose game has no hero art gets the woodblock night plate as
+                                its PIC1 (else none: the XMB's own wave); ini: woodblock_bg = 1|0 */
 } prefs_t;
 
 extern game g_games[MAX_GAMES];
@@ -141,6 +157,8 @@ int game_status(const game *g);
 const char *status_label(int st);
 const char *game_status_label(const game *g);   /* "GBAdhoc moved" where it is that */
 uint32_t status_colour(int st);
+/* the entry will have a PIC1: a background is chosen, or the woodblock plate stands in */
+int game_has_pic(const game *g);
 int game_has_icon(const game *g);      /* an icon other than the title card */
 const char *sys_name(int sys);         /* "Game Boy Advance" */
 void art_label(const art_choice *a, char *out, unsigned cap);   /* "GBAdhoc's own", "Internet · USA" */
