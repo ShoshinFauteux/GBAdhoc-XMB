@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--2.0--or--later-6f6a80?labelColor=3a3555" alt="Licence: GPL-2.0-or-later"></a>
-  <a href="https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases/latest"><img src="https://img.shields.io/badge/release-1.0.0-0b7d77?labelColor=3a3555" alt="Release: 1.0.0"></a>
+  <a href="https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases/latest"><img src="https://img.shields.io/badge/release-1.0.1-0b7d77?labelColor=3a3555" alt="Release: 1.0.1"></a>
   <img src="https://img.shields.io/badge/PSP-1000%20%C2%B7%202000%20%C2%B7%203000%20%C2%B7%20Go-6f6a80?labelColor=3a3555" alt="PSP-1000, 2000, 3000 and Go">
   <img src="https://img.shields.io/badge/Windows-10%20%C2%B7%2011-6f6a80?labelColor=3a3555" alt="Windows 10 and 11">
 </p>
@@ -253,7 +253,7 @@ folder such as `PSP/GAME/CAT_Emulators/GBAdhoc` if you use Categories Lite, with
 
 ### PSP app
 
-1. Download `GBAdhoc-XMB-1.0.0-psp.zip` from the
+1. Download `GBAdhoc-XMB-1.0.1-psp.zip` from the
    [latest release](https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases/latest) and unzip it to the
    **root** of your Memory Stick or your PSP Go's internal storage. It lands in
    `PSP/GAME/GBAdhocXMB`; you can move that folder into a category folder.
@@ -264,7 +264,7 @@ folder such as `PSP/GAME/CAT_Emulators/GBAdhoc` if you use Categories Lite, with
 
 ### Windows app
 
-1. Download `GBAdhoc-XMB-1.0.0-windows.zip` from the
+1. Download `GBAdhoc-XMB-1.0.1-windows.zip` from the
    [latest release](https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases/latest) and unzip it anywhere.
 2. Connect the PSP in USB mode (on a Go, Settings › USB Connection) and run
    `GBAdhoc-XMB.exe`. It finds the PSP and scans it.

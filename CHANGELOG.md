@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.1 (2026-12-03)
 
 - **PSP app: Woodblock Night draws its cards dark.** The title card and *Box + title* were
   paper in both looks; by night they are now the Windows app's dark card: a near-black ground,
@@ -9,6 +9,9 @@
   Night, as on Windows (the card follows the look you are in when the entry is made). Entries
   already in the XMB keep the icon they were written with until you update them. Woodblock by
   day is unchanged.
+- **PSP app: switching the look no longer leaves an icon in the other one.** An icon that was
+  being drawn while you changed between Woodblock and Woodblock Night could keep the look it
+  started in; it is now drawn again in the new one.
 
 ## 1.0.0 (2026-12-03)
 
