@@ -321,7 +321,7 @@ static void wash_for(int gi)
             for (j = 0; j < 8; j++)
                for (i = 0; i < 8; i++)
                {
-                  uint32_t c = p->px[(y * 8 + j) * 480 + x * 8 + i];
+                  uint32_t c = img_slot_px(p, x * 8 + i, y * 8 + j);
                   r += c & 0xFF; gg += c >> 8 & 0xFF; b += c >> 16 & 0xFF;
                }
             im.px[y * 60 + x] = (r / 64) | (gg / 64) << 8 | (b / 64) << 16 | 0xFF000000u;
@@ -1656,7 +1656,7 @@ static void draw_pick(view *v)
          {
             gtex t;
             memset(&t, 0, sizeof(t));
-            t.px = th->px; t.w = 120; t.h = 68; t.tw = 128; t.th = 128; t.bw = 120; t.psm = 3;
+            t.px = th->px; t.w = 120; t.h = 68; t.tw = 128; t.th = 128; t.bw = 120; t.psm = 3; t.swz = th->swz;
             gfx_tex(&t, 1, 1, 118, 66, xx, yy, w, h, col_alpha(C_WHITE, jobs_fade(th)), 1);
             if (!c[i].below)
                kit_corners(xx, yy, w, h, 6);
@@ -2873,7 +2873,8 @@ static void draw_overlay(void)
             {
                gtex t;
                memset(&t, 0, sizeof(t));
-               t.px = th->px; t.w = 64; t.h = 40; t.tw = 64; t.th = 64; t.bw = 64; t.psm = 3;
+               t.px = th->px; t.w = 64; t.h = 40; t.tw = 64; t.th = 64; t.bw = 64; t.psm = 3; t.swz = th->swz;
+
                gfx_tex_rounded(&t, 0, 0, 64, 40, tx, y, 64, 40, 4, col_alpha(C_WHITE, jobs_fade(th)), 1, c->below ? 0 : kit_panel_colour());
             }
             gfx_pop();
@@ -3123,8 +3124,18 @@ static void tr_overlay(float e)
    }
 }
 
+#ifdef XMB_LAB_PERF
+/* the profiling kit: when ui_draw reached each of its parts (0 start, 1 ground drawn,
+ * 2 the view, 3 the top bar, 4 the hints, 5 a dialog) */
+unsigned ui_perf_at[6];
+#define UI_PERF(i) (ui_perf_at[i] = sceKernelGetSystemTimeLow())
+#else
+#define UI_PERF(i) ((void)0)
+#endif
+
 void ui_draw(void)
 {
+
    static double last;
    static int last_o;
    view *v = cur();
@@ -3147,7 +3158,9 @@ void ui_draw(void)
    if (g_tr.kind != TR_NONE && now - g_tr.t0 >= TR_DUR)
       g_tr.kind = TR_NONE;
    e = tr_k();
+   UI_PERF(0);
    kit_background();
+   UI_PERF(1);
    if (!v) return;
    /* the bars are this view's, whatever it turns into while it draws */
    chrome = !immersive(v->kind);
@@ -3178,12 +3191,16 @@ void ui_draw(void)
    }
    if (zoom)
       gfx_pop();
+   UI_PERF(2);
    if (chrome)
    {
       kit_top(dim, bold);
+      UI_PERF(3);
       kit_hints(h, nh);
    }
+   UI_PERF(4);
    draw_overlay();
+   UI_PERF(5);
    if (now_s() - g_toast_t < 2.4 && chrome)
       kit_toast(g_toast, g_toast_col, (float)(now_s() - g_toast_t));
    if (g_tr.kind != TR_NONE && !g_tr.snap)

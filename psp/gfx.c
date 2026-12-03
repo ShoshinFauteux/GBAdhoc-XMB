@@ -18,12 +18,99 @@
 #define FB_BYTES (BUF_W * SCR_H * 4)
 
 static unsigned int __attribute__((aligned(64))) g_list[2][192 * 1024];
+
+/* ---- vertices and draws: what a frame's list costs the CPU ----
+ * Measured on a PSP-1000 and a PSP-3000 with the Lab's profiling kit (XMB_LAB_PERF, main.c;
+ * the library in Woodblock): 8.7 ms of a 13 ms frame went into building the display list.
+ * Two things here were part of it.
+ *  - In a GU_DIRECT list sceGuGetMemory and sceGuDrawArray each tell the GE how far it may
+ *    run (sceGeListUpdateStallAddr, a system call), and every piece of a 9-slice and every
+ *    run of text took one of each: 800 a frame, 1 ms.  Vertices now come out of the list a
+ *    block at a time, and a draw is written into the list as its four commands.  Every
+ *    DRAW_KICK-th draw still goes through sceGuDrawArray, as GU_DIRECT lists do.  (On the
+ *    consoles a frame took the same whether the stall address moved at every draw, every
+ *    24th or never: the GE's share came after the list in each case.)
+ *  - The list is written through the uncached address (the GE reads the memory itself).
+ *    Vertices are now written through the cache and written back before the GE may reach
+ *    them (vflush: before a kick, a clear, a snapshot, and the end of the list): 0.5 ms a
+ *    frame, and the same picture (the kit sums the screen both ways).  A block is whole
+ *    cache lines (64 bytes) with nothing else in them: a line that held both vertices and
+ *    the list's own commands would write stale commands back over new ones. */
+
+#define VBLOCK 4096
+#define DRAW_KICK 24
+#ifdef XMB_LAB_PERF
+extern int gfx_perf_skip;
+#endif
+static uint8_t *g_vb, *g_vb_clean;      /* the block's next free byte; what is written back up to */
+
+static unsigned g_vb_left;
+static int g_ndraw;
+
+static void vflush(void)
+{
+   if (g_vb > g_vb_clean)
+   {
+      sceKernelDcacheWritebackRange(g_vb_clean, (unsigned)(g_vb - g_vb_clean));
+      g_vb_clean = g_vb;
+   }
+}
+
+static void *vmem(unsigned bytes)
+{
+   void *p;
+   bytes = (bytes + 3) & ~3u;
+   if (bytes > g_vb_left)
+   {
+      unsigned n = bytes > VBLOCK ? (bytes + 63) & ~63u : VBLOCK;
+      uintptr_t raw;
+      vflush();
+      raw = (uintptr_t)sceGuGetMemory((int)(n + 128));
+      g_vb = g_vb_clean = (uint8_t *)(((raw & ~(uintptr_t)0x40000000) + 63) & ~(uintptr_t)63);
+#ifdef XMB_LAB_PERF
+      if (gfx_perf_skip & 8)       /* the old way, to compare the picture with: straight to memory */
+         g_vb = g_vb_clean = (uint8_t *)((uintptr_t)g_vb | 0x40000000);
+#endif
+      g_vb_left = n;
+   }
+   p = g_vb;
+   g_vb += bytes;
+   g_vb_left -= bytes;
+   return p;
+}
+
+/* draws so far (the profiling kit counts them a frame) */
+int gfx_draw_count(void)
+{
+   return g_ndraw;
+}
+
+static int g_in_target;
+
+static void draw(int prim, int vtype, int count, const void *v)
+{
+   if (++g_ndraw % DRAW_KICK == 0
+#ifdef XMB_LAB_PERF
+       && !(gfx_perf_skip & 16)     /* the GE starts when the list is whole: what is left after it is the GE's own time */
+#endif
+      )
+   {
+
+      vflush();
+      sceGuDrawArray(prim, vtype, count, 0, v);
+      return;
+   }
+   /* what sceGuDrawArray writes: VTYPE, BASE, VADDR, PRIM */
+   sceGuSendCommandi(18, vtype);
+   sceGuSendCommandi(16, (int)((((unsigned)v) >> 8) & 0xf0000));
+   sceGuSendCommandi(1, (int)(((unsigned)v) & 0xffffff));
+   sceGuSendCommandi(4, (prim << 16) | count);
+}
 static int g_cur_list;
 static void *g_draw_rel;        /* VRAM-relative draw buffer */
 static void *g_disp_rel;
 static uint32_t __attribute__((aligned(16))) g_clut[256];
 static gtex g_target;
-static int g_in_target;
 /* the harness's text log (gfx_text_log): this frame's, the last frame's */
 #define TREC_MAX 320
 static gfx_trec g_trec[2][TREC_MAX];
@@ -176,22 +263,53 @@ void gfx_init(void)
    g_st[0].cy1 = SCR_H;
 }
 
-static void reset_state(uint32_t clear)
+/* The frame's ground covers the whole screen (gfx_ground): the frame need not be cleared
+ * first.  On a PSP every full-screen pass is about a millisecond of the GE's time. */
+static int g_ground_covers;
+
+void gfx_frame_covered(int covered)
+{
+   g_ground_covers = covered;
+}
+
+static void reset_state(uint32_t clear, int do_clear)
 {
    g_sp = 0;
    sceGuScissor(0, 0, SCR_W, SCR_H);
    sceGuClearColor(to_ge(clear));
-   sceGuClear(GU_COLOR_BUFFER_BIT);
+   if (do_clear)
+   {
+      vflush();
+      sceGuClear(GU_COLOR_BUFFER_BIT);
+   }
 }
 
 /* when the frame's work ended: the display list is built and the GE has drawn it (what is
  * left is the wait for the vertical blank) */
-static uint64_t g_work_end;
+static uint64_t g_work_end, g_work_cpu;
 
 uint64_t gfx_work_end_us(void)
 {
    return g_work_end;
 }
+
+/* when the display list was complete: before the wait for the GE to finish drawing it */
+uint64_t gfx_work_cpu_us(void)
+{
+   return g_work_cpu;
+}
+
+#ifdef XMB_LAB_PERF
+int gfx_perf_skip;      /* the profiling kit: 1 text not drawn, 2 nothing blended */
+/* ... and where the time of building the list goes: microseconds and calls of
+ * 0 text drawn, 1 text measured, 2 a 9-slice, 3 a shape tile looked up, 4 a picture */
+unsigned gfx_perf_us[8], gfx_perf_n[8];
+#define PERF_IN() unsigned perf_t_ = sceKernelGetSystemTimeLow()
+#define PERF_OUT(i) (gfx_perf_us[i] += sceKernelGetSystemTimeLow() - perf_t_, gfx_perf_n[i]++)
+#else
+#define PERF_IN() ((void)0)
+#define PERF_OUT(i) ((void)0)
+#endif
 
 static int g_dither = 1;
 
@@ -206,13 +324,26 @@ void gfx_frame_begin(uint32_t clear)
    g_ntrec[g_tcur] = 0;
    g_cur_list ^= 1;
    sceGuStart(GU_DIRECT, g_list[g_cur_list]);
+   g_vb_left = 0;
+
+   g_vb = g_vb_clean = NULL;
+
    if (g_dither) sceGuEnable(GU_DITHER); else sceGuDisable(GU_DITHER);
-   reset_state(clear);
+#ifdef XMB_LAB_PERF
+   if (gfx_perf_skip & 2) sceGuDisable(GU_BLEND); else sceGuEnable(GU_BLEND);
+#endif
+#ifdef XMB_LAB_PERF
+   reset_state(clear, !g_ground_covers || (gfx_perf_skip & (256 | 32 | 4)));
+#else
+   reset_state(clear, !g_ground_covers);
+#endif
 }
 
 
 void gfx_frame_end_with(void (*between)(void))
 {
+   vflush();
+   g_work_cpu = sceKernelGetSystemTimeWide();
    sceGuFinish();
    sceGuSync(0, 0);
    g_work_end = sceKernelGetSystemTimeWide();
@@ -229,6 +360,8 @@ void gfx_frame_end_with(void (*between)(void))
 
 void gfx_frame_end(void)
 {
+   vflush();
+   g_work_cpu = sceKernelGetSystemTimeWide();
    sceGuFinish();
    sceGuSync(0, 0);
    g_work_end = sceKernelGetSystemTimeWide();
@@ -242,7 +375,8 @@ void gfx_target_begin(void)
 {
    sceGuDrawBufferList(GU_PSM_8888, (void *)(FB_BYTES * 2), BUF_W);
    g_in_target = 1;
-   reset_state(0xFF000000);
+   reset_state(0xFF000000, 1);
+
 }
 
 void gfx_target_end(void)
@@ -265,13 +399,30 @@ const gtex *gfx_target_tex(void)
 void gfx_snapshot(void)
 {
    char *vram = (char *)sceGeEdramGetAddr();
+   vflush();
    sceGuCopyImage(GU_PSM_8888, 0, 0, SCR_W, SCR_H, BUF_W, vram + (uintptr_t)g_disp_rel,
+
                   0, 0, BUF_W, vram + FB_BYTES * 2);
    sceGuTexFlush();
    g_bound = NULL;
 }
 
+/* A whole-screen opaque picture as the frame's ground: copied into the draw buffer by the
+ * GE's block transfer, not drawn as a texture.  Measured on a PSP-1000 (the library in
+ * Mono): the 480x272 8888 ground drawn as a texture took the GE 8 ms of a 19 ms frame,
+ * which is why Mono and Graphite ran at 30 frames a second.  Call it first in a frame:
+ * it replaces everything, and knows nothing of the scissor or of gfx_push. */
+void gfx_ground(const gtex *t)
+{
+   char *vram = (char *)sceGeEdramGetAddr();
+   if (!t || !t->px || t->psm != GU_PSM_8888 || t->w < SCR_W || t->h < SCR_H || g_in_target)
+      return;
+   vflush();
+   sceGuCopyImage(GU_PSM_8888, 0, 0, SCR_W, SCR_H, t->bw, t->px, 0, 0, BUF_W, vram + (uintptr_t)g_draw_rel);
+}
+
 const uint32_t *gfx_front_pixels(int *stride)
+
 {
    *stride = BUF_W;
    /* uncached view: the GE wrote it, the CPU's cache knows nothing */
@@ -291,12 +442,12 @@ void gfx_rect(float x, float y, float w, float h, uint32_t c)
    cv *v;
    if (w <= 0 || h <= 0 || ((c >> 24) == 0))
       return;
-   v = (cv *)sceGuGetMemory(2 * sizeof(cv));
+   v = (cv *)vmem(2 * sizeof(cv));
    v[0].c = v[1].c = C(c);
    v[0].x = X(x); v[0].y = Y(y); v[0].z = 0;
    v[1].x = X(x + w); v[1].y = Y(y + h); v[1].z = 0;
    sceGuDisable(GU_TEXTURE_2D);
-   sceGuDrawArray(GU_SPRITES, CV_FMT, 2, 0, v);
+   draw(GU_SPRITES, CV_FMT, 2, v);
 }
 
 void gfx_grad(float x, float y, float w, float h, uint32_t tl, uint32_t tr, uint32_t bl, uint32_t br)
@@ -304,24 +455,24 @@ void gfx_grad(float x, float y, float w, float h, uint32_t tl, uint32_t tr, uint
    cv *v;
    if (w <= 0 || h <= 0)
       return;
-   v = (cv *)sceGuGetMemory(4 * sizeof(cv));
+   v = (cv *)vmem(4 * sizeof(cv));
    v[0].c = C(tl); v[0].x = X(x); v[0].y = Y(y); v[0].z = 0;
    v[1].c = C(tr); v[1].x = X(x + w); v[1].y = Y(y); v[1].z = 0;
    v[2].c = C(bl); v[2].x = X(x); v[2].y = Y(y + h); v[2].z = 0;
    v[3].c = C(br); v[3].x = X(x + w); v[3].y = Y(y + h); v[3].z = 0;
    sceGuDisable(GU_TEXTURE_2D);
-   sceGuDrawArray(GU_TRIANGLE_STRIP, CV_FMT, 4, 0, v);
+   draw(GU_TRIANGLE_STRIP, CV_FMT, 4, v);
 }
 
 void gfx_tri(float x0, float y0, float x1, float y1, float x2, float y2, uint32_t c)
 {
-   cv *v = (cv *)sceGuGetMemory(3 * sizeof(cv));
+   cv *v = (cv *)vmem(3 * sizeof(cv));
    v[0].c = v[1].c = v[2].c = C(c);
    v[0].x = X(x0); v[0].y = Y(y0); v[0].z = 0;
    v[1].x = X(x1); v[1].y = Y(y1); v[1].z = 0;
    v[2].x = X(x2); v[2].y = Y(y2); v[2].z = 0;
    sceGuDisable(GU_TEXTURE_2D);
-   sceGuDrawArray(GU_TRIANGLES, CV_FMT, 3, 0, v);
+   draw(GU_TRIANGLES, CV_FMT, 3, v);
 }
 
 void gfx_vgrad(float x, float y, float w, float h, uint32_t top, uint32_t bottom)
@@ -400,7 +551,7 @@ static void bind(const gtex *t, int smooth, int tcc)
          sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
          sceGuClutLoad(256 / 8, clut);
       }
-      sceGuTexMode(t->psm, 0, 0, 0);
+      sceGuTexMode(t->psm, 0, 0, t->swz);
       sceGuTexImage(0, t->tw, t->th, t->bw, t->px);
       g_bound = t->px;
       g_bound_clut = clut;
@@ -419,10 +570,10 @@ static void bind(const gtex *t, int smooth, int tcc)
 
 static void quad_uv(float u0, float v0, float u1, float v1, float x, float y, float w, float h, uint32_t c)
 {
-   tv *v = (tv *)sceGuGetMemory(2 * sizeof(tv));
+   tv *v = (tv *)vmem(2 * sizeof(tv));
    v[0].u = u0; v[0].v = v0; v[0].c = c; v[0].x = X(x); v[0].y = Y(y); v[0].z = 0;
    v[1].u = u1; v[1].v = v1; v[1].c = c; v[1].x = X(x + w); v[1].y = Y(y + h); v[1].z = 0;
-   sceGuDrawArray(GU_SPRITES, TV_FMT, 2, 0, v);
+   draw(GU_SPRITES, TV_FMT, 2, v);
 }
 
 /* Seams, by construction (owner, PSP Go: a horizontal line through the boot
@@ -455,8 +606,22 @@ static void tex_prep(const gtex *t, float *sx, float *sy, float *sw, float *sh, 
    }
 }
 
+static void gfx_tex_do(const gtex *t, float sx, float sy, float sw, float sh, float x, float y, float w, float h,
+                       uint32_t c, int smooth);
+
 void gfx_tex(const gtex *t, float sx, float sy, float sw, float sh, float x, float y, float w, float h,
              uint32_t c, int smooth)
+{
+   PERF_IN();
+#ifdef XMB_LAB_PERF
+   if (gfx_perf_skip & 512) return;
+#endif
+   gfx_tex_do(t, sx, sy, sw, sh, x, y, w, h, c, smooth);
+   PERF_OUT(4);
+}
+
+static void gfx_tex_do(const gtex *t, float sx, float sy, float sw, float sh, float x, float y, float w, float h,
+                       uint32_t c, int smooth)
 {
    if (!t || !t->px || w <= 0 || h <= 0)
       return;
@@ -626,7 +791,18 @@ static int tile_alloc(tile *t, int S)
    return 0;
 }
 
+static tile *get_tile_do(float r, float stroke, float blur);
+
 static tile *get_tile(float r, float stroke, float blur)
+{
+   tile *t;
+   PERF_IN();
+   t = get_tile_do(r, stroke, blur);
+   PERF_OUT(3);
+   return t;
+}
+
+static tile *get_tile_do(float r, float stroke, float blur)
 {
    int kr = (int)(r * 4 + 0.5f), ks = (int)(stroke * 4 + 0.5f), kb = (int)(blur * 2 + 0.5f);
    int key = 1 + kr + (ks << 10) + (kb << 18), i;
@@ -685,20 +861,23 @@ static uint32_t lin_at(float x, float y)
    return col_mix(col_mix(g_lin[0], g_lin[1], u), col_mix(g_lin[2], g_lin[3], u), v);
 }
 
+static tv *g_pq;        /* a 9-slice's pieces in one colour: gathered, drawn as one array of sprites */
+static int g_pn;
+
 static void piece(int lin, uint32_t gc, float u0, float v0, float u1, float v1, float x0, float y0, float x1, float y1)
 {
    if (x1 <= x0 || y1 <= y0)
       return;
    if (!lin)
    {
-      tv *q = (tv *)sceGuGetMemory(2 * sizeof(tv));
+      tv *q = &g_pq[g_pn];
       q[0].u = u0; q[0].v = v0; q[0].c = gc; q[0].x = X(x0); q[0].y = Y(y0); q[0].z = 0;
       q[1].u = u1; q[1].v = v1; q[1].c = gc; q[1].x = X(x1); q[1].y = Y(y1); q[1].z = 0;
-      sceGuDrawArray(GU_SPRITES, TV_FMT, 2, 0, q);
+      g_pn += 2;
       return;
    }
    {
-      tv *q = (tv *)sceGuGetMemory(4 * sizeof(tv));
+      tv *q = (tv *)vmem(4 * sizeof(tv));
       float xs[4] = { x0, x1, x0, x1 }, ys[4] = { y0, y0, y1, y1 };
       float us[4] = { u0, u1, u0, u1 }, vs[4] = { v0, v0, v1, v1 };
       int i;
@@ -707,11 +886,24 @@ static void piece(int lin, uint32_t gc, float u0, float v0, float u1, float v1, 
          q[i].u = us[i]; q[i].v = vs[i]; q[i].c = C(lin_at(xs[i], ys[i]));
          q[i].x = X(xs[i]); q[i].y = Y(ys[i]); q[i].z = 0;
       }
-      sceGuDrawArray(GU_TRIANGLE_STRIP, TV_FMT, 4, 0, q);
+      draw(GU_TRIANGLE_STRIP, TV_FMT, 4, q);
    }
 }
 
+static void nine_do(tile *t, float x, float y, float w, float h, uint32_t c, int fill, int lin);
+
 static void nine_ex(tile *t, float x, float y, float w, float h, uint32_t c, int fill, int lin)
+{
+   PERF_IN();
+#ifdef XMB_LAB_PERF
+   if (gfx_perf_skip & 1024) return;
+#endif
+   nine_do(t, x, y, w, h, c, fill, lin);
+   PERF_OUT(2);
+
+}
+
+static void nine_do(tile *t, float x, float y, float w, float h, uint32_t c, int fill, int lin)
 {
    float o = (float)t->o, S = (float)t->S, mid = (float)(t->o + t->c);
    float cw = (float)t->c, ch = (float)t->c;
@@ -719,6 +911,11 @@ static void nine_ex(tile *t, float x, float y, float w, float h, uint32_t c, int
    if (cw * 2 > w) cw = w / 2;
    if (ch * 2 > h) ch = h / 2;
    bind(&t->t, 1, GU_TCC_RGBA);
+   if (!lin)
+   {
+      g_pq = (tv *)vmem(16 * sizeof(tv));
+      g_pn = 0;
+   }
    /* corners, each from its own corner of the image */
    piece(lin, gc, 0, 0, o + cw, o + ch, x - o, y - o, x + cw, y + ch);
    piece(lin, gc, S - o - cw, 0, S, o + ch, x + w - cw, y - o, x + w + o, y + ch);
@@ -729,7 +926,10 @@ static void nine_ex(tile *t, float x, float y, float w, float h, uint32_t c, int
    piece(lin, gc, mid, S - o - ch, mid, S, x + cw, y + h - ch, x + w - cw, y + h + o);
    piece(lin, gc, 0, mid, o + cw, mid, x - o, y + ch, x + cw, y + h - ch);
    piece(lin, gc, S - o - cw, mid, S, mid, x + w - cw, y + ch, x + w + o, y + h - ch);
+   if (!lin && g_pn)
+      draw(GU_SPRITES, TV_FMT, g_pn, g_pq);
    if (fill && w - 2 * cw > 0 && h - 2 * ch > 0)
+
    {
       /* the inside is full coverage: a plain rect */
       float x0 = x + cw, y0 = y + ch, x1 = x + w - cw, y1 = y + h - ch;
@@ -737,12 +937,12 @@ static void nine_ex(tile *t, float x, float y, float w, float h, uint32_t c, int
          gfx_grad(x0, y0, x1 - x0, y1 - y0, lin_at(x0, y0), lin_at(x1, y0), lin_at(x0, y1), lin_at(x1, y1));
       else
       {
-         cv *v = (cv *)sceGuGetMemory(2 * sizeof(cv));
+         cv *v = (cv *)vmem(2 * sizeof(cv));
          v[0].c = v[1].c = gc;
          v[0].x = X(x0); v[0].y = Y(y0); v[0].z = 0;
          v[1].x = X(x1); v[1].y = Y(y1); v[1].z = 0;
          sceGuDisable(GU_TEXTURE_2D);
-         sceGuDrawArray(GU_SPRITES, CV_FMT, 2, 0, v);
+         draw(GU_SPRITES, CV_FMT, 2, v);
       }
    }
 }
@@ -838,7 +1038,7 @@ void gfx_circle(float cx, float cy, float rad, uint32_t c)
 void gfx_disc(float cx, float cy, float rad, uint32_t c)
 {
    enum { SEG = 64 };
-   cv *f = (cv *)sceGuGetMemory((SEG + 2) * sizeof(cv)), *r = (cv *)sceGuGetMemory((SEG + 1) * 2 * sizeof(cv));
+   cv *f = (cv *)vmem((SEG + 2) * sizeof(cv)), *r = (cv *)vmem((SEG + 1) * 2 * sizeof(cv));
    uint32_t in = C(c), out = in & 0x00FFFFFFu;
    float ri = S(rad) - 0.5f, ro = S(rad) + 0.5f;
    int i;
@@ -853,8 +1053,8 @@ void gfx_disc(float cx, float cy, float rad, uint32_t c)
       r[i * 2 + 1].c = out; r[i * 2 + 1].x = X(cx) + ca * ro; r[i * 2 + 1].y = Y(cy) + sa * ro; r[i * 2 + 1].z = 0;
    }
    sceGuDisable(GU_TEXTURE_2D);
-   sceGuDrawArray(GU_TRIANGLE_FAN, CV_FMT, SEG + 2, 0, f);
-   sceGuDrawArray(GU_TRIANGLE_STRIP, CV_FMT, (SEG + 1) * 2, 0, r);
+   draw(GU_TRIANGLE_FAN, CV_FMT, SEG + 2, f);
+   draw(GU_TRIANGLE_STRIP, CV_FMT, (SEG + 1) * 2, r);
 }
 
 void gfx_ring(float cx, float cy, float rad, float stroke, uint32_t c)
@@ -902,11 +1102,16 @@ void gfx_corner_mask(float x, float y, float w, float h, float r, uint32_t tl, u
    o = (float)t->o;
    S = (float)t->S;
    a = r;
+   g_pq = (tv *)vmem(8 * sizeof(tv));
+   g_pn = 0;
    piece(0, C(tl), o, o, o + a, o + a, x, y, x + a, y + a);
    piece(0, C(tr), S - o - a, o, S - o, o + a, x + w - a, y, x + w, y + a);
    piece(0, C(bl), o, S - o - a, o + a, S - o, x, y + h - a, x + a, y + h);
    piece(0, C(br), S - o - a, S - o - a, S - o, S - o, x + w - a, y + h - a, x + w, y + h);
+   if (g_pn)
+      draw(GU_SPRITES, TV_FMT, g_pn, g_pq);
 }
+
 
 void gfx_tex_vfade(const gtex *t, float sx, float sy, float sw, float sh, float x, float y, float w, float h,
                    uint32_t c, float a_top, float a_bot)
@@ -918,14 +1123,14 @@ void gfx_tex_vfade(const gtex *t, float sx, float sy, float sw, float sh, float 
    if (!t || !t->px)
       return;
    bind(t, 1, GU_TCC_RGBA);
-   q = (tv *)sceGuGetMemory(4 * sizeof(tv));
+   q = (tv *)vmem(4 * sizeof(tv));
    for (i = 0; i < 4; i++)
    {
       q[i].u = u[i]; q[i].v = v[i];
       q[i].c = C(col_alpha(c, i < 2 ? a_top : a_bot));
       q[i].x = X(xs[i]); q[i].y = Y(ys[i]); q[i].z = 0;
    }
-   sceGuDrawArray(GU_TRIANGLE_STRIP, TV_FMT, 4, 0, q);
+   draw(GU_TRIANGLE_STRIP, TV_FMT, 4, q);
 }
 
 /* A rounded image.  The GE has no second texture to mask with, and the
@@ -963,6 +1168,12 @@ unsigned xf_utf8(const char **ps)
 static const xf_glyph *find_in(const xf_face *f, unsigned cp)
 {
    int lo = 0, hi = f->ng - 1;
+   /* the faces are baked with ASCII first and whole: one look, not a search */
+   {
+      unsigned i = cp - f->g[0].cp;
+      if (i < (unsigned)f->ng && f->g[i].cp == cp)
+         return &f->g[i];
+   }
    while (lo <= hi)
    {
       int m = (lo + hi) / 2;
@@ -994,12 +1205,43 @@ const xf_glyph *xf_find(const xf_face *f, unsigned cp)
    return xf_glyph_of(f, cp, &owner);
 }
 
+/* Where each ASCII first letter's pairs begin in a face's kerning table (and, one further,
+ * where they end): made the first time the face is used.  A search of the whole table
+ * (1,264 pairs, 10 KB, a different one for every face on the screen) was most of what
+ * measuring and drawing text cost on a PSP: 11 steps, most of them a cache miss.  7 KB. */
+#define KA0 32
+#define KAN 96
+static unsigned short g_kat[XF_COUNT][KAN + 1];
+static unsigned char g_kat_made[XF_COUNT];
+
+static const unsigned short *kern_at(const xf_face *f)
+{
+   int fi = (int)(f - xf_faces), i = 0, a;
+   if (!g_kat_made[fi])
+   {
+      for (a = 0; a <= KAN; a++)
+      {
+         while (i < f->nk && (f->k[i].pair >> 16) < (unsigned)(KA0 + a)) i++;
+         g_kat[fi][a] = (unsigned short)i;
+      }
+      g_kat_made[fi] = 1;
+   }
+   return g_kat[fi];
+}
+
 int xf_kerning(const xf_face *f, unsigned a, unsigned b)
 {
    unsigned key = a << 16 | b;
    int lo = 0, hi = f->nk - 1;
    if (a > 0xFFFF || b > 0xFFFF)
       return 0;
+   if (a - KA0 < KAN && f >= xf_faces && f < xf_faces + XF_COUNT && f->nk < 65536)
+   {
+      const unsigned short *at = kern_at(f);
+      lo = at[a - KA0];
+      hi = at[a - KA0 + 1] - 1;
+   }
+
    while (lo <= hi)
    {
       int m = (lo + hi) / 2;
@@ -1009,7 +1251,18 @@ int xf_kerning(const xf_face *f, unsigned a, unsigned b)
    return 0;
 }
 
+static float xf_width_do(const xf_face *f, const char *s, int n, float track);
+
 float xf_width(const xf_face *f, const char *s, int n, float track)
+{
+   float w;
+   PERF_IN();
+   w = xf_width_do(f, s, n, track);
+   PERF_OUT(1);
+   return w;
+}
+
+static float xf_width_do(const xf_face *f, const char *s, int n, float track)
 {
    const char *end = n < 0 ? s + strlen(s) : s + n;
    float w = 0;
@@ -1100,8 +1353,68 @@ static void text_rec(const char *s, int n, float x0, float y0, float x1, float y
    snprintf(r->s, sizeof(r->s), "%.*s", n, s);
 }
 
+/* The width of a string, remembered.  A screen measures the same hundred strings every
+ * frame (to centre, to right-align, to cut with an ellipsis, to size a chip), and on a PSP
+ * a measurement costs 16 us: 2 ms a frame in the library, 5 ms with the Actions dialog
+ * open (measured on a PSP-1000 and a PSP-3000).  Direct-mapped, the whole string kept and
+ * compared, so a width is never another string's; longer strings are measured as before.
+ * For this thread's drawing only: the icon painter on the worker thread calls xf_width. */
+#define TW_N 128
+#define TW_S 54
+static struct
+{
+   float track, w;
+   unsigned char face, len;
+   char s[TW_S];
+} g_tw[TW_N];
+
+static float tw(const xf_face *f, const char *s, int n, float track)
+{
+   unsigned len = 0, h = 2166136261u, slot;
+   int fi = (int)(f - xf_faces);
+   float w;
+   while ((n < 0 || len < (unsigned)n) && s[len] && len < TW_S)
+   {
+      h = (h ^ (unsigned char)s[len]) * 16777619u;
+      len++;
+   }
+   if (!len)
+      return 0;
+   if (len >= TW_S || fi < 0 || fi >= XF_COUNT)
+      return xf_width(f, s, n, track);
+   slot = (h ^ (unsigned)fi * 131u) % TW_N;
+   if (g_tw[slot].len == len && g_tw[slot].face == fi && g_tw[slot].track == track && !memcmp(g_tw[slot].s, s, len))
+      return g_tw[slot].w;
+   w = xf_width(f, s, (int)len, track);
+   g_tw[slot].len = (unsigned char)len;
+   g_tw[slot].face = (unsigned char)fi;
+   g_tw[slot].track = track;
+   g_tw[slot].w = w;
+   memcpy(g_tw[slot].s, s, len);
+   return w;
+}
+
+/* floorf, without the call: twice a glyph, a thousand glyphs a frame */
+static inline float floor_px(float v)
+{
+   int i = (int)v;
+   return (float)(i - (v < (float)i));
+}
+
+static float text_n_do(int face, float x, float y, const char *s, int n, float track, uint32_t c);
+
 float gfx_text_n(int face, float x, float y, const char *s, int n, float track, uint32_t c)
 {
+   float w;
+   PERF_IN();
+   w = text_n_do(face, x, y, s, n, track, c);
+   PERF_OUT(0);
+   return w;
+}
+
+static float text_n_do(int face, float x, float y, const char *s, int n, float track, uint32_t c)
+{
+
    const xf_face *f = &xf_faces[face];
    const char *end = n < 0 ? s + strlen(s) : s + n;
    const char *s0 = s;
@@ -1110,14 +1423,16 @@ float gfx_text_n(int face, float x, float y, const char *s, int n, float track, 
    uint32_t gc = C(c);
    int count = 0, cap = 0, count2 = 0;
    tv *v, *v2 = NULL;         /* v2: glyphs drawn from the fallback face's atlas */
+   float line_y;
    const char *p;
    if (!(gc >> 24))
-      return xf_width(f, s, n, track);
+      return tw(f, s, n, track);
    for (p = s; p < end && *p; p++)
       cap++;
    if (!cap)
       return 0;
-   v = (tv *)sceGuGetMemory((unsigned)(cap * 2 * sizeof(tv)));
+   v = (tv *)vmem((unsigned)(cap * 2 * sizeof(tv)));
+   line_y = floor_px(Y(y) + 0.5f);
    while (s < end && *s)
    {
       unsigned cp = xf_utf8(&s);
@@ -1130,11 +1445,11 @@ float gfx_text_n(int face, float x, float y, const char *s, int n, float track, 
       if (g->w && count + count2 < cap)
       {
          /* snap the glyph to the device pixel grid, keep the pen fractional */
-         float gx = floorf(X(x + pen) + 0.5f) + g->xo * ST.s;
-         float gy = floorf(Y(y) + 0.5f) + g->yo * ST.s;
+         float gx = floor_px(X(x + pen) + 0.5f) + g->xo * ST.s;
+         float gy = line_y + g->yo * ST.s;
          tv *q;
          if (owner != f && !v2)
-            v2 = (tv *)sceGuGetMemory((unsigned)(cap * 2 * sizeof(tv)));
+            v2 = (tv *)vmem((unsigned)(cap * 2 * sizeof(tv)));
          q = owner != f ? &v2[count2 * 2] : &v[count * 2];
          q[0].u = g->x; q[0].v = g->y; q[0].c = gc; q[0].x = gx; q[0].y = gy; q[0].z = 0;
          q[1].u = g->x + g->w; q[1].v = g->y + g->h; q[1].c = gc;
@@ -1147,16 +1462,20 @@ float gfx_text_n(int face, float x, float y, const char *s, int n, float track, 
       }
       pen += g->adv / 64.0f + track;
    }
+#ifdef XMB_LAB_PERF
+   if (gfx_perf_skip & 1) count = count2 = 0;
+#endif
    if (count)
    {
       bind(face_tex(face), ST.s != 1.0f, GU_TCC_RGBA);
+
       /* positions are already transformed: draw with an identity mapping */
-      sceGuDrawArray(GU_SPRITES, TV_FMT, count * 2, 0, v);
+      draw(GU_SPRITES, TV_FMT, count * 2, v);
    }
    if (count2)
    {
       bind(face_tex(f->fallback), ST.s != 1.0f, GU_TCC_RGBA);
-      sceGuDrawArray(GU_SPRITES, TV_FMT, count2 * 2, 0, v2);
+      draw(GU_SPRITES, TV_FMT, count2 * 2, v2);
    }
    if (count + count2)
       text_rec(s0, (int)(end - s0), bx0, by0, bx1, by1, c, f->px * ST.s);
@@ -1170,12 +1489,12 @@ float gfx_text(int face, float x, float y, const char *s, uint32_t c)
 
 float text_w(int face, const char *s)
 {
-   return xf_width(&xf_faces[face], s, -1, 0);
+   return tw(&xf_faces[face], s, -1, 0);
 }
 
 float text_wt(int face, const char *s, float track)
 {
-   return xf_width(&xf_faces[face], s, -1, track);
+   return tw(&xf_faces[face], s, -1, track);
 }
 
 float face_baseline(int face, float lh)
@@ -1201,19 +1520,33 @@ float gfx_text_right(int face, float rx, float y, const char *s, uint32_t c)
    return gfx_text(face, rx - w, y, s, c);
 }
 
+/* The width of a string's beginning, a glyph at a time: after run_add of its n-th code
+ * point, what xf_width gives for those n (the same sums in the same order).  Cutting a
+ * line and wrapping it measured every beginning from its start, each one anew. */
+typedef struct { float w; unsigned prev; } run_w;
+
+static float run_add(const xf_face *f, run_w *r, unsigned cp)
+{
+   const xf_glyph *g = xf_find(f, cp);
+   if (r->prev) r->w += xf_kerning(f, r->prev, cp) / 64.0f;
+   if (g) r->w += g->adv / 64.0f;
+   r->prev = cp;
+   return r->w;
+}
+
 float gfx_text_ell(int face, float x, float y, float maxw, const char *s, uint32_t c)
 {
    const xf_face *f = &xf_faces[face];
-   float w = xf_width(f, s, -1, 0), ew;
+   float w = tw(f, s, -1, 0), ew;
    const char *p = s, *last = s;
+   run_w run = { 0, 0 };
    if (w <= maxw + 0.01f)
       return gfx_text(face, x, y, s, c);
-   ew = xf_width(f, "\xE2\x80\xA6", -1, 0);
+   ew = tw(f, "\xE2\x80\xA6", -1, 0);
    while (*p)
    {
       const char *q = p;
-      xf_utf8(&q);
-      if (xf_width(f, s, (int)(q - s), 0) + ew > maxw)
+      if (run_add(f, &run, xf_utf8(&q)) + ew > maxw)
          break;
       last = q;
       p = q;
@@ -1235,15 +1568,16 @@ int text_wrap(int face, const char *s, float maxw, int maxl, int *starts, int *l
    while (*p && n < maxl)
    {
       const char *ls = p, *brk = NULL, *q = p;
+      run_w run = { 0, 0 };
       while (*p == ' ') p++;
       ls = p;
       q = p;
       while (*q)
       {
          const char *r = q;
-         xf_utf8(&r);
-         if (xf_width(f, ls, (int)(r - ls), 0) > maxw)
+         if (run_add(f, &run, xf_utf8(&r)) > maxw)
             break;
+
          if (*r == ' ' || *r == '\0')
             brk = r;
          q = r;

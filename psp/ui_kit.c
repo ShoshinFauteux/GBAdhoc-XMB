@@ -58,6 +58,17 @@ static uint32_t pack(rgbaf c)
           (uint32_t)clampf(c.b + 0.5f, 0, 255) << 16 | 0xFF000000u;
 }
 
+/* ... for the ground's gradient: rounded with an ordered half-level dither (a 4x4 Bayer
+ * matrix), so its 1-level steps do not show as bands.  The ground is copied to the screen
+ * as it is (gfx_ground), so nothing else dithers it. */
+static uint32_t pack_dithered(rgbaf c, int x, int y)
+{
+   static const unsigned char B[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
+   float t = (B[y & 3][x & 3] + 0.5f) / 16.0f;
+   return (uint32_t)clampf(c.r + t, 0, 255) | (uint32_t)clampf(c.g + t, 0, 255) << 8 |
+          (uint32_t)clampf(c.b + t, 0, 255) << 16 | 0xFF000000u;
+}
+
 static rgbaf over_f(rgbaf d, rgbaf s)
 {
    rgbaf o;
@@ -76,6 +87,8 @@ static int ground_is_flat(void)
 static void make_ground(void)
 {
    gfx_dither(!ground_is_flat());      /* a flat ground needs none: see gfx.h */
+   gfx_frame_covered(!ground_is_flat());          /* the ground's picture covers the frame: no clear before it */
+
 
    /* radial-gradient(90% 70% at 100% 0,#262266 0%,#141740 42%,#0c0e26 100%)
     * + ::before: a 300 px circle at (420,30), rgba(141,123,243,.28) fading
@@ -102,7 +115,8 @@ static void make_ground(void)
          float ex = x + 0.5f - 420, ey = y + 0.5f - 30, d = sqrtf(ex * ex + ey * ey) / 212.13f;
          if (d < 0.62f)
             p = over_f(p, stops(v, vat, 2, d));
-         g_ground_px[y * g_ground.bw + x] = pack(p);
+         g_ground_px[y * g_ground.bw + x] = pack_dithered(p, x, y);
+
       }
    gtex_flush(&g_ground);
 }
@@ -231,10 +245,30 @@ void kit_init(void)
 
 void kit_background(void)
 {
-   if (g_ground.px)
+#ifdef XMB_LAB_PERF
+   if (g_ground.px && (gfx_perf_skip & 32))       /* what the ground's picture costs: a flat one instead */
+      gfx_rect(0, 0, SCR_W, SCR_H, g_th->app_bg[2]);
+   else
+#endif
+#ifdef XMB_LAB_PERF
+   if (g_ground.px && (gfx_perf_skip & 64))       /* the old way, to compare the picture and the time with */
       gfx_tex_opaque(&g_ground, 0, 0, SCR_W, SCR_H, 0, 0, SCR_W, SCR_H, 0);
    else
+#endif
+   if (g_ground.px)
+      gfx_ground(&g_ground);
+#ifdef XMB_LAB_PERF
+   else if (gfx_perf_skip & 256)                  /* the old way: cleared, then the flat ground drawn over it */
       gfx_rect(0, 0, SCR_W, SCR_H, g_th->app_bg[0]);
+#endif
+   /* a flat ground is the colour the frame is cleared to (kit_clear_colour): nothing to draw */
+}
+
+/* What a frame is cleared to: a flat ground itself; under a picture (which covers it, and
+ * the frame is then not cleared at all) the ground's far corner. */
+uint32_t kit_clear_colour(void)
+{
+   return ground_is_flat() ? g_th->app_bg[0] : g_th->app_bg[2];
 }
 
 /* ---- the woodblock: wordmark, moon, the strip of mountains ---- */
@@ -729,6 +763,8 @@ static void wrap_slot(gtex *t, const img_slot *s)
    t->th = th;
    t->bw = s->w;
    t->psm = 3;
+   t->swz = s->swz;
+
 }
 
 void kit_icon(int gi, float x, float y, float w, float h, float radius, float alpha)

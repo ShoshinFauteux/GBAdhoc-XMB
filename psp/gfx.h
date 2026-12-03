@@ -33,6 +33,8 @@ typedef struct
    int bw;             /* buffer width in pixels (multiple of 4 for 8888) */
    int psm;            /* GU_PSM_8888 or GU_PSM_T8 */
    int owned;          /* px is malloc'd here */
+   int swz;            /* px is swizzled (the GE's block order): a published picture, see jobs.c */
+
    const uint32_t *clut;   /* T8 only: its 256 colours (GE order, 16-aligned); NULL = coverage */
 } gtex;
 
@@ -48,6 +50,14 @@ void gfx_frame_end(void);         /* waits for vblank, swaps */
 /* the system clock (us) when the last frame's own work was done: its list built and drawn
  * by the GE, before the wait for the vertical blank */
 uint64_t gfx_work_end_us(void);
+uint64_t gfx_work_cpu_us(void);     /* ... and when its display list was complete (the GE draws while it is built) */
+int gfx_draw_count(void);
+#ifdef XMB_LAB_PERF
+extern int gfx_perf_skip;
+extern unsigned gfx_perf_us[8], gfx_perf_n[8];
+
+#endif
+
 
 /* the same, calling `between` after the GE finished and before the swap
  * (a firmware utility dialog draws there) */
@@ -60,6 +70,9 @@ const gtex *gfx_target_tex(void);
 /* the frame on screen into that target, by the GE (first thing in a frame): the
  * picture a screen change cross-fades from */
 void gfx_snapshot(void);
+void gfx_ground(const gtex *t);     /* a whole-screen opaque picture, copied in (first thing in a frame) */
+void gfx_frame_covered(int covered);   /* gfx_ground covers every frame: frames are not cleared first */
+
 /* The frame just shown, as 32-bit RGBA rows (for harness screenshots). */
 const uint32_t *gfx_front_pixels(int *stride);
 

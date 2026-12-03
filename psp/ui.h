@@ -45,6 +45,7 @@ typedef struct { int g; const char *label; } hint;
 
 void kit_init(void);
 void kit_background(void);                 /* the app's ground */
+uint32_t kit_clear_colour(void);
 void kit_top(const char *crumb_dim, const char *crumb_bold);
 void kit_hints(const hint *h, int n);
 void kit_toast(const char *msg, uint32_t dot, float t);   /* t = seconds shown */

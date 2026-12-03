@@ -456,7 +456,37 @@ int main(int argc, char **argv)
    int frames = 0;
    /* a frame's own work: from the top of the loop to the GE having drawn it (the rest of
     * the 16.7 ms is the wait for the vertical blank) */
-   uint64_t work_sum = 0, work_max = 0;
+   uint64_t work_sum = 0, work_max = 0, cpu_sum = 0;
+#ifdef XMB_LAB_PERF
+   /* The profiling kit (make XMB_LABTEST=1 XMB_LAB_PERF=1; never a release, never the Lab's
+    * regular kit).  Once the library is up it goes through these steps over and over and
+    * logs the frame work of each: a theme, what is left out of the drawing (1 the text, 16 the GE not started before the list is whole, 32 a flat ground, 64 the ground drawn as a texture, 256 the frame cleared and a flat ground drawn over it, 512 no pictures, 1024 no 9-slices,
+
+
+
+
+    * 2 all blending, 4 everything but the clear, 8 vertices written the old way), and a button pressed at the step's start
+    * (a step with a press lasts 0.8 s and counts every frame: the transition is the point;
+    * one without lasts 1.5 s and skips its first 0.3 s, where a theme change makes its
+    * ground and shadows). */
+   static const struct { int theme, skip, key; } perf[] = {
+      { TH_MONO, 0, 0 }, { TH_WOODBLOCK, 0, 0 }, { TH_NIGHT, 0, 0 }, { TH_GRAPHITE, 0, 0 },
+      { TH_WOODBLOCK, 0, 0 }, { TH_WOODBLOCK, 0, K_RIGHT }, { TH_WOODBLOCK, 0, K_RIGHT }, { TH_WOODBLOCK, 0, K_LEFT },
+      { TH_WOODBLOCK, 0, K_CROSS }, { TH_WOODBLOCK, 0, K_CIRCLE }, { TH_WOODBLOCK, 0, K_START }, { TH_WOODBLOCK, 0, K_DOWN },
+      { TH_WOODBLOCK, 0, K_CIRCLE }, { TH_WOODBLOCK, 0, K_TRI }, { TH_WOODBLOCK, 0, K_CIRCLE },
+      { TH_MONO, 0, 0 }, { TH_MONO, 0, K_CROSS }, { TH_MONO, 0, K_CIRCLE }, { TH_MONO, 0, K_START }, { TH_MONO, 0, K_CIRCLE },
+      { TH_WOODBLOCK, 0, 0 }, { TH_WOODBLOCK, 8, 0 }, { TH_WOODBLOCK, 16, 0 },
+      { TH_WOODBLOCK, 256, 0 }, { TH_WOODBLOCK, 0, 0 }, { TH_WOODBLOCK, 16 | 1, 0 }, { TH_WOODBLOCK, 16 | 512, 0 }, { TH_WOODBLOCK, 16 | 1024, 0 },
+      { TH_MONO, 0, 0 }, { TH_MONO, 256, 0 }, { TH_MONO, 16, 0 }, { TH_MONO, 0, K_TRI }, { TH_MONO, 0, K_CIRCLE },
+      { TH_GRAPHITE, 0, 0 },
+
+   };
+   int perf_i = -1, perf_n = 0, perf_slow = 0, perf_d0 = 0;
+   unsigned perf_sec[6] = { 0 };       /* before ui_draw, the ground, the view, the top bar, the hints, a dialog */
+   extern unsigned ui_perf_at[6];
+   double perf_t = 0;
+   uint64_t perf_sum = 0, perf_cpu = 0, perf_max = 0;
+#endif
    t = sceKernelCreateThread("xmbcb", cb_thread, 0x11, 0x1000, 0, NULL);
    if (t >= 0)
       sceKernelStartThread(t, 0, NULL);
@@ -551,7 +581,10 @@ int main(int argc, char **argv)
          read_pad();
       harness_step();
       net_wait_step();
-      gfx_frame_begin(g_th->app_bg[2]);
+      gfx_frame_begin(kit_clear_colour());
+#ifdef XMB_LAB_PERF
+      if (!(gfx_perf_skip & 4))
+#endif
       ui_draw();
 #ifdef XMB_LABTEST
       lab_frame();
@@ -565,7 +598,78 @@ int main(int argc, char **argv)
          gfx_frame_end();
       work = gfx_work_end_us() - work_t0;
       work_sum += work;
+      cpu_sum += gfx_work_cpu_us() - work_t0;
       if (work > work_max) work_max = work;
+#ifdef XMB_LAB_PERF
+      if (perf_i >= 0 || ui_on_home())
+      {
+         double t = now_s();
+         int keyed = perf_i >= 0 && perf[perf_i].key;
+         if (perf_i < 0 || t - perf_t >= (keyed ? 0.8 : 1.5))
+         {
+            if (perf_i >= 0 && perf_n)
+               LOG("perf theme=%s skip=%d key=%d home=%d frames=%d work avg %.2f max %.2f ms, list avg %.2f ms, over 16.6 ms: %d, draws %d",
+                   g_th->id, perf[perf_i].skip, perf[perf_i].key, ui_on_home(), perf_n, perf_sum / 1000.0 / perf_n,
+                   perf_max / 1000.0, perf_cpu / 1000.0 / perf_n, perf_slow, (gfx_draw_count() - perf_d0) / perf_n);
+            if (perf_i >= 0 && perf_n)
+            {
+               /* the picture on the screen, summed: the same screen drawn two ways must give the same sum */
+               int stride, yy, xx;
+               const uint32_t *px = gfx_front_pixels(&stride);
+               unsigned sum = 0;
+               for (yy = 30; yy < 272; yy++)          /* below the top bar and its clock */
+                  for (xx = 0; xx < 250; xx++)        /* left of the XMB preview and its clock */
+                     sum = (sum << 1 | sum >> 31) ^ px[yy * stride + xx];
+               LOG("perf  picture %08x", sum);
+               LOG("perf  parts ms: before %.2f ground %.2f view %.2f top %.2f hints %.2f dialog %.2f", perf_sec[0] / 1000.0 / perf_n,
+                   perf_sec[1] / 1000.0 / perf_n, perf_sec[2] / 1000.0 / perf_n, perf_sec[3] / 1000.0 / perf_n,
+                   perf_sec[4] / 1000.0 / perf_n, perf_sec[5] / 1000.0 / perf_n);
+               LOG("perf  kinds ms (calls): text %.2f (%u) measure %.2f (%u) 9-slice %.2f (%u) tile %.2f (%u) picture %.2f (%u)",
+                   gfx_perf_us[0] / 1000.0 / perf_n, gfx_perf_n[0] / perf_n, gfx_perf_us[1] / 1000.0 / perf_n, gfx_perf_n[1] / perf_n,
+                   gfx_perf_us[2] / 1000.0 / perf_n, gfx_perf_n[2] / perf_n, gfx_perf_us[3] / 1000.0 / perf_n, gfx_perf_n[3] / perf_n,
+                   gfx_perf_us[4] / 1000.0 / perf_n, gfx_perf_n[4] / perf_n);
+            }
+            else if (perf_i < 0)
+            {
+               /* what a timer pair costs here, to take off the "kinds" above */
+               unsigned a = sceKernelGetSystemTimeLow(), k, b = 0;
+               for (k = 0; k < 200; k++) b += sceKernelGetSystemTimeLow();
+               LOG("perf  200 clock reads: %u us%s", sceKernelGetSystemTimeLow() - a, b ? "" : " ");
+            }
+            memset(perf_sec, 0, sizeof(perf_sec));
+            memset(gfx_perf_us, 0, sizeof(gfx_perf_us));
+            memset(gfx_perf_n, 0, sizeof(gfx_perf_n));
+            perf_i = (perf_i + 1) % (int)(sizeof(perf) / sizeof(perf[0]));
+            if (g_th != &g_themes[perf[perf_i].theme]) kit_theme(perf[perf_i].theme);
+            gfx_perf_skip = perf[perf_i].skip;
+            if (perf[perf_i].key) ui_key(perf[perf_i].key);
+            perf_t = now_s();
+            perf_n = perf_slow = 0;
+            perf_sum = perf_cpu = perf_max = 0;
+            perf_d0 = gfx_draw_count();
+         }
+         else if (keyed || t - perf_t >= 0.3)
+         {
+            if (!perf_n) perf_d0 = gfx_draw_count();
+            perf_n++;
+            perf_sum += work;
+            perf_cpu += gfx_work_cpu_us() - work_t0;
+            if (work > perf_max) perf_max = work;
+            if (work > 16600) perf_slow++;
+            if (!(gfx_perf_skip & 4))
+            {
+               perf_sec[0] += ui_perf_at[0] - (unsigned)work_t0;
+               perf_sec[1] += ui_perf_at[1] - ui_perf_at[0];
+               perf_sec[2] += ui_perf_at[2] - ui_perf_at[1];
+               perf_sec[3] += ui_perf_at[3] - ui_perf_at[2];
+               perf_sec[4] += ui_perf_at[4] - ui_perf_at[3];
+               perf_sec[5] += ui_perf_at[5] - ui_perf_at[4];
+            }
+
+         }
+      }
+#endif
+
       if (work > 16600 && g_tok)
          LOG("frame took %.1f ms (over the 16.7 ms of one refresh)", work / 1000.0);    /* harness runs only */
 
@@ -614,11 +718,13 @@ int main(int argc, char **argv)
       if (now_s() - fps_t >= 5)
       {
          if (fps_t > 0)
-            LOG("fps %.1f, frame work avg %.2f ms max %.2f ms, tiles %d", frames / (now_s() - fps_t),
-                frames ? work_sum / 1000.0 / frames : 0.0, work_max / 1000.0, gfx_tiles_used());
+            LOG("fps %.1f, frame work avg %.2f ms max %.2f ms, tiles %d, list avg %.2f ms", frames / (now_s() - fps_t),
+                frames ? work_sum / 1000.0 / frames : 0.0, work_max / 1000.0, gfx_tiles_used(),
+                frames ? cpu_sum / 1000.0 / frames : 0.0);
          fps_t = now_s();
          frames = 0;
-         work_sum = work_max = 0;
+         work_sum = work_max = cpu_sum = 0;
+
 
       }
    }

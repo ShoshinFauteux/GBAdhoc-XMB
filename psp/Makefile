@@ -37,8 +37,14 @@ ifeq ($(XMB_GO_SIM),1)
 CFLAGS += -DXMB_GO_SIM -include ../shared/tests/psp_go_sim.h
 endif
 # make XMB_LABTEST=1: the GBAdhoc Lab's hardware fixtures (labtest.c); never in a release
+# make XMB_LABTEST=1 XMB_LAB_PERF=1: a profiling kit for the Lab (main.c: on the library it
+# cycles the themes and leaves parts of the drawing out, logging the frame work of each)
+ifeq ($(XMB_LAB_PERF),1)
+CFLAGS += -DXMB_LAB_PERF
+endif
 ifeq ($(XMB_LABTEST),1)
 CFLAGS += -DXMB_LABTEST
+
 OBJS   += labtest.o
 LIBS_LAB = -lpspsystemctrl_user
 endif

@@ -52,7 +52,18 @@ typedef struct
    int w, h;
    int ver;                  /* the choice version it was made from */
    double born;              /* when the picture arrived: the screen fades it in from then */
+   int swz;                  /* px is in the GE's swizzled order (jobs.c, publish): read it with img_slot_px */
 } img_slot;
+
+/* A pixel of a published picture.  A swizzled one is stored in blocks 4 pixels wide and
+ * 8 rows tall (16 bytes by 8 lines), band after band of 8 rows. */
+static inline uint32_t img_slot_px(const img_slot *s, int x, int y)
+{
+   if (s->swz)
+      return s->px[(y >> 3) * (s->w * 8) + (x >> 2) * 32 + (y & 7) * 4 + (x & 3)];
+   return s->px[y * s->w + x];
+}
+
 
 typedef struct game
 {
