@@ -84,8 +84,9 @@
   `gba_bios.bin`. The README's desync answer says the same.
 - **A new app icon,** drawn in code at every size from 16 to 256: a paper square, the moon, an
   ink band and the logo's seven-colour rule.
-- **README:** the still hero, the lockup with the outline XMB badge, and the Windows app's
-  pictures in Woodblock.
+- **README:** the animated hero again, in Woodblock (the Windows app recedes, the PSP turns to
+  the camera and its screen plays the PSP app at work), the lockup with the outline XMB badge,
+  and the Windows app's pictures in Woodblock.
 
 **Art you get in the app shows in GBAdhoc, and arrives faster.**
 
