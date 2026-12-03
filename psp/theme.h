@@ -1,15 +1,15 @@
 /* theme.h -- GBAdhoc XMB's colour themes (desktop/ui/brand.css as a C table).
  * Every colour a screen draws with comes from g_th; ui.h maps the C_* names
- * onto it.  Colours are 0xAARRGGBB.  Woodblock (paper, the default) and
- * Woodblock Night are the brand's; Mono and Graphite are the two older dark
- * themes, drawn as they always were.  tools/test_themes.py checks every theme
- * sets every field. */
+ * onto it.  Colours are 0xAARRGGBB.  Two themes, the brand's: Woodblock (paper,
+ * the default) and Woodblock Night.  A saved setting that names any other theme
+ * (Mono, Graphite, Slate, Teal, Classic: older releases had them) falls back to
+ * Woodblock.  tools/test_themes.py checks every theme sets every field. */
 #ifndef XMBAPP_THEME_H
 #define XMBAPP_THEME_H
 
 #include <stdint.h>
 
-enum { TH_WOODBLOCK, TH_NIGHT, TH_MONO, TH_GRAPHITE, TH_COUNT };
+enum { TH_WOODBLOCK, TH_NIGHT, TH_COUNT };
 
 typedef struct
 {
@@ -28,21 +28,17 @@ typedef struct
    uint32_t warn_soft, warn_line, info_soft, info_line;
    /* surfaces */
    uint32_t toast;
-   uint32_t app_bg[3];         /* .app: the radial ground, 0 / 42 / 100 % (one colour three times = flat) */
-   uint32_t glow_rgb;          /* the glow at the top right, and its alpha */
-   float glow_a;
-   uint32_t panel_a, panel_b;  /* dialogs: linear-gradient(160deg, a, b) */
+   uint32_t ground;            /* the app's ground: one colour, nothing to band on the LCD */
+   uint32_t panel;             /* dialogs */
    uint32_t strip_fade;        /* the filmstrip's edge fades */
    uint32_t empty_a, empty_b;  /* "None" art tiles */
    uint32_t xmb_bg, xmb_wave[3];   /* the XMB preview with no PIC1 */
    /* what kind of theme it is */
    int light;                  /* dark text on a light ground: shadows are ink, plates over art are paper */
-   int serif;                  /* names (screens, games, dialogs) in Shippori Mincho */
-   int flat;                   /* the Woodblock kit: hairlines, pills, outline chips, flat dialogs */
    uint32_t moon;              /* the disc behind the wordmark (start-up, an empty library); 0 = none */
-   /* colours the dark themes used to give as literals */
+   /* the rest of the kit */
    uint32_t scrim, toast_fg;
-   uint32_t fg_hi;             /* an action's label (white on the dark themes) */
+   uint32_t fg_hi;             /* an action's label */
    uint32_t soft;              /* a neutral fill: keys, a button without focus, chips */
    uint32_t field, track;      /* a text field; a progress bar's track */
    uint32_t tog_off, tog_knob_on, tog_knob_off;

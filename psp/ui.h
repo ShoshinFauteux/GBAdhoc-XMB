@@ -31,11 +31,9 @@
 #define C_LOW_TXT (g_th->warn_text)
 #define C_BAD_TXT (g_th->bad_text)
 #define C_PEND_TXT (g_th->accent_text)
-#define C_PANEL (g_th->panel_a)
+#define C_PANEL (g_th->panel)
 #define C_SOFT (g_th->soft)
 #define C_HI (g_th->fg_hi)
-/* a name's face: Shippori Mincho in the Woodblock themes, Inter in the others */
-#define NAME_FACE(mincho, inter) (g_th->serif ? (mincho) : (inter))
 
 enum { K_UP = 1, K_DOWN, K_LEFT, K_RIGHT, K_CROSS, K_CIRCLE, K_TRI, K_SQ, K_L, K_R, K_START, K_SELECT };
 
@@ -44,7 +42,6 @@ enum { HG_CROSS, HG_CIRCLE, HG_TRI, HG_SQ, HG_LR, HG_START };
 typedef struct { int g; const char *label; } hint;
 
 void kit_init(void);
-void kit_background(void);                 /* the app's ground */
 uint32_t kit_clear_colour(void);
 void kit_top(const char *crumb_dim, const char *crumb_bold);
 void kit_hints(const hint *h, int n);
@@ -68,8 +65,6 @@ float kit_button(float x, float y, const char *label, int on, int danger);   /* 
 float kit_button_w(const char *label);
 void kit_scrim(float a);
 /* the GBAdhoc logo (baked) */
-void kit_logo(int which, float x, float y, float w, float h, float alpha);
-enum { LOGO_TOP, LOGO_BOOT, LOGO_ITEM };
 /* the Woodblock themes' pieces: the wordmark from its SVG (boot: 204 px wide, else 60), the
  * moon disc, the strip of mountains (480x87, its foot at `bottom`), the outline "XMB" badge
  * (returns its width; centre: x is its middle) */
@@ -90,7 +85,6 @@ void kit_icon(int game, float x, float y, float w, float h, float radius, float 
 enum { XP_NOBG = 1, XP_ARRIVE = 2 };
 void kit_xmb(int gi, float x, float y, float s, int flags, float t, float shift, const int *neighbours, int nn);
 /* page-ground colour at a screen point (for rounding a frame's corners) */
-uint32_t kit_ground_at(int x, int y);
 void kit_corners(float x, float y, float w, float h, float r);
 void kit_lin(float deg, float w, float h, uint32_t a, uint32_t b, uint32_t *c);
 void kit_set_ground(uint32_t c);   /* rounded images corner colour; 0 = the page */

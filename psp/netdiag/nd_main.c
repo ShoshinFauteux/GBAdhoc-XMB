@@ -257,8 +257,7 @@ static void draw(void)
    snprintf(sub, sizeof(sub), "%s", g_sub);
    snprintf(msg, sizeof(msg), "%s", g_msg);
    sceKernelSignalSema(g_progsema, 1);
-   gfx_frame_begin(t->app_bg[2]);
-   gfx_vgrad(0, 0, SCR_W, SCR_H, t->app_bg[0], t->app_bg[2]);
+   gfx_frame_begin(t->ground);
    gfx_text(XF_800_17, 24, 40, "GBAdhoc XMB Net Test", t->fg);
    gfx_text(XF_400_12, 24, 60, "Measures how your Wi-Fi handles art downloads.", t->fg2);
    for (i = 0; i < g_nplan; i++)
@@ -438,7 +437,7 @@ int main(int argc, char **argv)
 #ifdef XMB_NETTEST
    test_config();
 #endif
-   theme_set(TH_MONO);
+   theme_set(TH_NIGHT);
    gfx_init();
    g_t_start = nd_ms();
    t = sceKernelCreateThread("ndload", load_thread, 0x20, 0x2000, PSP_THREAD_ATTR_USER, NULL);

@@ -290,53 +290,6 @@ static int neighbours(int gi, int *nb)
    return n;
 }
 
-/* ------------------------------------------------------------ the wash ---- */
-
-static gtex g_wash;
-static int g_wash_game = -1, g_wash_ver = -1;
-
-static void wash_for(int gi)
-{
-   const img_slot *p;
-   game *g = &g_games[gi];
-   if (g_wash_game == gi && g_wash_ver == g->ver)
-      return;
-   p = jobs_pic(gi);
-   if (!p || !p->px || p->w != 480)
-   {
-      if (g->bg.kind == ART_NONE) { g_wash_game = gi; g_wash_ver = g->ver; if (g_wash.px) gtex_free(&g_wash); }
-      return;
-   }
-   if (!g_wash.px)
-      gtex_alloc(&g_wash, 60, 34);
-   {
-      /* 8x8 box average, then blur 2 (= 16 px at full size), saturate 1.1 */
-      image im = { (uint32_t *)malloc(60 * 34 * 4), 60, 34 };
-      int x, y, i, j;
-      if (!im.px) return;
-      for (y = 0; y < 34; y++)
-         for (x = 0; x < 60; x++)
-         {
-            unsigned r = 0, gg = 0, b = 0;
-            for (j = 0; j < 8; j++)
-               for (i = 0; i < 8; i++)
-               {
-                  uint32_t c = img_slot_px(p, x * 8 + i, y * 8 + j);
-                  r += c & 0xFF; gg += c >> 8 & 0xFF; b += c >> 16 & 0xFF;
-               }
-            im.px[y * 60 + x] = (r / 64) | (gg / 64) << 8 | (b / 64) << 16 | 0xFF000000u;
-         }
-      img_blur(&im, 2);
-      img_saturate(&im, 1.1f);
-      for (y = 0; y < 34; y++)
-         memcpy((uint32_t *)g_wash.px + y * g_wash.bw, im.px + y * 60, 60 * 4);
-      free(im.px);
-      gtex_flush(&g_wash);
-   }
-   g_wash_game = gi;
-   g_wash_ver = g->ver;
-}
-
 /* ------------------------------------------------------------ dialogs ---- */
 
 static void dlg(const char *title, const char *sub, const char *body)
@@ -414,7 +367,6 @@ static void draw_boot(view *v)
       sub[0] = 0;
       frac = 1;
    }
-   if (g_th->flat)
    {
       /* the woodblock: the moon behind the wordmark, the mountains at the foot; the badge,
        * what the scan is doing, and its bar */
@@ -440,37 +392,6 @@ static void draw_boot(view *v)
       kit_bar(150, 197, 180, frac);
       gfx_pop();
    }
-   else
-   /* the column: logo 176x64, word, scan text, bar; centred, gap 8 */
-   {
-      float total = 64 + 8 + 19 + 8 + 30 + 8 + 4, y0 = floorf((SCR_H - total) / 2);
-      kit_logo(LOGO_BOOT, 152, y0 + floorf(8 * (1 - k1) + 0.5f), 176, 64, 1);
-      {
-         float ww = text_wt(XF_800_12, "XMB", 4.08f) + 8 + 11 - 4.08f, wy = y0 + 72 + 8 * (1 - k2);
-         gfx_push(0, 0, 1, k2 > 0 ? 1 : 0);
-         if (g_theme == TH_MONO)   /* Mono: an outline, 2 px (1 px aliases on the LCD) */
-            gfx_rring(240 - ww / 2, wy, ww, 21, 5, 2, C_FG);
-         else
-            gfx_rrect(240 - ww / 2, wy, ww, 21, 5, C_ACCENT);
-         gfx_text_n(XF_800_12, 240 - ww / 2 + 11, wy + 3 + face_baseline(XF_800_12, 15), "XMB", -1, 4.08f, g_theme == TH_MONO ? C_FG : C_ACCENT_INK);
-         gfx_pop();
-      }
-      {
-         float sy = y0 + 72 + 21 + 16 + 8 * (1 - k3);
-         gfx_push(0, 0, 1, k3 > 0 ? 1 : 0);
-         gfx_text_center(XF_400_11, 240, sy + face_baseline(XF_400_11, 13.75f), msg, C_FG3);
-         if (sub[0])
-         {
-            float w = text_w(XF_500_105, sub);
-            if (w > 270)
-               gfx_text_ell(XF_500_105, 105, sy + 13.75f + face_baseline(XF_500_105, 13), 270, sub, C_FG2);
-            else
-               gfx_text_center(XF_500_105, 240, sy + 13.75f + face_baseline(XF_500_105, 13), sub, C_FG2);
-         }
-         kit_bar(105, sy + 30 + 8, 270, frac);
-         gfx_pop();
-      }
-   }
    if (g_task.kind == TASK_SCAN && g_task.done)
    {
       if (!v->inited)
@@ -495,7 +416,7 @@ static void chips_for(const game *g, float x, float y, float maxw, int rows, int
    char c[8][96], tmp[96];
    uint32_t dot[8];
    int n = 0, st = game_status(g), i, row = 0, tone;
-   float cx = x, pitch = g_th->flat ? 21 : 21.5f;
+   float cx = x, pitch = 21;
    snprintf(c[n], 96, "%s", game_status_label(g));
    dot[n++] = status_colour(st);
    tone = dot[0] == C_OK ? TONE_OK : dot[0] == C_WARN ? TONE_WARN : dot[0] == C_BAD ? TONE_BAD : TONE_NONE;
@@ -568,18 +489,11 @@ static void draw_empty(view *v)
    int i;
    if (v->sel > 1) v->sel = 1;
    snprintf(meta, sizeof(meta), "Put ROMs in %s/%s/roms, or add a folder.", g_st.dev, g_st.found ? g_st.install_rel : "PSP/GAME/GBAdhoc");
-   if (g_th->flat)
-   {
-      kit_strip(246);
-      kit_moon(240, 102, 116);
-      y = 118;
-      gfx_text_center(XF_M800_19, 240, y + face_baseline(XF_M800_19, 21.3f), "No games found yet", C_FG);
-   }
-   else
-   {
-      y = 96;
-      gfx_text_center(XF_800_15, 240, y + face_baseline(XF_800_15, 21.3f), "No games found yet", C_FG);
-   }
+   kit_strip(246);
+   kit_moon(240, 102, 116);
+   y = 118;
+   gfx_text_center(XF_M800_19, 240, y + face_baseline(XF_M800_19, 21.3f), "No games found yet", C_FG);
+
    gfx_text_center(XF_400_11, 240, y + 21.3f + 5 + face_baseline(XF_400_11, 14.3f), meta, C_FG3);
    x = 240 - w / 2;
    for (i = 0; i < 2; i++)
@@ -589,8 +503,8 @@ static void draw_empty(view *v)
 static void draw_home(view *v)
 {
    static int list[MAX_GAMES];
-   int n = lib_list(g_filter, list), i, gi, flat = g_th->flat;
-   float dx = view_dx(v), x, lx = flat ? 14 : 24, pvx = flat ? 256 : HPV_X;
+   int n = lib_list(g_filter, list), i, gi;
+   float dx = view_dx(v), x, lx = 14, pvx = 256;
    char cnt[48];
    if (g_hsel >= n) g_hsel = n ? n - 1 : 0;
    gi = n ? list[g_hsel] : -1;
@@ -601,27 +515,15 @@ static void draw_home(view *v)
       gfx_pop();
       return;
    }
-   /* the wash: the selected game's background, blurred, faint (the Woodblock ground stays
-    * flat: nothing is laid behind a list) */
-   if (gi >= 0 && !flat)
-   {
-      wash_for(gi);
-      if (g_wash.px && g_wash_game == gi && g_games[gi].bg.kind != ART_NONE)
-      {
-         /* opacity .16, masked transparent -> 30% -> 70% -> transparent */
-         gfx_tex_vfade(&g_wash, 0.5f, 0.5f, 59, 10.2f * 0 + 10.2f, 0, 32, 480, 51, C_WHITE, 0, 0.16f);
-         gfx_tex_vfade(&g_wash, 0.5f, 10.7f, 59, 13.6f, 0, 83, 480, 68, C_WHITE, 0.16f, 0.16f);
-         gfx_tex_vfade(&g_wash, 0.5f, 24.3f, 59, 9.2f, 0, 151, 480, 51, C_WHITE, 0.16f, 0);
-      }
-   }
+
    /* tabs: L <  All 9  Not in XMB 7 ...  > R            1 / 9 */
    {
-      int lf = flat ? XF_600_11 : XF_700_11, nf = flat ? XF_500_105 : XF_600_11;
-      float ty = flat ? 36 : 35.13f, th = flat ? 20 : 19.75f, pad = flat ? 8 : 9, gap = flat ? 3 : 4;
+      int lf = XF_600_11, nf = XF_500_105;
+      float ty = 36, th = 20, pad = 8, gap = 3;
       float by = ty + face_baseline(lf, th), px = 0, pw = 0, x0;
-      x = flat ? 15 : 12;
-      gfx_text(XF_700_10, x, 38.75f + face_baseline(XF_700_10, 12.5f), "L \xE2\x97\x80", flat ? C_FG4 : C_FG_SMALL);
-      x0 = x = flat ? x + text_w(XF_700_10, "L \xE2\x97\x80") + 6 : 36.64f;
+      x = 15;
+      gfx_text(XF_700_10, x, 38.75f + face_baseline(XF_700_10, 12.5f), "L \xE2\x97\x80", C_FG4);
+      x0 = x = x + text_w(XF_700_10, "L \xE2\x97\x80") + 6;
       /* the pill of the filter in use glides from tab to tab */
       for (i = 0; i < F_COUNT; i++)
       {
@@ -647,10 +549,10 @@ static void draw_home(view *v)
          gfx_text(nf, x + pad + lw + 4, by, num, on ? g_th->tab_num : C_FG_SMALL);
          x += w + gap;
       }
-      gfx_text(XF_700_10, flat ? x + 3 : x, 38.75f + face_baseline(XF_700_10, 12.5f), "\xE2\x96\xB6 R", flat ? C_FG4 : C_FG_SMALL);
+      gfx_text(XF_700_10, x + 3, 38.75f + face_baseline(XF_700_10, 12.5f), "\xE2\x96\xB6 R", C_FG4);
    }
    {
-      int mk = marked_count(), cf = flat ? XF_500_105 : XF_600_11;
+      int mk = marked_count(), cf = XF_500_105;
       if (n)
          snprintf(cnt, sizeof(cnt), "%d / %d", g_hsel + 1, n);
       else
@@ -665,14 +567,14 @@ static void draw_home(view *v)
    }
    if (gi < 0)
    {
-      gfx_text(NAME_FACE(XF_M800_15, XF_800_15), lx, 66 + face_baseline(XF_800_15, 18), "Nothing here", C_FG3);
-      gfx_text(flat ? XF_400_11 : XF_600_11, lx, 92 + face_baseline(XF_600_11, 13.75f),
-               "No games match this filter. L and R change the filter.", flat ? C_FG3 : C_FG2);
+      gfx_text(XF_M800_15, lx, 66 + face_baseline(XF_800_15, 18), "Nothing here", C_FG3);
+      gfx_text(XF_400_11, lx, 92 + face_baseline(XF_600_11, 13.75f),
+               "No games match this filter. L and R change the filter.", C_FG3);
    }
    else
    {
       game *g = &g_games[gi];
-      int nb[2], nn, lines, st[2], ln[2], tf = NAME_FACE(XF_M800_19, XF_800_19);
+      int nb[2], nn, lines, st[2], ln[2], tf = XF_M800_19;
       char meta[200], sz[32];
       float hw = pvx - 14 - lx, ty;
       /* what is said about the selection settles in over .14 s (from a third), so stepping
@@ -685,8 +587,6 @@ static void draw_home(view *v)
       {
          char line[160];
          snprintf(line, sizeof(line), "%.*s", ln[i], g->title + st[i]);
-         if (!flat)
-            gfx_text_ell(tf, lx, ty + 1 + face_baseline(tf, 21.85f), hw, line, 0x66000000u);
          gfx_text_ell(tf, lx, ty + face_baseline(tf, 21.85f), hw, line, C_FG);
          ty += 21.85f;
       }
@@ -695,7 +595,7 @@ static void draw_home(view *v)
       else
          snprintf(sz, sizeof(sz), "%d KB", (int)((g->size + 512) / 1024));
       snprintf(meta, sizeof(meta), "%s \xC2\xB7 %s \xC2\xB7 %s", sys_name(g->sys), g->folder, sz);
-      gfx_text_ell(flat ? XF_400_11 : XF_600_11, lx, ty + 5 + face_baseline(XF_600_11, 13.75f), hw, meta, flat ? C_FG3 : C_FG2);
+      gfx_text_ell(XF_400_11, lx, ty + 5 + face_baseline(XF_600_11, 13.75f), hw, meta, C_FG3);
       chips_for(g, lx, ty + 5 + 13.75f + 7, hw, lines > 1 ? 2 : 3, 0);
       gfx_pop();
       /* the XMB preview (fixed: the caption sits under the frame, not on it) */
@@ -703,16 +603,14 @@ static void draw_home(view *v)
       {
          float k = ease_out(clampf((float)((now_s() - v->sel_t) / 0.3), 0, 1)), s = 0.96f + 0.04f * k;
          float px = pvx + HPV_W / 2 * (1 - s), py = HPV_Y + HPV_H / 2 * (1 - s);
-         int cf = flat ? XF_500_105 : XF_600_105;
+         int cf = XF_500_105;
          if (v->sel_t == 0) s = 1, px = pvx, py = HPV_Y;
-         if (flat)      /* a short, tight shadow: the caption under the frame stays on clean paper */
-            gfx_shadow(px, py, HPV_W * s, HPV_H * s, 7, 0, 8, 16, -10, g_th->light ? 0x99141028u : 0xB3000000u);
-         else
-            gfx_shadow(px, py, HPV_W * s, HPV_H * s, 7, 0, 10, 28, 0, 0x8C000000u);
+         /* a short, tight shadow: the caption under the frame stays on clean paper */
+         gfx_shadow(px, py, HPV_W * s, HPV_H * s, 7, 0, 8, 16, -10, g_th->light ? 0x99141028u : 0xB3000000u);
          nn = neighbours(gi, nb);
          kit_xmb(gi, px, py, s * HPV_W / 480.0f, 0, 0, 0, nb, nn);
          kit_corners(px, py, HPV_W * s, HPV_H * s, 7);
-         gfx_rring(px, py, HPV_W * s, HPV_H * s, 7, 1, flat ? C_LINE2 : 0x38FFFFFFu);
+         gfx_rring(px, py, HPV_W * s, HPV_H * s, 7, 1, C_LINE2);
          gfx_text(cf, pvx, HPV_Y + HPV_H + 3 + face_baseline(cf, 13), "Its place in the XMB", C_FG3);
       }
    }
@@ -721,8 +619,8 @@ static void draw_home(view *v)
     * glide to where the selection is; a tile's size and weight follow its distance from
     * the ring, so nothing jumps however fast the selection moves. */
    {
-      float tw = flat ? 80 : 76, th = flat ? 44.5f : 42, gap = flat ? 6 : 8, pitch = tw + gap;
-      float x0 = flat ? 12 : 24, y0 = flat ? 197.75f : 199;
+      float tw = 80, th = 44.5f, gap = 6, pitch = tw + gap;
+      float x0 = 12, y0 = 197.75f;
       float sx = x0 + g_hsel * pitch, tx = 240 - tw / 2 - sx, total = 2 * x0 + n * pitch - gap;
       float minx = 480 - total < 0 ? 480 - total : 0, ttx, ring;
       if (tx > 0) tx = 0;
@@ -730,65 +628,42 @@ static void draw_home(view *v)
       if (!v->inited) { v->gl_scroll.live = v->gl_x.live = 0; v->inited = 1; }
       ttx = glide_to(&v->gl_scroll, tx, 0.085f) - bump_at(v->bump_t, v->bump_dir);
       ring = glide_to(&v->gl_x, g_hsel * pitch, 0.05f);
-      gfx_clip(0, flat ? 190 : 194, 480, flat ? 56 : 54);
+      gfx_clip(0, 190, 480, 56);
       for (i = 0; i < n; i++)
       {
          float xi = ttx + x0 + i * pitch;
-         float k = clampf(1 - fabsf(i * pitch - ring) / pitch, 0, 1);
          game *g = &g_games[list[i]];
          if (xi + tw * 1.2f < 0 || xi - tw * 0.2f > 480)
             continue;
          {
-            float s = flat ? 1 : 1 + 0.1f * k, op = flat ? 1 : 0.55f + 0.45f * k;
+            float s = 1, op = 1;
             float cx = xi + tw / 2, cy = y0 + th / 2, w = tw * s, h = th * s, xx = cx - w / 2, yy = cy - h / 2;
-            if (!flat)
-            {
-               /* the shadow deepens under the selection: its two ends (blur 6 and blur 20)
-                * cross-faded, so no tile is computed while it moves */
-               gfx_shadow(xx, yy, w, h, 4, 0, 2 + 6 * k, 6, 0, col_alpha(0x80000000u, 1 - k));
-               gfx_shadow(xx, yy, w, h, 4, 0, 2 + 6 * k, 20, 0, col_alpha(0x80000000u, 1.2f * k));
-            }
-            kit_icon(list[i], xx, yy, w, h, flat ? 3 : 4, op);
-            if (flat)
-               gfx_rring(xx, yy, w, h, 3, 1, C_LINE);
+            kit_icon(list[i], xx, yy, w, h, 3, op);
+            gfx_rring(xx, yy, w, h, 3, 1, C_LINE);
             if (g->marked)
             {
                gfx_rrect(xx + 4, yy + 4, 14, 14, 3, g_th->ok_fill);
                gfx_text_center(XF_800_10, xx + 11, yy + 4 + 10.8f, "\xE2\x9C\x93", g_th->on_ok);
             }
             /* status dot ON the tile's top border, not on the art */
-            if (flat)
-            {
-               gfx_circle(xx + w - 1.5f, yy + 1.5f, 4.5f, g_th->app_bg[0]);
-               gfx_circle(xx + w - 1.5f, yy + 1.5f, 3, status_colour(game_status(g)));
-            }
-            else
-            {
-               gfx_circle(xx + w - 9, yy, 4.75f, 0xCC05060Fu);
-               gfx_circle(xx + w - 9, yy, 3.5f, status_colour(game_status(g)));
-            }
+            gfx_circle(xx + w - 1.5f, yy + 1.5f, 4.5f, g_th->ground);
+            gfx_circle(xx + w - 1.5f, yy + 1.5f, 3, status_colour(game_status(g)));
+         
          }
       }
       if (n)
       {
          /* the 2-ring, where the selection is on its way to */
-         float s = flat ? 1 : 1.1f, w = tw * s, h = th * s, xx = ttx + x0 + ring + tw / 2 - w / 2, yy = y0 + th / 2 - h / 2;
-         if (flat)
-         {
-            gfx_rring(xx - 3, yy - 3, w + 6, h + 6, 6, 2, C_FOCUS);
-            gfx_rring(xx - 1, yy - 1, w + 2, h + 2, 4, 1, C_FOCUS_IN);
-         }
-         else
-         {
-            gfx_rring(xx - 4, yy - 4, w + 8, h + 8, 8, 2, C_FOCUS);
-            gfx_rring(xx - 2, yy - 2, w + 4, h + 4, 6, 2, C_FOCUS_IN);
-         }
+         float s = 1, w = tw * s, h = th * s, xx = ttx + x0 + ring + tw / 2 - w / 2, yy = y0 + th / 2 - h / 2;
+         gfx_rring(xx - 3, yy - 3, w + 6, h + 6, 6, 2, C_FOCUS);
+         gfx_rring(xx - 1, yy - 1, w + 2, h + 2, 4, 1, C_FOCUS_IN);
+      
       }
       gfx_unclip();
-      if (!flat || ttx < -0.5f)
-         gfx_hgrad(0, 194, flat ? 16 : 28, 54, g_th->strip_fade, g_th->strip_fade & 0xFFFFFFu);
-      if (!flat || ttx > minx + 0.5f)
-         gfx_hgrad(flat ? 464 : 452, 194, flat ? 16 : 28, 54, g_th->strip_fade & 0xFFFFFFu, g_th->strip_fade);
+      if (ttx < -0.5f)
+         gfx_hgrad(0, 194, 16, 54, g_th->strip_fade, g_th->strip_fade & 0xFFFFFFu);
+      if (ttx > minx + 0.5f)
+         gfx_hgrad(464, 194, 16, 54, g_th->strip_fade & 0xFFFFFFu, g_th->strip_fade);
    }
    gfx_pop();
 }
@@ -1055,23 +930,20 @@ static void draw_game(view *v)
 {
    game *g = &g_games[v->game];
    row_t r[8];
-   int n = game_rows(g, r), i, nb[2], nn = neighbours(v->game, nb), st = game_status(g), flat = g_th->flat;
+   int n = game_rows(g, r), i, nb[2], nn = neighbours(v->game, nb), st = game_status(g);
    /* the preview: 204x116 at (12,40), r6; Woodblock: 210x119, r7.  The rows beside it */
-   float dx = view_dx(v), y = flat ? 38 : 40, pw = flat ? 210 : 204, ph = flat ? 119 : 116, pr = flat ? 7 : 6;
-   float rx = flat ? 238 : 228, rw = flat ? 232 : 240, rgap = flat ? 1 : 2, cy = 40 + ph + (flat ? 8 : 6);
-   float lab_x = rx + (flat ? 9 : 7), val_x = flat ? lab_x + 66 : 295, val_w = flat ? rx + rw - 9 - 14 - val_x : 155;
+   float dx = view_dx(v), y = 38, pw = 210, ph = 119, pr = 7;
+   float rx = 238, rw = 232, rgap = 1, cy = 40 + ph + (8);
+   float lab_x = rx + (9), val_x = lab_x + 66, val_w = rx + rw - 9 - 14 - val_x;
    float ry[8], rh[8];
    if (v->sel >= n) v->sel = n - 1;
    if (r[v->sel].sep) v->sel++;
    gfx_push(dx, 0, 1, 1);
-   if (flat)
-      gfx_shadow(12, 40, pw, ph, pr, 0, 8, 16, -10, g_th->light ? 0x99141028u : 0xB3000000u);
-   else
-      gfx_shadow(12, 40, pw, ph, pr, 0, 6, 20, 0, 0x99000000u);
+   gfx_shadow(12, 40, pw, ph, pr, 0, 8, 16, -10, g_th->light ? 0x99141028u : 0xB3000000u);
 
    kit_xmb(v->game, 12, 40, pw / 480.0f, 0, 0, 0, nb, nn);
    kit_corners(12, 40, pw, ph, pr);
-   gfx_rring(12, 40, pw, ph, pr, 1, flat ? C_LINE2 : 0x24FFFFFFu);
+   gfx_rring(12, 40, pw, ph, pr, 1, C_LINE2);
    {
       char cap[300];
       uint32_t bg = 0, bd = 0, fg = C_FG3;
@@ -1119,79 +991,53 @@ static void draw_game(view *v)
             gfx_text_ell(XF_400_105, 20, cy + 6 + j * 13.65f + face_baseline(XF_400_105, 13.65f), pw - 14, line, fg);
          }
       }
-      else if (flat)
-         chips_for(g, 12, cy, pw, 2, 1);      /* its status, and when it was made */
-      else
-      {
-         char made[160];
-         if (g->entry >= 0)
-         {
-            char day[24];
-            fmt_day(g_entries[g->entry].made, day, sizeof(day));
-            snprintf(made, sizeof(made), "In the XMB since %s \xC2\xB7 PSP/GAME/%s", day, g_entries[g->entry].folder);
-         }
-         else
-            snprintf(made, sizeof(made), "Not in the XMB yet");
-         {
-            int st2[3], ln2[3], nl = text_wrap(XF_600_105, made, 204, 3, st2, ln2), j;
-            for (j = 0; j < nl; j++)
-            {
-               char line[200];
-               snprintf(line, sizeof(line), "%.*s", ln2[j], made + st2[j]);
-               gfx_text(XF_600_105, 12, 162 + j * 13.65f + face_baseline(XF_600_105, 13.65f), line, C_FG3);
-            }
-         }
-      }
+      else chips_for(g, 12, cy, pw, 2, 1);
    }
    /* the rows: where each is, then the highlight (it glides between them), then their text */
    for (i = 0; i < n; i++)
    {
-      float h = flat ? 25 : 23;
+      float h = 25;
       if (r[i].sep)
       {
          ry[i] = y;
          rh[i] = 0;
-         y += flat ? 11 : 9;
+         y += 11;
          continue;
       }
       if (r[i].wrap)
       {
          int st2[2], ln2[2];
          if (text_wrap(XF_600_12, r[i].v, val_w, 2, st2, ln2) > 1)
-            h = flat ? 36.78f : 34.78f;
+            h = 36.78f;
       }
       ry[i] = y;
       rh[i] = h;
       y += h + rgap;
    }
-   list_hilite(v, rx + (flat ? 0 : 2), 0, ry[v->sel], rw, rh[v->sel]);
+   list_hilite(v, rx + (0), 0, ry[v->sel], rw, rh[v->sel]);
    for (i = 0; i < n; i++)
    {
-      int on = i == v->sel;
-      float h = rh[i], ox = on && !flat ? 2 : 0;
+      float h = rh[i], ox = 0;
       y = ry[i];
       if (r[i].sep)
       {
-         gfx_rect(rx + (flat ? 9 : 8), y + (flat ? 5 : 3), rw - (flat ? 18 : 16), 1, C_LINE);
+         gfx_rect(rx + (9), y + (5), rw - (18), 1, C_LINE);
          continue;
       }
       if (r[i].wrap)
       {
          int st2[2], ln2[2], nl = text_wrap(XF_600_12, r[i].v, val_w, 2, st2, ln2), j;
-         float top = flat ? (nl > 1 ? 4 : 5.3f) : 3;
+         float top = (nl > 1 ? 4 : 5.3f);
          gfx_push(0, 0, 1, r[i].dim ? 0.45f : 1);
-         if (flat)
-            gfx_text_n(XF_700_10, lab_x, y + top + face_baseline(XF_700_10, 14.39f) + 0.5f, "TITLE", -1, 0.9f, C_FG3);
-         else
-            gfx_text_n(XF_800_105, lab_x + ox, y + 3 + face_baseline(XF_800_105, 15.13f) + 2, "TITLE", -1, 0.42f, on ? C_FG2 : C_FG3);
+         gfx_text_n(XF_700_10, lab_x, y + top + face_baseline(XF_700_10, 14.39f) + 0.5f, "TITLE", -1, 0.9f, C_FG3);
          for (j = 0; j < nl; j++)
          {
             char line[200];
             snprintf(line, sizeof(line), "%.*s", ln2[j], r[i].v + st2[j]);
             gfx_text_ell(XF_600_12, val_x + ox, y + top + j * 14.39f + face_baseline(XF_600_12, 14.39f), val_w, line, C_FG);
          }
-         gfx_text(flat ? XF_600_11 : XF_400_11, (flat ? rx + rw - 14 : 456.77f) + ox, y + top + face_baseline(XF_400_11, flat ? 14.39f : 13.75f),
-                  "\xE2\x80\xBA", flat ? C_FG : C_FG_SMALL);
+         gfx_text(XF_600_11, (rx + rw - 14) + ox, y + top + face_baseline(XF_400_11, 14.39f),
+                  "\xE2\x80\xBA", C_FG);
          gfx_pop();
       }
       else
@@ -1201,9 +1047,9 @@ static void draw_game(view *v)
          if (r[i].act)
          {
             /* Woodblock: green for something to do, the seal red for what removes */
-            uint32_t dc = r[i].danger ? C_BAD : r[i].primary || flat ? C_OK : C_ACCENT;
-            gfx_circle(lab_x + ox + (flat ? 3.5f : 4), y + h / 2, flat ? 3.5f : 4, dc);
-            gfx_text_ell(XF_600_12, lab_x + ox + (flat ? 15 : 16), by, rw - 30, r[i].v, flat && r[i].danger ? C_BAD_TXT : C_HI);
+            uint32_t dc = r[i].danger ? C_BAD : C_OK;
+            gfx_circle(lab_x + ox + (3.5f), y + h / 2, 3.5f, dc);
+            gfx_text_ell(XF_600_12, lab_x + ox + (15), by, rw - 30, r[i].v, r[i].danger ? C_BAD_TXT : C_HI);
          }
          else
          {
@@ -1212,12 +1058,9 @@ static void draw_game(view *v)
             for (j = 0; r[i].k[j] && j < 23; j++)
                up[j] = (char)(r[i].k[j] >= 'a' && r[i].k[j] <= 'z' ? r[i].k[j] - 32 : r[i].k[j]);
             up[j] = 0;
-            if (flat)
-               gfx_text_n(XF_700_10, lab_x, by, up, -1, 0.9f, C_FG3);
-            else
-               gfx_text_n(XF_800_105, lab_x + ox, by - 0.5f, up, -1, 0.42f, on ? C_FG2 : C_FG3);
+            gfx_text_n(XF_700_10, lab_x, by, up, -1, 0.9f, C_FG3);
             gfx_text_ell(r[i].muted ? XF_500_12 : XF_600_12, val_x + ox, by, val_w, r[i].v, r[i].muted ? C_FG3 : C_FG);
-            gfx_text(flat ? XF_600_11 : XF_400_11, (flat ? rx + rw - 14 : 456.77f) + ox, by, "\xE2\x80\xBA", flat ? C_FG : C_FG_SMALL);
+            gfx_text(XF_600_11, (rx + rw - 14) + ox, by, "\xE2\x80\xBA", C_FG);
          }
          gfx_pop();
       }
@@ -1609,7 +1452,7 @@ static void draw_pick(view *v)
    if (v->sel >= n) v->sel = n - 1;
    gfx_push(dx, 0, 1, 1);
    snprintf(h3, sizeof(h3), "%s for %s", v->which ? "Hero art" : "Box art", g->title);
-   gfx_text_ell(NAME_FACE(XF_M800_15, XF_800_13), 12, 38 + face_baseline(NAME_FACE(XF_M800_15, XF_800_13), 16.25f), 456, h3, C_FG);
+   gfx_text_ell(XF_M800_15, 12, 38 + face_baseline(XF_M800_15, 16.25f), 456, h3, C_FG);
    snprintf(sub, sizeof(sub), "%s%s", v->which ? "PIC1, 480\xC3\x97" "272: fills the screen behind the column." : "Goes into the 144\xC3\x97" "80 icon.",
             g->fetch == FETCH_NONE && jobs_online() == 1 && g->m.recognised ? " Press \xE2\x96\xA1 to look it up on the internet." : "");
    gfx_text_ell(XF_400_11, 12, 56.25f + face_baseline(XF_400_11, 13.75f), 456, sub, C_FG3);
@@ -1898,8 +1741,8 @@ static void draw_title(view *v)
       float w = text_w(XF_700_11, v->sugg[c]) + 16;
       if (x + w > 468) w = 468 - x;
       if (w < 30) break;
-      gfx_rrect(x, 72, w, 19.75f, 5, on ? C_ACCENT : g_th->flat ? C_SOFT : 0x12FFFFFFu);
-      if (g_th->flat && !on)
+      gfx_rrect(x, 72, w, 19.75f, 5, on ? C_ACCENT : C_SOFT);
+      if (!on)
          gfx_rring(x, 72, w, 19.75f, 5, 1, C_LINE);
       gfx_clip(x, 72, w - 4, 20);
       gfx_text(XF_700_11, x + 8, 72 + face_baseline(XF_700_11, 19.75f), v->sugg[c], on ? C_ACCENT_INK : C_FG2);
@@ -1924,7 +1767,7 @@ static void draw_title(view *v)
             lab = low;
          }
          gfx_rrect(kx, ky, kw, 22, 5, on ? C_ACCENT : C_SOFT);
-         if (g_th->flat && !on)
+         if (!on)
             gfx_rring(kx, ky, kw, 22, 5, 1, C_LINE);
          gfx_text_center(fn ? XF_700_105 : XF_700_12, kx + kw / 2, ky + face_baseline(fn ? XF_700_105 : XF_700_12, 22),
                          lab, on ? C_ACCENT_INK : fn ? C_FG2 : C_FG);
@@ -2126,7 +1969,7 @@ static void draw_batch(view *v)
    else
       snprintf(h3, sizeof(h3), "%s\xE2\x80\xA6 %d of %d", v->mode ? "Making entries" : "Getting art", nok + nbad + nwarn, n);
    gfx_push(dx, 0, 1, 1);
-   gfx_text(NAME_FACE(XF_M800_15, XF_800_13), 12, 38 + face_baseline(NAME_FACE(XF_M800_15, XF_800_13), 16.25f), h3, C_FG);
+   gfx_text(XF_M800_15, 12, 38 + face_baseline(XF_M800_15, 16.25f), h3, C_FG);
    kit_bar(12, 60.25f, 456, n ? (float)(nok + nbad + nwarn) / n : 0);
    /* rows: the current one stays in view; the list glides to it */
    {
@@ -2294,43 +2137,36 @@ static int settings_rows(srow *r)
 /* the two triangles of a theme's swatch: its ground and its ink */
 static void swatch(float x, float y)
 {
-   if (!g_th->flat)
-   {
-      gfx_rrect(x, y, 10, 10, 3, C_ACCENT);
-      return;
-   }
    gfx_rrect(x - 1, y - 1, 12, 12, 3, C_LINE2);
-   gfx_tri(x, y, x + 10, y, x, y + 10, g_th->app_bg[0]);
+   gfx_tri(x, y, x + 10, y, x, y + 10, g_th->ground);
    gfx_tri(x + 10, y, x + 10, y + 10, x, y + 10, C_FG);
 }
 
 static void draw_list_rows_settings(view *v)
 {
    srow r[NSET];
-   int n = settings_rows(r), i, flat = g_th->flat, vis = flat ? 8 : 7;
-   float y, dx = view_dx(v), top = flat ? 38 : 58.25f, x0 = flat ? 10 : 12, w = flat ? 460 : 456, rh = flat ? 25 : 24, scroll;
+   int n = settings_rows(r), i, vis = 8;
+   float y, dx = view_dx(v), top = 38, x0 = 10, w = 460, rh = 25, scroll;
    gfx_push(dx, 0, 1, 1);
-   if (!flat)
-      gfx_text(XF_800_13, 12, 38 + face_baseline(XF_800_13, 16.25f), "Settings", C_FG);
    scroll = list_scroll(v, n, vis, 26);
-   gfx_clip(0, flat ? 31 : 58, 480, flat ? 215 : 190);
-   list_hilite(v, x0 + (flat ? 0 : 2), top - scroll, v->sel * 26.0f, w, rh);
+   gfx_clip(0, 31, 480, 215);
+   list_hilite(v, x0 + (0), top - scroll, v->sel * 26.0f, w, rh);
    y = top - scroll;
    for (i = 0; i < n; i++, y += 26)
    {
       int on = i == v->sel;
-      float ox = on && !flat ? 2 : 0, x = x0 + (flat ? 9 : 7) + ox, by = y + face_baseline(XF_600_12, rh);
+      float ox = 0, x = x0 + (9) + ox, by = y + face_baseline(XF_600_12, rh);
       float right = 461 + ox, limit = 445;
       if (y < 0 || y > SCR_H)
          continue;
       if (r[i].tog)
       {
-         kit_toggle(435 + ox, y + (flat ? 5.5f : 5), r[i].tog == 2);
+         kit_toggle(435 + ox, y + (5.5f), r[i].tog == 2);
          limit = 420;
       }
       else if (r[i].pick)
       {
-         /* < Graphite >: the theme's swatch, its name (or a value's), the arrows */
+         /* < Woodblock >: the theme's swatch, its name (or a value's), the arrows */
          float rx = right, nw = text_w(XF_700_11, r[i].stt);
          gfx_text_right(XF_700_10, rx, by - 0.5f, "\xE2\x96\xB6", on ? C_FG2 : C_FG_SMALL);
          rx -= text_w(XF_700_10, "\xE2\x96\xB6") + 5;
@@ -2338,7 +2174,7 @@ static void draw_list_rows_settings(view *v)
          rx -= nw + 6;
          if (r[i].pick == 1)
          {
-            swatch(rx - 10, y + (flat ? 7.5f : 7));
+            swatch(rx - 10, y + (7.5f));
             rx -= 10 + 5;
          }
          gfx_text_right(XF_700_10, rx, by - 0.5f, "\xE2\x97\x80", on ? C_FG2 : C_FG_SMALL);
@@ -2349,9 +2185,9 @@ static void draw_list_rows_settings(view *v)
          gfx_text_right(XF_700_11, right, by - 0.5f, r[i].stt, r[i].stc);
          limit = 420;
       }
-      else if (r[i].arrow) gfx_text(flat ? XF_600_11 : XF_400_11, 458.77f + ox, by, "\xE2\x80\xBA", flat ? C_FG : C_FG_SMALL);
-      x += gfx_text(XF_600_12, x, by, r[i].v, C_FG) + (flat ? 8 : 6);
-      gfx_text_ell(flat ? XF_400_11 : XF_500_105, x, by - (flat ? 0 : 0.5f), limit - x, r[i].small, C_FG3);
+      else if (r[i].arrow) gfx_text(XF_600_11, 458.77f + ox, by, "\xE2\x80\xBA", C_FG);
+      x += gfx_text(XF_600_12, x, by, r[i].v, C_FG) + (8);
+      gfx_text_ell(XF_400_11, x, by - (0), limit - x, r[i].small, C_FG3);
    }
    gfx_unclip();
    gfx_pop();
@@ -2433,19 +2269,17 @@ static void key_settings(view *v, int k)
 
 static void draw_folders(view *v)
 {
-   int n = 1 + g_st.nfolders + 1, i, flat = g_th->flat;
-   float top = flat ? 38 : 58.25f, x0 = flat ? 10 : 12, w = flat ? 460 : 456, rh = flat ? 25 : 24, y = top, dx = view_dx(v);
+   int n = 1 + g_st.nfolders + 1, i;
+   float top = 38, x0 = 10, w = 460, rh = 25, y = top, dx = view_dx(v);
    if (v->sel >= n) v->sel = n - 1;
    gfx_push(dx, 0, 1, 1);
-   if (!flat)
-      gfx_text(XF_800_13, 12, 38 + face_baseline(XF_800_13, 16.25f), "Folders to scan", C_FG);
-   list_hilite(v, x0 + (flat ? 0 : 2), top + bump_at(v->bump_t, -v->bump_dir), v->sel * 26.0f, w, rh);
+   list_hilite(v, x0 + (0), top + bump_at(v->bump_t, -v->bump_dir), v->sel * 26.0f, w, rh);
    y += bump_at(v->bump_t, -v->bump_dir);
    for (i = 0; i < n; i++, y += 26)
    {
-      int on = i == v->sel, c = 0, j;
+      int c = 0, j;
       char v1[PATHCAP], sm[64];
-      float x = x0 + (flat ? 9 : 7) + (on && !flat ? 2 : 0), by = y + face_baseline(XF_600_12, rh);
+      float x = x0 + (9), by = y + face_baseline(XF_600_12, rh);
       if (i == 0)
       {
          snprintf(v1, sizeof(v1), "%s/roms", g_st.found ? g_st.install_rel : "PSP/GAME/GBAdhoc");
@@ -2465,11 +2299,11 @@ static void draw_folders(view *v)
       }
       if (i == n - 1)
       {
-         gfx_circle(x + 4, y + rh / 2, flat ? 3.5f : 4, flat ? C_OK : C_ACCENT);
+         gfx_circle(x + 4, y + rh / 2, 3.5f, C_OK);
          x += 16;
       }
-      x += gfx_text_ell(XF_600_12, x, by, 300, v1, i == n - 1 ? C_HI : C_FG) + (flat ? 8 : 6);
-      gfx_text(flat ? XF_400_11 : XF_500_105, x, by - (flat ? 0 : 0.5f), sm, C_FG3);
+      x += gfx_text_ell(XF_600_12, x, by, 300, v1, i == n - 1 ? C_HI : C_FG) + (8);
+      gfx_text(XF_400_11, x, by - (0), sm, C_FG3);
       if (i == 0) gfx_text_right(XF_700_11, 461, by - 0.5f, "GBAdhoc", C_GOOD_TXT);
    }
    {
@@ -2581,27 +2415,26 @@ static int folder_scanned(const char *p)
 
 static void draw_browse(view *v)
 {
-   int i, flat = g_th->flat, vis = flat ? 7 : 7;
-   float y, dx = view_dx(v), x0 = flat ? 10 : 12, w = flat ? 460 : 456, rh = flat ? 25 : 24, scroll;
+   int i, vis = 7;
+   float y, dx = view_dx(v), x0 = 10, w = 460, rh = 25, scroll;
    char h[32];
    if (g_nbr < 0) browse_list();
    gfx_push(dx, 0, 1, 1);
    snprintf(h, sizeof(h), "%s/", g_st.dev);
-   gfx_text(NAME_FACE(XF_M800_15, XF_800_13), 12, 38 + face_baseline(NAME_FACE(XF_M800_15, XF_800_13), 16.25f), h, C_FG);
+   gfx_text(XF_M800_15, 12, 38 + face_baseline(XF_M800_15, 16.25f), h, C_FG);
    if (!g_nbr)
       gfx_text(XF_400_11, 12, 70, "No folders outside PSP/ on the card.", C_FG3);
    scroll = list_scroll(v, g_nbr, vis, 26);
-   gfx_clip(0, 58, 480, flat ? 188 : 190);
+   gfx_clip(0, 58, 480, 188);
    if (g_nbr)
-      list_hilite(v, x0 + (flat ? 0 : 2), 58.25f - scroll, v->sel * 26.0f, w, rh);
+      list_hilite(v, x0 + (0), 58.25f - scroll, v->sel * 26.0f, w, rh);
    y = 58.25f - scroll;
    for (i = 0; i < g_nbr; i++, y += 26)
    {
-      int on = i == v->sel;
       float by = y + face_baseline(XF_600_12, rh);
       if (y < 20 || y > SCR_H)
          continue;
-      gfx_text_ell(XF_600_12, x0 + (flat ? 9 : 7) + (on && !flat ? 2 : 0), by, 360, g_br[i], C_FG);
+      gfx_text_ell(XF_600_12, x0 + (9), by, 360, g_br[i], C_FG);
       if (folder_scanned(g_br[i])) gfx_text_right(XF_700_11, 461, by - 0.5f, "Scanned", C_GOOD_TXT);
    }
    gfx_unclip();
@@ -2668,7 +2501,7 @@ static void draw_btns(float right, float y)
 {
    int i;
    float w = 0, x;
-   float gap = g_th->flat ? 8 : 6;
+   float gap = 8;
    for (i = 0; i < g_o.nb; i++)
       w += kit_button_w(g_o.b[i].label) + (i == g_o.sel ? 21 : 0) + (i ? gap : 0);
    x = right - w;
@@ -2724,7 +2557,7 @@ static void draw_overlay(void)
       }
       h = 11 + 17.75f + (g_o.sub[0] ? 13.75f + 6 : 6) + bodyh + 8 + 26 + 10;
       kit_panel(240 - w / 2, 136 - h / 2, w, h, pop_t);
-      gfx_text(NAME_FACE(XF_M800_15, XF_800_14), 14, 11 + face_baseline(NAME_FACE(XF_M800_15, XF_800_14), 17.75f), g_o.title, C_FG);
+      gfx_text(XF_M800_15, 14, 11 + face_baseline(XF_M800_15, 17.75f), g_o.title, C_FG);
       {
          float y = 11 + 17.75f;
          if (g_o.sub[0])
@@ -2776,7 +2609,7 @@ static void draw_overlay(void)
       h += 8 + 26 + 10;
       if (h > 250) h = 250;
       kit_panel(240 - w / 2, 136 - h / 2, w, h, pop_t);
-      gfx_text(NAME_FACE(XF_M800_15, XF_800_14), 14, 11 + face_baseline(NAME_FACE(XF_M800_15, XF_800_14), 17.75f), g_o.title, C_FG);
+      gfx_text(XF_M800_15, 14, 11 + face_baseline(XF_M800_15, 17.75f), g_o.title, C_FG);
       y = 11 + 17.75f + 6 + 2;
       {
          /* the highlight glides down the sheet's rows (their heights differ) */
@@ -2799,7 +2632,7 @@ static void draw_overlay(void)
          int st2[2], ln2[2], nl = g_o.b[i].small[0] ? text_wrap(XF_500_105, g_o.b[i].small, w - 28 - 22, 2, st2, ln2) : 0, j;
          float rh = 8 + 15 + nl * 13.1f;
          gfx_push(0, 0, 1, g_o.b[i].dim ? 0.45f : 1);
-         gfx_circle(25 + 4, y + 4 + 7.5f, g_th->flat ? 3.5f : 4, g_th->flat ? C_OK : C_ACCENT);
+         gfx_circle(25 + 4, y + 4 + 7.5f, 3.5f, C_OK);
          gfx_text(XF_600_12, 41, y + 4 + face_baseline(XF_600_12, 15), g_o.b[i].label, C_HI);
          for (j = 0; j < nl; j++)
          {
@@ -2849,7 +2682,7 @@ static void draw_overlay(void)
       if (h < 90) h = 90;
       if (h > 244) h = 244;
       kit_panel(240 - w / 2, 136 - h / 2, w, h, pop_t);
-      gfx_text(NAME_FACE(XF_M800_15, XF_800_14), 14, 11 + face_baseline(NAME_FACE(XF_M800_15, XF_800_14), 17.75f), title, C_FG);
+      gfx_text(XF_M800_15, 14, 11 + face_baseline(XF_M800_15, 17.75f), title, C_FG);
       gfx_text_right(XF_600_11, w - 14, 11 + 4 + face_baseline(XF_600_11, 13.75f), g->title, C_FG3);
       gfx_text_ell(XF_400_11, 14, 11 + 17.75f + face_baseline(XF_400_11, 13.75f), w - 28, sub, C_FG3);
       y = 11 + 17.75f + 13.75f + 6;
@@ -2868,7 +2701,7 @@ static void draw_overlay(void)
             if (!c->cache[0]) continue;
             th = jobs_thumb(c->cache, 0, 64, 40, 0);
             gfx_push(0, 0, 1, c->below ? 0.5f : 1);
-            gfx_rrect(tx, y, 64, 40, 4, g_th->flat ? C_INK0 : 0xFF000000u);
+            gfx_rrect(tx, y, 64, 40, 4, C_INK0);
             if (th && th->px)
             {
                gtex t;
@@ -2929,15 +2762,14 @@ static void draw_overlay(void)
    {
       /* the icons as they will be written, half size: 58x32, six to a row, the title in two
        * lines under each; Woodblock: 72x40, five to a row, the title in one */
-      int flat = g_th->flat;
-      float w = flat ? 432 : 430, h, y, iw = flat ? 72 : 58, ih = flat ? 40 : 32, cp = flat ? 82 : 67, rp = flat ? 64 : 63;
-      int i, per = flat ? 5 : 6, rows = (g_o.nlist + per - 1) / per, st2[3], ln2[3], nl;
+      float w = 432, h, y, iw = 72, ih = 40, cp = 82, rp = 64;
+      int i, per = 5, rows = (g_o.nlist + per - 1) / per, st2[3], ln2[3], nl;
       if (rows > 2) rows = 2;
       nl = text_wrap(XF_400_12, g_o.body, w - 28, 3, st2, ln2);
       h = 11 + 17.75f + 13.75f + 6 + rows * rp + 2 + nl * 16.8f + 8 + 26 + 10;
       if (h > 256) h = 256;
       kit_panel(240 - w / 2, 136 - h / 2, w, h, pop_t);
-      gfx_text(NAME_FACE(XF_M800_15, XF_800_14), 14, 11 + face_baseline(NAME_FACE(XF_M800_15, XF_800_14), 17.75f), g_o.title, C_FG);
+      gfx_text(XF_M800_15, 14, 11 + face_baseline(XF_M800_15, 17.75f), g_o.title, C_FG);
       gfx_text_ell(XF_400_11, 14, 11 + 17.75f + face_baseline(XF_400_11, 13.75f), w - 28, g_o.sub, C_FG3);
       y = 11 + 17.75f + 13.75f + 6 + 4;
       for (i = 0; i < g_o.nlist && i < per * rows; i++)
@@ -2950,17 +2782,15 @@ static void draw_overlay(void)
             char more[16];
             snprintf(more, sizeof(more), "+%d", g_o.nlist - per * rows + 1);
             gfx_rrect(x + 1, yy, iw, ih, 3, C_SOFT);
-            if (flat) gfx_rring(x + 1, yy, iw, ih, 3, 1, C_LINE2);
+            gfx_rring(x + 1, yy, iw, ih, 3, 1, C_LINE2);
             gfx_text_center(XF_700_12, x + 1 + iw / 2, yy + ih / 2 + 4, more, C_FG2);
             break;
          }
          kit_icon(gi, x + 1, yy, iw, ih, 3, 1);
-         gfx_rring(x + 1, yy, iw, ih, 3, game_has_icon(g) ? 1 : 1.5f, game_has_icon(g) ? (flat ? C_LINE2 : 0x1FFFFFFFu) : C_WARN);
-         if (flat)
-         {
-            gfx_text_ell(XF_500_105, x + 1, yy + ih + 4 + face_baseline(XF_500_105, 11), iw, g->title, C_FG3);
-            continue;
-         }
+         gfx_rring(x + 1, yy, iw, ih, 3, game_has_icon(g) ? 1 : 1.5f, game_has_icon(g) ? (C_LINE2) : C_WARN);
+         gfx_text_ell(XF_500_105, x + 1, yy + ih + 4 + face_baseline(XF_500_105, 11), iw, g->title, C_FG3);
+         continue;
+      
          m = text_wrap(XF_600_10, g->title, 60, 2, s2, l2);
          for (j = 0; j < m; j++)
          {
@@ -3159,7 +2989,6 @@ void ui_draw(void)
       g_tr.kind = TR_NONE;
    e = tr_k();
    UI_PERF(0);
-   kit_background();
    UI_PERF(1);
    if (!v) return;
    /* the bars are this view's, whatever it turns into while it draws */

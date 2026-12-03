@@ -13,14 +13,12 @@
 #include "gen/xmb_art.h"
 #include "gen/xmb_wood.h"
 
-static gtex g_ground;      /* .app background, 480x272: only a theme with a gradient has one */
 static gtex g_wood[XWOOD_COUNT];
 static gtex g_wave;        /* the XMB's own wave (no PIC1): 120x68, drawn four times as large */
 #define WAVE_W 120
 #define WAVE_H 68
-static uint32_t *g_ground_px;
 static gtex g_art[XART_COUNT];
-static uint32_t g_ground_override, g_panel_mid;
+static uint32_t g_ground_override;
 
 /* ---- colour maths for the precomputed grounds ---- */
 
@@ -58,17 +56,6 @@ static uint32_t pack(rgbaf c)
           (uint32_t)clampf(c.b + 0.5f, 0, 255) << 16 | 0xFF000000u;
 }
 
-/* ... for the ground's gradient: rounded with an ordered half-level dither (a 4x4 Bayer
- * matrix), so its 1-level steps do not show as bands.  The ground is copied to the screen
- * as it is (gfx_ground), so nothing else dithers it. */
-static uint32_t pack_dithered(rgbaf c, int x, int y)
-{
-   static const unsigned char B[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
-   float t = (B[y & 3][x & 3] + 0.5f) / 16.0f;
-   return (uint32_t)clampf(c.r + t, 0, 255) | (uint32_t)clampf(c.g + t, 0, 255) << 8 |
-          (uint32_t)clampf(c.b + t, 0, 255) << 16 | 0xFF000000u;
-}
-
 static rgbaf over_f(rgbaf d, rgbaf s)
 {
    rgbaf o;
@@ -77,61 +64,6 @@ static rgbaf over_f(rgbaf d, rgbaf s)
    o.b = s.b * s.a + d.b * (1 - s.a);
    o.a = 1;
    return o;
-}
-
-static int ground_is_flat(void)
-{
-   return g_th->app_bg[0] == g_th->app_bg[1] && g_th->app_bg[1] == g_th->app_bg[2] && g_th->glow_a <= 0;
-}
-
-static void make_ground(void)
-{
-   gfx_dither(!ground_is_flat());      /* a flat ground needs none: see gfx.h */
-   gfx_frame_covered(!ground_is_flat());          /* the ground's picture covers the frame: no clear before it */
-
-
-   /* radial-gradient(90% 70% at 100% 0,#262266 0%,#141740 42%,#0c0e26 100%)
-    * + ::before: a 300 px circle at (420,30), rgba(141,123,243,.28) fading
-    * to transparent at 62% of its farthest-corner radius */
-   rgbaf c[3] = { hexc(g_th->app_bg[0], 1), hexc(g_th->app_bg[1], 1), hexc(g_th->app_bg[2], 1) };
-   float at[3] = { 0, 0.42f, 1 };
-   rgbaf v[2] = { hexc(g_th->glow_rgb, g_th->glow_a), hexc(g_th->glow_rgb, 0) };
-   float vat[2] = { 0, 0.62f };
-   int x, y;
-   if (ground_is_flat())
-   {
-      /* Woodblock: one colour, drawn as a rect (nothing to band, and 522 KB of heap not taken) */
-      if (g_ground.px) gtex_free(&g_ground);
-      g_ground_px = NULL;
-      return;
-   }
-   if (!g_ground.px) gtex_alloc(&g_ground, SCR_W, SCR_H);
-   g_ground_px = (uint32_t *)g_ground.px;
-   for (y = 0; y < SCR_H; y++)
-      for (x = 0; x < SCR_W; x++)
-      {
-         float dx = (x + 0.5f - 480) / 432.0f, dy = (y + 0.5f) / 190.4f;
-         rgbaf p = stops(c, at, 3, sqrtf(dx * dx + dy * dy));
-         float ex = x + 0.5f - 420, ey = y + 0.5f - 30, d = sqrtf(ex * ex + ey * ey) / 212.13f;
-         if (d < 0.62f)
-            p = over_f(p, stops(v, vat, 2, d));
-         g_ground_px[y * g_ground.bw + x] = pack_dithered(p, x, y);
-
-      }
-   gtex_flush(&g_ground);
-}
-
-uint32_t kit_ground_at(int x, int y)
-{
-   uint32_t p;
-   if (!g_ground_px)
-      return g_th->app_bg[0];
-   if (x < 0) x = 0;
-   if (y < 0) y = 0;
-   if (x >= SCR_W) x = SCR_W - 1;
-   if (y >= SCR_H) y = SCR_H - 1;
-   p = g_ground_px[y * g_ground.bw + x];
-   return 0xFF000000u | (p & 0xFF) << 16 | (p & 0xFF00) | (p >> 16 & 0xFF);
 }
 
 static void make_wave(void)
@@ -171,32 +103,21 @@ static void make_wave(void)
    gtex_flush(&g_wave);
 }
 
-static uint32_t panel_mid(void)
-{
-   uint32_t c[4];
-   kit_lin(160, 456, 200, g_th->panel_a, g_th->panel_b, c);
-   return col_mix(c[0], c[3], 0.5f);
-}
+
 
 static void warm_shadows(void)
 {
    /* every soft shadow the screens draw (radius after spread, blur): see gfx_warm */
-   static const float flat[][2] = { { 0, 16 }, { 0, 30 }, { 6, 8 }, { 6, 24 }, { 3, 5 } };
-
-   static const float dark[][2] = { { 7, 28 }, { 6, 20 }, { 11, 60 }, { 6, 8 }, { 6, 24 }, { 3, 5 }, { 4, 6 }, { 4, 20 }, { 3.5f, 6 } };
+   static const float soft[][2] = { { 0, 16 }, { 0, 30 }, { 6, 8 }, { 6, 24 }, { 3, 5 } };
    unsigned i;
-   if (g_th->flat)
-      for (i = 0; i < sizeof(flat) / sizeof(flat[0]); i++) gfx_warm(flat[i][0], flat[i][1]);
-   else
-      for (i = 0; i < sizeof(dark) / sizeof(dark[0]); i++) gfx_warm(dark[i][0], dark[i][1]);
+   for (i = 0; i < sizeof(soft) / sizeof(soft[0]); i++) gfx_warm(soft[i][0], soft[i][1]);
 }
 
 void kit_theme(int i)
 {
    theme_set(i);
-   make_ground();
    make_wave();
-   g_panel_mid = panel_mid();
+
    warm_shadows();
 }
 
@@ -211,9 +132,8 @@ void kit_remake_icons(void)
 void kit_init(void)
 {
    int i;
-   make_ground();
    make_wave();
-   g_panel_mid = panel_mid();
+
    warm_shadows();
    for (i = 0; i < XART_COUNT; i++)
 
@@ -243,32 +163,10 @@ void kit_init(void)
    }
 }
 
-void kit_background(void)
-{
-#ifdef XMB_LAB_PERF
-   if (g_ground.px && (gfx_perf_skip & 32))       /* what the ground's picture costs: a flat one instead */
-      gfx_rect(0, 0, SCR_W, SCR_H, g_th->app_bg[2]);
-   else
-#endif
-#ifdef XMB_LAB_PERF
-   if (g_ground.px && (gfx_perf_skip & 64))       /* the old way, to compare the picture and the time with */
-      gfx_tex_opaque(&g_ground, 0, 0, SCR_W, SCR_H, 0, 0, SCR_W, SCR_H, 0);
-   else
-#endif
-   if (g_ground.px)
-      gfx_ground(&g_ground);
-#ifdef XMB_LAB_PERF
-   else if (gfx_perf_skip & 256)                  /* the old way: cleared, then the flat ground drawn over it */
-      gfx_rect(0, 0, SCR_W, SCR_H, g_th->app_bg[0]);
-#endif
-   /* a flat ground is the colour the frame is cleared to (kit_clear_colour): nothing to draw */
-}
-
-/* What a frame is cleared to: a flat ground itself; under a picture (which covers it, and
- * the frame is then not cleared at all) the ground's far corner. */
+/* The ground: one colour, and what a frame is cleared to.  Nothing is drawn for it. */
 uint32_t kit_clear_colour(void)
 {
-   return ground_is_flat() ? g_th->app_bg[0] : g_th->app_bg[2];
+   return g_th->ground;
 }
 
 /* ---- the woodblock: wordmark, moon, the strip of mountains ---- */
@@ -337,16 +235,17 @@ uint32_t kit_plate(uint32_t classic)
    return 0xE6F6F0E0u;      /* nine tenths: ink on it keeps its contrast whatever the art */
 }
 
-void kit_logo(int which, float x, float y, float w, float h, float alpha)
+/* the GBAdhoc item in the XMB preview: the XMB shows the app's own logo there */
+static void logo_item(float x, float y, float w, float h, float alpha)
 {
-   int id = which == LOGO_TOP ? XART_LOGO_TOP : which == LOGO_BOOT ? XART_LOGO_BOOT : XART_LOGO_ITEM;
-   const gtex *t = &g_art[id];
+   const gtex *t = &g_art[XART_LOGO_ITEM];
    gfx_tex(t, 0, 0, (float)t->w, (float)t->h, x, y, w, h, col_alpha(C_WHITE, alpha), w != t->w);
 }
 
 /* ---- chrome ---- */
 
-static void top_wood(const char *dim, const char *bold)
+void kit_top(const char *dim, const char *bold)
+
 {
    /* 30 px: wordmark 60 wide at 12, the outline badge, the screen's name in the serif,
     * the right cluster, a hairline under it all */
@@ -389,79 +288,13 @@ static void top_wood(const char *dim, const char *bold)
    }
 }
 
-void kit_top(const char *dim, const char *bold)
-{
-   char right[96], fb[32];
-   int hh, mm, on = jobs_online();
-   float x, rx;
-   if (g_th->flat)
-   {
-      top_wood(dim, bold);
-      return;
-   }
-   kit_logo(LOGO_TOP, 8, 4, 66, 24, 1);
-   /* XMB plate: 37.9 x 16 at (82,8), r4 */
-   if (g_theme == TH_MONO)   /* Mono: an outline, 2 px (1 px aliases on the LCD) */
-      gfx_rring(82, 8, 37.91f, 16, 4, 2, C_FG);
-   else
-      gfx_rrect(82, 8, 37.91f, 16, 4, C_ACCENT);
-   gfx_text_n(XF_800_10, 87, 8 + face_baseline(XF_800_10, 12.5f) + 1.75f, "XMB", -1, 1.4f, g_theme == TH_MONO ? C_FG : C_ACCENT_INK);
-   /* the right cluster, laid out from the right edge (468) */
-   wall_hm(&hh, &mm);
-   snprintf(right, sizeof(right), "%02d:%02d", hh, mm);
-   rx = 468;
-   {
-      float by = 9.13f + face_baseline(XF_600_11, 13.75f);
-      float w = text_w(XF_600_11, right);
-      gfx_text(XF_600_11, rx - w, by, right, C_FG3);
-      rx -= w + 8;
-      if (g_st.free_bytes >= 0)
-      {
-         char fr[48];
-         fmt_mb(g_st.free_bytes, fb, sizeof(fb));
-         snprintf(fr, sizeof(fr), "%s free", fb);
-         w = text_w(XF_600_11, fr);
-         gfx_text(XF_600_11, rx - w, by, fr, g_st.free_bytes < 1024 * 1024 ? C_BAD : C_FG3);
-         rx -= w + 8;
-      }
-      {
-         const char *nt = on == 1 ? "Wi-Fi" : on < 0 ? "Connecting" : "Offline";
-         w = text_w(XF_600_11, nt);
-         gfx_text(XF_600_11, rx - w, by, nt, C_FG3);
-         rx -= w + 4 + 7;
-         if (on == 1)
-         {
-            gfx_shadow(rx, 12.13f, 7, 7, 3.5f, 0, 0, 6, 0, col_alpha(C_OK, 1));
-            gfx_circle(rx + 3.5f, 15.63f, 3.5f, C_OK);
-         }
-         else
-            gfx_circle(rx + 3.5f, 15.63f, 3.5f, on < 0 ? C_WARN : C_FG4);
-      }
-   }
-   /* the crumb: 133.9 to the right cluster, cut to fit */
-   x = 133.91f;
-   {
-      float by = 8.5f + face_baseline(XF_600_12, 15);
-      float maxw = rx - 12 - x;
-      if (dim && dim[0])
-      {
-         float w = gfx_text_ell(XF_600_12, x, by, maxw * 0.6f, dim, C_FG3);
-         x += w;
-         x += gfx_text(XF_600_12, x, by, " \xE2\x80\xBA ", C_FG3);
-      }
-      if (bold)
-         gfx_text_ell(XF_600_12, x, by, rx - 12 - x, bold, C_FG2);
-   }
-}
-
-static const uint32_t GLYPH_COL[4] = { 0, 0xFFFF7D9Fu, 0xFFA6DF4Au, 0xFFFF9AB3u };   /* [0]: the theme's cross */
 
 float kit_glyph(int g, float x, float cy, uint32_t col)
 {
    if (g <= HG_SQ)
    {
       static const char *sym[4] = { "\xE2\x9C\x95", "\xE2\x97\x8B", "\xE2\x96\xB3", "\xE2\x96\xA1" };
-      uint32_t c = col ? col : g == HG_CROSS || g_th->flat ? g_th->cross : GLYPH_COL[g];
+      uint32_t c = col ? col : g_th->cross;
       const xf_face *f = face_get(XF_800_10);
       float w = text_w(XF_800_10, sym[g]);
       gfx_ring(x + 7.5f, cy, 7.5f, 1.5f, c);
@@ -478,7 +311,7 @@ float kit_glyph(int g, float x, float cy, uint32_t col)
    }
    {
       const char *t = g == HG_LR ? "L R" : "START";
-      uint32_t c = col ? col : g_th->flat ? g_th->cross : C_FG2;
+      uint32_t c = col ? col : g_th->cross;
       float tw = text_wt(XF_800_10, t, 0.4f), w = tw + 10 + 3;
       gfx_rring(x, cy - 7.5f, w, 15, 7, 1.5f, c);
       gfx_text_n(XF_800_10, x + 6.5f, cy + 3.6f, t, -1, 0.4f, c);
@@ -489,15 +322,15 @@ float kit_glyph(int g, float x, float cy, uint32_t col)
 void kit_hints(const hint *h, int n)
 {
    int i;
-   float x = 12, top = g_th->flat ? 246 : 247;
+   float x = 12, top = 246;
    gfx_rect(0, top, SCR_W, SCR_H - top, g_th->hint_bg);
    gfx_rect(0, top, SCR_W, 1, g_th->hint_line);
    for (i = 0; i < n; i++)
    {
       float gw = kit_glyph(h[i].g, x, 260, 0);
       x += gw + 5;
-      x += gfx_text(XF_600_11, x, 252.5f + face_baseline(XF_600_11, 15), h[i].label, g_th->flat ? C_FG : C_FG2);
-      x += g_th->flat ? 13 : 14;
+      x += gfx_text(XF_600_11, x, 252.5f + face_baseline(XF_600_11, 15), h[i].label, C_FG);
+      x += 13;
    }
 }
 
@@ -505,7 +338,6 @@ void kit_toast(const char *msg, uint32_t dot, float t)
 {
    float k = ease_out(clampf(t / 0.22f, 0, 1)) * clampf((2.4f - t) / 0.2f, 0, 1);   /* in, and out again */
    float y = 248 + (1 - k) * 24;
-   if (g_th->flat)
    {
       /* a pill above the hint bar, centred; it rises 8 px as it fades in, and fades out */
       float tw = text_w(XF_600_11, msg), w, x, a = k;
@@ -530,15 +362,13 @@ void kit_toast(const char *msg, uint32_t dot, float t)
 
 float kit_chip_w(const char *text, int dot)
 {
-   if (g_th->flat)      /* 17 high, a 1 px outline: 6 | dot 7 + 5 | text | 7 */
-      return 1 + 6 + (dot ? 12 : 0) + text_w(XF_600_105, text) + 7 + 1;
-   return text_w(XF_700_105, text) + 14 + (dot ? 11 : 0);
+   /* 17 high, a 1 px outline: 6 | dot 7 + 5 | text | 7 */
+   return 1 + 6 + (dot ? 12 : 0) + text_w(XF_600_105, text) + 7 + 1;
 }
 
 float kit_chip_tone(float x, float y, const char *text, uint32_t dot, int tone)
 {
    float w = kit_chip_w(text, dot != 0);
-   if (g_th->flat)
    {
       /* a status chip takes its status's soft fill, line and text; any other is panel and ink */
       uint32_t bg = tone == TONE_OK ? g_th->ok_soft : tone == TONE_WARN ? g_th->warn_soft : tone == TONE_BAD ? g_th->bad_soft : C_PANEL;
@@ -567,14 +397,8 @@ void kit_row_bg(float x, float y, float w, float h, int on)
 {
    if (!on)
       return;
-   if (g_th->flat)
-   {
-      gfx_rrect(x, y, w, h, 7, C_PANEL);
-      gfx_rring(x, y, w, h, 7, 2, C_FOCUS);
-      return;
-   }
-   gfx_rrect(x, y, w, h, 6, g_th->sel);
-   gfx_rring(x, y, w, h, 6, 1.5f, C_FOCUS);
+   gfx_rrect(x, y, w, h, 7, C_PANEL);
+   gfx_rring(x, y, w, h, 7, 2, C_FOCUS);
 }
 
 void kit_toggle(float x, float y, int on)
@@ -589,7 +413,7 @@ void kit_bar(float x, float y, float w, float frac)
    if (frac > 0)
    {
       gfx_clip(x, y, w * clampf(frac, 0, 1), 4);
-      gfx_rrect(x, y, w, 4, 2, g_th->flat ? C_FG : C_ACCENT);
+      gfx_rrect(x, y, w, 4, 2, C_FG);
       gfx_unclip();
    }
 }
@@ -605,7 +429,7 @@ void kit_bar_indeterminate(float x, float y, float w)
    p = -1.0f + k * 3.5f;
    gfx_rrect(x, y, w, 4, 2, g_th->track);
    gfx_clip(x, y, w, 4);
-   gfx_rect(x + p * w * 0.4f, y, w * 0.4f, 4, g_th->flat ? C_FG : C_ACCENT);
+   gfx_rect(x + p * w * 0.4f, y, w * 0.4f, 4, C_FG);
    gfx_unclip();
 }
 
@@ -625,7 +449,7 @@ void kit_spinner(float cx, float cy, float r, uint32_t col)
 void kit_step_icon(float x, float y, int st)
 {
    /* 12 px circle, 2 px border; filled when settled */
-   uint32_t c = st == STEP_OK ? C_OK : st == STEP_BAD ? C_BAD : st == STEP_WARN ? C_WARN : g_th->flat ? C_FG : C_ACCENT;
+   uint32_t c = st == STEP_OK ? C_OK : st == STEP_BAD ? C_BAD : st == STEP_WARN ? C_WARN : C_FG;
    if (st == STEP_PEND)
       kit_spinner(x + 6, y + 6, 6, c);
    else
@@ -640,34 +464,14 @@ void kit_scrim(float a)
 
 void kit_panel(float x, float y, float w, float h, float pop)
 {
-   /* .panel: linear-gradient(160deg,#1f2352,#11132f), r11, shadows, 2 px accent top */
+   /* the panel colour, a 1 px outline, radius 10, one soft shadow; it rises 10 px as it comes */
    float k = ease_out(clampf(pop, 0, 1));
    float s = 0.97f + 0.03f * k, ty = (1 - k) * 10;
    gfx_push(x + w / 2 * (1 - s), y + ty + h / 2 * (1 - s), s, 1);
-   if (g_th->flat)
-   {
-      /* flat: the panel colour, a 1 px outline, radius 10, one soft shadow */
-      gfx_shadow(0, 0, w, h, 10, 0, 14, 30, -12, g_th->light ? 0x8C141028u : 0xB3000000u);
-      gfx_rrect(0, 0, w, h, 10, C_PANEL);
-      gfx_rring(0, 0, w, h, 10, 1, C_LINE2);
-      gfx_text_cover(0, 0, w, h);
-      g_panel_mid = C_PANEL;
-      return;
-   }
-   gfx_shadow(0, 0, w, h, 11, 0, 20, 60, 0, 0xB3000000u);
-   gfx_shadow(0, 0, w, h, 11, 0, 0, 0, 1, 0x24FFFFFFu);
-   {
-      uint32_t c[4];
-      kit_lin(160, w, h, g_th->panel_a, g_th->panel_b, c);
-      gfx_rrect_lin(0, 0, w, h, 11, c[0], c[1], c[2], c[3]);
-      gfx_text_cover(0, 0, w, h);
-      /* the 2 px accent line along the rounded top: the top 2 rows of an
-       * accent rounded rect */
-      gfx_clip(0, 0, w, 2);
-      gfx_rrect(0, 0, w, 24, 11, C_ACCENT);
-      gfx_unclip();
-      g_panel_mid = col_mix(c[0], c[3], 0.5f);
-   }
+   gfx_shadow(0, 0, w, h, 10, 0, 14, 30, -12, g_th->light ? 0x8C141028u : 0xB3000000u);
+   gfx_rrect(0, 0, w, h, 10, C_PANEL);
+   gfx_rring(0, 0, w, h, 10, 1, C_LINE2);
+   gfx_text_cover(0, 0, w, h);
 }
 
 void kit_lin(float deg, float w, float h, uint32_t a, uint32_t b, uint32_t *c)
@@ -688,7 +492,7 @@ void kit_set_ground(uint32_t c)
 
 uint32_t kit_panel_colour(void)
 {
-   return g_panel_mid;
+   return C_PANEL;
 }
 
 void kit_panel_end(void)
@@ -698,15 +502,12 @@ void kit_panel_end(void)
 
 float kit_button_w(const char *label)
 {
-   if (g_th->flat)
-      return text_w(XF_700_115, label) + 24 + 2;
-   return text_w(XF_700_115, label) + 20 + 3;
+   return text_w(XF_700_115, label) + 24 + 2;
 }
 
 float kit_button(float x, float y, const char *label, int on, int danger)
 {
    float w = kit_button_w(label) + (on ? 21 : 0);
-   if (g_th->flat)
    {
       /* a pill, 24 high in the 26 the layouts leave: an outline; with focus, filled, and the
        * 2-ring around it */
@@ -744,8 +545,7 @@ float kit_button(float x, float y, const char *label, int on, int danger)
 
 void kit_corners(float x, float y, float w, float h, float r)
 {
-   gfx_corner_mask(x, y, w, h, r, kit_ground_at((int)x, (int)y), kit_ground_at((int)(x + w - 1), (int)y),
-                   kit_ground_at((int)x, (int)(y + h - 1)), kit_ground_at((int)(x + w - 1), (int)(y + h - 1)));
+   gfx_corner_mask(x, y, w, h, r, g_th->ground, g_th->ground, g_th->ground, g_th->ground);
 }
 
 /* ---- icons ---- */
@@ -851,7 +651,8 @@ static void xmb_item(int kind, int gi, float top, float op, int sel, float t, in
    {
       /* GBAdhoc's own entry: its dark plate whatever the theme (it is not ours to repaint) */
       gfx_rrect(ix, iy, iw, ih, 3 * s, g_th->light ? 0xFF0E0E13u : C_INK0);
-      kit_logo(LOGO_ITEM, cx - 52 * s, cy - 19 * s, 104 * s, 38 * s, op);
+      logo_item(cx - 52 * s, cy - 19 * s, 104 * s, 38 * s, op);
+
    }
    if (bright > 0)
       gfx_rrect(ix, iy, iw, ih, 3, col_alpha(C_WHITE, bright * 0.5f));

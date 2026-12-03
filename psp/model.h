@@ -136,7 +136,7 @@ typedef struct
 {
    int prefer_own, region, heroes;
    int keep_art;             /* downloaded art goes into GBAdhoc's hero/ and boxart/ folders */
-   int theme;                /* TH_* (theme.h); ini: theme = woodblock|night|mono|graphite */
+   int theme;                /* TH_* (theme.h); ini: theme = woodblock|night */
    int icon_serif;           /* titles on the icons written for the XMB: Shippori Mincho (1) or Inter;
                                 ini: icon_font = serif|inter */
    int wood_pic1;            /* an entry whose game has no hero art gets the woodblock night plate as

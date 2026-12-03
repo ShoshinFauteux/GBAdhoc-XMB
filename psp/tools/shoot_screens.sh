@@ -6,7 +6,7 @@
 #
 # <card ms dir> is a card's root: tools/make_fixture.py's <out>/ms (placeholder ROMs,
 # drawn art), or any card of your own.  [theme id] is written to the app's xmbapp.ini
-# (woodblock, night, mono, graphite); without it the app's default shows.
+# (woodblock, night); without it the app's default shows.
 # What is shot, as <out dir>/<name>.png (+ <name>.txt, the text on it, for check_shots.py):
 #   boot empty                                 the start screen; a card with no ROMs
 #   library game full pick title               one game ($SEL), from the list to its pictures

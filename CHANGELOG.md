@@ -11,9 +11,8 @@
   4.5:1 or better against what it sits on, and status is the lobby's: green is in the XMB,
   amber is waiting for art, the seal red is something wrong. The wordmark is the real one,
   from its SVG.
-- **Four themes: Woodblock, Woodblock Night, Mono and Graphite.** Slate, Teal and Classic are
-  gone. A PSP that had one of those three chosen starts in Woodblock; Mono and Graphite are
-  kept as you had them, and look as they did.
+- **Two themes: Woodblock and Woodblock Night.** Mono, Graphite, Slate, Teal and Classic are
+  gone. A PSP that had one of them chosen starts in Woodblock.
 - **The icons it writes are paper cards.** The title card (a game with no art) and *Box +
   title* are drawn on the print's paper with an ink title and a 3 px rule in the system's
   colour, the same in every theme: an icon belongs to the XMB, not to the app's colours.
@@ -35,10 +34,12 @@
   backgrounds fade in as they load. All of it follows the clock, not the frame count, and a
   press is never held up by an animation: it bends it.
 - An empty library says what to do and offers *Add a folder* and *Rescan* on the spot.
-- About 0.5 MB more memory free while the app runs in the Woodblock themes (their flat
-  ground needs no full-screen picture). In Mono and Graphite up to 0.3 MB less is free than
-  before: the serif faces and the print are part of the app whatever the theme. The app
-  file is 0.6 MB larger.
+- **60 frames a second on a PSP-1000 and a PSP-3000**, measured on both: the library takes
+  9 ms of a frame's 16.7 (the old app took 22 ms there and ran at 30). What a PSP was slow
+  at turned out to be pictures stored in plain rows, measuring the same text every frame,
+  and painting the screen twice.
+- About 0.6 MB more memory free while the app runs (the ground is one colour and needs no
+  full-screen picture). The app file is 0.5 MB larger (the serif faces and the print).
 
 
 **Art you get in the app shows in GBAdhoc, and arrives faster.**

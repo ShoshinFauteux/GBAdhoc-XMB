@@ -263,25 +263,15 @@ void gfx_init(void)
    g_st[0].cy1 = SCR_H;
 }
 
-/* The frame's ground covers the whole screen (gfx_ground): the frame need not be cleared
- * first.  On a PSP every full-screen pass is about a millisecond of the GE's time. */
-static int g_ground_covers;
-
-void gfx_frame_covered(int covered)
-{
-   g_ground_covers = covered;
-}
-
-static void reset_state(uint32_t clear, int do_clear)
+/* A frame begins cleared to the ground's colour: the ground is that clear, and nothing is
+ * drawn for it (on a PSP every full-screen pass is about a millisecond of the GE's time). */
+static void reset_state(uint32_t clear)
 {
    g_sp = 0;
    sceGuScissor(0, 0, SCR_W, SCR_H);
    sceGuClearColor(to_ge(clear));
-   if (do_clear)
-   {
-      vflush();
-      sceGuClear(GU_COLOR_BUFFER_BIT);
-   }
+   vflush();
+   sceGuClear(GU_COLOR_BUFFER_BIT);
 }
 
 /* when the frame's work ended: the display list is built and the GE has drawn it (what is
@@ -311,13 +301,6 @@ unsigned gfx_perf_us[8], gfx_perf_n[8];
 #define PERF_OUT(i) ((void)0)
 #endif
 
-static int g_dither = 1;
-
-void gfx_dither(int on)
-{
-   g_dither = on;
-}
-
 void gfx_frame_begin(uint32_t clear)
 {
    g_tcur ^= 1;
@@ -325,18 +308,13 @@ void gfx_frame_begin(uint32_t clear)
    g_cur_list ^= 1;
    sceGuStart(GU_DIRECT, g_list[g_cur_list]);
    g_vb_left = 0;
-
    g_vb = g_vb_clean = NULL;
-
-   if (g_dither) sceGuEnable(GU_DITHER); else sceGuDisable(GU_DITHER);
+   /* no GE dither: its 4x4 pattern is a weave over a flat paper ground and the print's grain */
+   sceGuDisable(GU_DITHER);
 #ifdef XMB_LAB_PERF
    if (gfx_perf_skip & 2) sceGuDisable(GU_BLEND); else sceGuEnable(GU_BLEND);
 #endif
-#ifdef XMB_LAB_PERF
-   reset_state(clear, !g_ground_covers || (gfx_perf_skip & (256 | 32 | 4)));
-#else
-   reset_state(clear, !g_ground_covers);
-#endif
+   reset_state(clear);
 }
 
 
@@ -375,7 +353,7 @@ void gfx_target_begin(void)
 {
    sceGuDrawBufferList(GU_PSM_8888, (void *)(FB_BYTES * 2), BUF_W);
    g_in_target = 1;
-   reset_state(0xFF000000, 1);
+   reset_state(0xFF000000);
 
 }
 
@@ -405,20 +383,6 @@ void gfx_snapshot(void)
                   0, 0, BUF_W, vram + FB_BYTES * 2);
    sceGuTexFlush();
    g_bound = NULL;
-}
-
-/* A whole-screen opaque picture as the frame's ground: copied into the draw buffer by the
- * GE's block transfer, not drawn as a texture.  Measured on a PSP-1000 (the library in
- * Mono): the 480x272 8888 ground drawn as a texture took the GE 8 ms of a 19 ms frame,
- * which is why Mono and Graphite ran at 30 frames a second.  Call it first in a frame:
- * it replaces everything, and knows nothing of the scissor or of gfx_push. */
-void gfx_ground(const gtex *t)
-{
-   char *vram = (char *)sceGeEdramGetAddr();
-   if (!t || !t->px || t->psm != GU_PSM_8888 || t->w < SCR_W || t->h < SCR_H || g_in_target)
-      return;
-   vflush();
-   sceGuCopyImage(GU_PSM_8888, 0, 0, SCR_W, SCR_H, t->bw, t->px, 0, 0, BUF_W, vram + (uintptr_t)g_draw_rel);
 }
 
 const uint32_t *gfx_front_pixels(int *stride)
@@ -1112,26 +1076,6 @@ void gfx_corner_mask(float x, float y, float w, float h, float r, uint32_t tl, u
       draw(GU_SPRITES, TV_FMT, g_pn, g_pq);
 }
 
-
-void gfx_tex_vfade(const gtex *t, float sx, float sy, float sw, float sh, float x, float y, float w, float h,
-                   uint32_t c, float a_top, float a_bot)
-{
-   float u[4] = { sx, sx + sw, sx, sx + sw }, v[4] = { sy, sy, sy + sh, sy + sh };
-   tv *q;
-   float xs[4] = { x, x + w, x, x + w }, ys[4] = { y, y, y + h, y + h };
-   int i;
-   if (!t || !t->px)
-      return;
-   bind(t, 1, GU_TCC_RGBA);
-   q = (tv *)vmem(4 * sizeof(tv));
-   for (i = 0; i < 4; i++)
-   {
-      q[i].u = u[i]; q[i].v = v[i];
-      q[i].c = C(col_alpha(c, i < 2 ? a_top : a_bot));
-      q[i].x = X(xs[i]); q[i].y = Y(ys[i]); q[i].z = 0;
-   }
-   draw(GU_TRIANGLE_STRIP, TV_FMT, 4, q);
-}
 
 /* A rounded image.  The GE has no second texture to mask with, and the
  * frame's alpha channel is the stencil (it cannot hold a soft mask), so the

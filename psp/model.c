@@ -20,8 +20,8 @@ int g_ngames;
 entry_t g_entries[MAX_ENTRIES];
 int g_nentries;
 storage_t g_st;
-/* new installs: Woodblock.  A saved theme is kept if this release still has it (Mono,
- * Graphite); one it has retired (Slate, Teal, Classic) is not found, so the default stays */
+/* new installs: Woodblock.  A saved theme this release does not have (Mono, Graphite,
+ * Slate, Teal, Classic) is not found, so the default stays */
 prefs_t g_prefs = { .prefer_own = 1, .heroes = 1, .keep_art = 1, .theme = TH_WOODBLOCK, .icon_serif = 1, .wood_pic1 = 1 };
 int g_scan_ver;
 
@@ -75,18 +75,16 @@ const char *game_status_label(const game *g)
 
 uint32_t status_colour(int st)
 {
-   if (g_th->flat)
+   /* the brand's three: green = in the XMB, amber = waiting (no art yet), the seal red =
+    * wrong (not recognised, moved, missing); a game that is simply ready is quiet */
+   switch (st)
    {
-      /* the brand's three: green = in the XMB, amber = waiting (no art yet), the seal red =
-       * wrong (not recognised, moved, missing); a game that is simply ready is quiet */
-      switch (st)
-      {
-      case ST_UNKNOWN: case ST_MOVED: case ST_MISSING: return g_th->bad;
-      case ST_INXMB: return g_th->ok;
-      case ST_NOART: return g_th->warn;
-      default: return g_th->fg4;
-      }
+   case ST_UNKNOWN: case ST_MOVED: case ST_MISSING: return g_th->bad;
+   case ST_INXMB: return g_th->ok;
+   case ST_NOART: return g_th->warn;
+   default: return g_th->fg4;
    }
+
    switch (st)
    {
    case ST_UNKNOWN: return g_th->warn;

@@ -40,11 +40,6 @@ typedef struct
 
 void gfx_init(void);
 void gfx_frame_begin(uint32_t clear);
-/* The GE's ordered dither (on by default: it hides the steps of a gradient ground).  It adds
- * its 4x4 pattern, a few levels either way, to everything drawn: on a flat paper ground and
- * on the print's own grain that is a weave the art does not have, so the Woodblock themes
- * draw without it. */
-void gfx_dither(int on);
 
 void gfx_frame_end(void);         /* waits for vblank, swaps */
 /* the system clock (us) when the last frame's own work was done: its list built and drawn
@@ -70,8 +65,6 @@ const gtex *gfx_target_tex(void);
 /* the frame on screen into that target, by the GE (first thing in a frame): the
  * picture a screen change cross-fades from */
 void gfx_snapshot(void);
-void gfx_ground(const gtex *t);     /* a whole-screen opaque picture, copied in (first thing in a frame) */
-void gfx_frame_covered(int covered);   /* gfx_ground covers every frame: frames are not cleared first */
 
 /* The frame just shown, as 32-bit RGBA rows (for harness screenshots). */
 const uint32_t *gfx_front_pixels(int *stride);
@@ -152,9 +145,6 @@ const xf_face *face_get(int face);
 /* the area OUTSIDE a rounded box's corners (r x r each), in one colour per
  * corner: rounds the corners of something drawn square on a known ground */
 void gfx_corner_mask(float x, float y, float w, float h, float r, uint32_t tl, uint32_t tr, uint32_t bl, uint32_t br);
-/* a texture whose alpha fades from a_top to a_bot down its height */
-void gfx_tex_vfade(const gtex *t, float sx, float sy, float sw, float sh, float x, float y, float w, float h,
-                   uint32_t c, float a_top, float a_bot);
 
 /* the shape-tile cache, for the stats line */
 int gfx_tiles_used(void);

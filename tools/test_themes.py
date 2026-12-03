@@ -9,7 +9,7 @@ entry must give a value for every field of theme_t (psp/theme.h) -- a missing
 trailing initialiser would silently be 0, i.e. transparent black -- and the
 colours both apps share must agree with brand.css.  Exit 0 on success.
 
-The PSP's themes are woodblock, night, mono and graphite.  The Windows app has
+The PSP's themes are woodblock and night.  The Windows app has
 one Woodblock theme with a dark and a light side (the window's Dark / Light
 switch): the PSP's "night" is checked against its dark tokens and the PSP's
 "woodblock" against its light ones (--dl-*).  While the two apps' Woodblock work
@@ -19,7 +19,7 @@ does not have yet is reported and not compared (--strict makes that a failure).
 import os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-THEMES = ["woodblock", "night", "mono", "graphite"]       # psp/theme.c
+THEMES = ["woodblock", "night"]       # psp/theme.c
 STRICT = "--strict" in sys.argv
 fail, notes = [], []
 
@@ -36,7 +36,7 @@ for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
     toks = dict(re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", body))
     for n in names:
         blocks.setdefault(n, {}).update(toks)
-CSS_THEMES = ["woodblock", "mono", "graphite"]            # the Windows app's (Woodblock: dark + light)
+CSS_THEMES = ["woodblock"]            # the Windows app's (Woodblock: dark + light)
 if sorted(blocks) != sorted(CSS_THEMES):
     (fail if STRICT else notes).append(f"brand.css themes are {sorted(blocks)}, want {sorted(CSS_THEMES)}")
 every = set().union(*[set(b) for b in blocks.values()]) if blocks else set()
@@ -124,7 +124,7 @@ SHARED = {"ink0": "--ink-0", "fg": "--fg", "fg2": "--fg-2", "fg3": "--fg-3", "fg
 LIGHT = {"fg": "--dl-text", "fg3": "--dl-text-2", "line": "--dl-line", "line2": "--dl-line-2",
          "accent": "--dl-accent", "accent_ink": "--dl-accent-ink", "focus": "--dl-focus",
          "ok_text": "--dl-ok-text", "warn_text": "--dl-warn-text", "bad_text": "--dl-bad-text",
-         "app_bg[0]": "--dl-bg", "panel_a": "--dl-panel"}
+         "ground": "--dl-bg", "panel": "--dl-panel"}
 for t in THEMES:
     css = "woodblock" if t == "night" else t
     if t not in psp:

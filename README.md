@@ -40,9 +40,8 @@ XMB and it opens straight into GBAdhoc, with the same saves and save states as t
 It comes as two apps with one design. **The PSP app** does everything on the console: it
 finds your ROMs, recognises them, fetches their art over Wi-Fi and makes the entries.
 **The Windows app** does the same over USB, for a whole library at once.
-The PSP app comes in four themes, chosen in Settings: **Woodblock**, the default (the warm
-paper and indigo ink of the GBAdhoc 5.0.0 print), **Woodblock Night**, **Mono** and
-**Graphite**.
+The PSP app comes in two themes, chosen in Settings: **Woodblock**, the default (the warm
+paper and indigo ink of the GBAdhoc 5.0.0 print), and **Woodblock Night**.
 
 **New: play online from your PC.** The Windows app can host GBAdhoc's online link play: press
 *Host*, send your friend a four-letter code, and your PSPs link over the internet, directly
@@ -91,9 +90,9 @@ ROMs are never copied.**
 <sub>Quit to the XMB and the new icon is there, over its hero art. Pick it and GBAdhoc opens with the game.</sub>
 </td>
 <td width="50%" valign="top">
-<picture><source srcset="docs/img/psp-themes.avif" type="image/avif"><img src="docs/img/psp-themes.webp" alt="Animation: Settings, Theme: the app's colours changing from Woodblock to Woodblock Night, Mono and Graphite, and back to Woodblock" width="100%"></picture>
-<b>Four themes</b><br>
-<sub>Woodblock, the default, Woodblock Night, Mono and Graphite, in Settings.</sub>
+<picture><source srcset="docs/img/psp-themes.avif" type="image/avif"><img src="docs/img/psp-themes.webp" alt="Animation: Settings, Theme: the app's colours changing from Woodblock to Woodblock Night and back to Woodblock" width="100%"></picture>
+<b>Two themes</b><br>
+<sub>Woodblock, the default, and Woodblock Night, in Settings.</sub>
 </td>
 </tr>
 <tr>
@@ -163,12 +162,11 @@ Something not working? See the [FAQ and troubleshooting](#faq-and-troubleshootin
 - **Previews the XMB** for each game before it writes anything.
 - **Uses the PSP's own network settings** and works offline: without Wi-Fi you can still make
   entries with the art already on the stick.
-- **Four themes.** Woodblock (the GBAdhoc 5.0.0 print: warm paper, indigo ink, names in a
-  serif, the moon and the mountains on the start screen; the default), Woodblock Night (the
-  same on a dark ground), Mono (true mono black: layered dark greys, off-white text and a soft
-  silver accent) and Graphite (neutral greys with an amber accent). Change it in Settings ›
-  Theme with ◀ and ▶; it applies at once and is kept. Mono or Graphite chosen before is kept;
-  new installs, and a PSP that had Slate, Teal or Classic, start in Woodblock.
+- **Two themes.** Woodblock (the GBAdhoc 5.0.0 print: warm paper, indigo ink, names in a
+  serif, the moon and the mountains on the start screen; the default) and Woodblock Night
+  (the same on a dark ground). Change it in Settings › Theme with ◀ and ▶; it applies at
+  once and is kept. New installs, and a PSP that had an older theme chosen (Mono, Graphite,
+  Slate, Teal, Classic), start in Woodblock.
 - **Moves like one piece.** Screens cross-fade with a short slide in the direction you went;
   the highlight glides from row to row and lists scroll smoothly, faster the longer a button is
   held, easing to a stop and giving a little at either end; art fades in as it loads.

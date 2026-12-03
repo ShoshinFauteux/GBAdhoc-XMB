@@ -31,7 +31,12 @@ if [ "$KEEP" != keep ] || [ ! -d "$MS" ]; then
 fi
 mkdir -p "$GAME"
 rm -rf "$GAME/log" "$GAME/xmbapp-harness.ini"
+# ART_BASE=http://127.0.0.1:PORT, with an app built XMB_DEMO=1 XMB_NETTEST=1: art is asked from a
+# server of yours (tools/artserver.py's paths) instead of the internet, for a recording that must
+# not depend on what the public servers answer that day
+[ -n "${ART_BASE:-}" ] && printf 'art_base = %s\n' "$ART_BASE" > "$GAME/xmbapp-harness.ini"
 cp "$EBOOT" "$GAME/EBOOT.PBP"
+
 cp "$SCRIPT" "$GAME/xmbapp-demo.txt"
 WLAN=True; [ "$OFFLINE" = offline ] && WLAN=False
 cat > "$MS/PSP/SYSTEM/ppsspp.ini" <<EOF

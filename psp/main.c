@@ -460,26 +460,21 @@ int main(int argc, char **argv)
 #ifdef XMB_LAB_PERF
    /* The profiling kit (make XMB_LABTEST=1 XMB_LAB_PERF=1; never a release, never the Lab's
     * regular kit).  Once the library is up it goes through these steps over and over and
-    * logs the frame work of each: a theme, what is left out of the drawing (1 the text, 16 the GE not started before the list is whole, 32 a flat ground, 64 the ground drawn as a texture, 256 the frame cleared and a flat ground drawn over it, 512 no pictures, 1024 no 9-slices,
-
-
-
-
-    * 2 all blending, 4 everything but the clear, 8 vertices written the old way), and a button pressed at the step's start
-    * (a step with a press lasts 0.8 s and counts every frame: the transition is the point;
-    * one without lasts 1.5 s and skips its first 0.3 s, where a theme change makes its
-    * ground and shadows). */
+    * logs the frame work of each: a theme, what is left out of the drawing, and a button
+    * pressed at the step's start.  Left out: 1 the text, 2 all blending, 4 everything but
+    * the clear, 8 vertices written straight to memory (the old way), 16 the GE not started
+    * before the list is whole (what is left after the list is then the GE's own time),
+    * 512 the pictures, 1024 the 9-slices.  A step with a press lasts 0.8 s and counts every
+    * frame (the transition is the point); one without lasts 1.5 s and skips its first
+    * 0.3 s, where a theme change makes its shadows. */
    static const struct { int theme, skip, key; } perf[] = {
-      { TH_MONO, 0, 0 }, { TH_WOODBLOCK, 0, 0 }, { TH_NIGHT, 0, 0 }, { TH_GRAPHITE, 0, 0 },
-      { TH_WOODBLOCK, 0, 0 }, { TH_WOODBLOCK, 0, K_RIGHT }, { TH_WOODBLOCK, 0, K_RIGHT }, { TH_WOODBLOCK, 0, K_LEFT },
+      { TH_WOODBLOCK, 0, 0 }, { TH_NIGHT, 0, 0 }, { TH_WOODBLOCK, 0, 0 },
+      { TH_WOODBLOCK, 0, K_RIGHT }, { TH_WOODBLOCK, 0, K_RIGHT }, { TH_WOODBLOCK, 0, K_LEFT },
       { TH_WOODBLOCK, 0, K_CROSS }, { TH_WOODBLOCK, 0, K_CIRCLE }, { TH_WOODBLOCK, 0, K_START }, { TH_WOODBLOCK, 0, K_DOWN },
       { TH_WOODBLOCK, 0, K_CIRCLE }, { TH_WOODBLOCK, 0, K_TRI }, { TH_WOODBLOCK, 0, K_CIRCLE },
-      { TH_MONO, 0, 0 }, { TH_MONO, 0, K_CROSS }, { TH_MONO, 0, K_CIRCLE }, { TH_MONO, 0, K_START }, { TH_MONO, 0, K_CIRCLE },
+      { TH_NIGHT, 0, 0 }, { TH_NIGHT, 0, K_CROSS }, { TH_NIGHT, 0, K_CIRCLE }, { TH_NIGHT, 0, K_TRI }, { TH_NIGHT, 0, K_CIRCLE },
       { TH_WOODBLOCK, 0, 0 }, { TH_WOODBLOCK, 8, 0 }, { TH_WOODBLOCK, 16, 0 },
-      { TH_WOODBLOCK, 256, 0 }, { TH_WOODBLOCK, 0, 0 }, { TH_WOODBLOCK, 16 | 1, 0 }, { TH_WOODBLOCK, 16 | 512, 0 }, { TH_WOODBLOCK, 16 | 1024, 0 },
-      { TH_MONO, 0, 0 }, { TH_MONO, 256, 0 }, { TH_MONO, 16, 0 }, { TH_MONO, 0, K_TRI }, { TH_MONO, 0, K_CIRCLE },
-      { TH_GRAPHITE, 0, 0 },
-
+      { TH_WOODBLOCK, 16 | 1, 0 }, { TH_WOODBLOCK, 16 | 512, 0 }, { TH_WOODBLOCK, 16 | 1024, 0 }, { TH_WOODBLOCK, 4, 0 },
    };
    int perf_i = -1, perf_n = 0, perf_slow = 0, perf_d0 = 0;
    unsigned perf_sec[6] = { 0 };       /* before ui_draw, the ground, the view, the top bar, the hints, a dialog */
