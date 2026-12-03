@@ -224,8 +224,8 @@ gbadhoc = PSP/GAME/GBAdhoc
 - **The look is only the app's.** What of an entry it reaches is the icon the app draws
   for a game with no art (the title card) and the default *Box + title* icon (the box art
   beside the game's name): a card with the title in a serif and a rule in the system's colour
-  along the foot. The PSP app draws the paper card in both looks (Settings › Icon titles sets
-  the title in Inter instead); the Windows app draws the dark card by night. On the PSP, a
+  along the foot. Both apps draw it in the look you are in: paper by day, a dark card with
+  cream text by night (on the PSP, Settings › Icon titles sets the title in Inter instead). On the PSP, a
   game with no hero art gets the woodblock night plate as its background unless you turn that
   off (Settings › Woodblock background). An entry keeps the icon and background it was written
   with until you update it. Box art, hero art, your own pictures and the launcher are the same

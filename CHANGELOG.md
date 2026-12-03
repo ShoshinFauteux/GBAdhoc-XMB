@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **PSP app: Woodblock Night draws its cards dark.** The title card and *Box + title* were
+  paper in both looks; by night they are now the Windows app's dark card: a near-black ground,
+  moon-cream text, a darker moon and the night's system rules. That covers the Library's tiles,
+  the game page, the XMB preview and the ICON0 written when you make or update an entry in
+  Night, as on Windows (the card follows the look you are in when the entry is made). Entries
+  already in the XMB keep the icon they were written with until you update them. Woodblock by
+  day is unchanged.
+
 ## 1.0.0 (2026-12-03)
 
 **Woodblock: both apps in the GBAdhoc print's colours, and in motion.**
