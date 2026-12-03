@@ -7,7 +7,8 @@
  * own logic for two storages runs as on a Go.  go_sim_self() turns argv[0] of an
  * EBOOT started from ms0:/EF0 back into its ef0: path.  Used by the launcher's and
  * the PSP app's PPSSPP tests (launcher/tests/test_launch.sh, psp/tools/test_categories.sh). */
-#ifndef PSP_GO_SIM_H
+/* -include reaches the app's assembler files too (psp/newconn_stubs.S): C only. */
+#if !defined(PSP_GO_SIM_H) && !defined(__ASSEMBLER__)
 #define PSP_GO_SIM_H
 
 #include <pspkernel.h>
