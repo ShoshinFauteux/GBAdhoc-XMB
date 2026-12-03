@@ -544,7 +544,7 @@ static DWORD WINAPI relay_thread(LPVOID p)
             relay_core_set_public_port(G.core, G.pub_port);
             relay_core_set_discover(G.core, 1);
             if (first)
-               logf_("ok", "PSPs on this network find this PC by itself (public address %u.%u.x.x%s)",
+               logf_("ok", "PSPs on this Wi-Fi join with the LAN invite (a PSP on a WPA2 plugin hears no broadcast). Public address %u.%u.x.x%s",
                      q[0], q[1], G.pub_from_upnp ? ", from UPnP" : "");
          }
          if (G.pr_state == PR_PENDING)
@@ -830,9 +830,15 @@ int online_start(const online_cfg *cfg, char *code, size_t ccap, char *err, size
    InterlockedIncrement(&g_live);
    if (G.cfg.upnp)
    {
+      /* "searching" from the first status on: until the thread said so itself the verdict
+       * was "lan-only" for a moment, and the tab flashed "your router didn't open a port"
+       * before "checking your router" (the no-UPnP test could sample that moment) */
+      up_set("searching", "Looking for a UPnP router on this network");
       G.upnp_t = CreateThread(NULL, 0, upnp_thread, NULL, 0, NULL);
       if (G.upnp_t)
          InterlockedIncrement(&g_live);
+      else
+         up_set("none", "The router search could not be started.");
    }
    else
    {

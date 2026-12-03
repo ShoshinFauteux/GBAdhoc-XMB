@@ -1,6 +1,6 @@
 // The Windows app: open Pokemon Emerald's card, the XMB preview, Make entry, the arrival.
 await sleep(700);
-const card = () => [...document.querySelectorAll('.card')].find(c => /Pokemon Emerald/.test(c.textContent));
+const card = () => [...document.querySelectorAll('.grid > .card')].find(c => /Pokemon Emerald/.test(c.textContent));
 await click(card(), 900);
 await sleep(1900);
 await click('#pv-bg', 700); await sleep(900);

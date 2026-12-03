@@ -4,7 +4,9 @@
 // `rec` starts a screencast (every painted frame, with its timestamp), runs the
 // actions script in the page (an async function body: the UI's own functions and
 // DOM clicks, no desktop input), waits `tail` ms, stops, and writes frames
-// 00001.png... plus frames.txt (file + timestamp) for a constant-rate resample.
+// 00001.jpg... plus frames.txt (file + timestamp) for a constant-rate resample.
+// Frames are JPEG at quality 95: a PNG of every frame takes so long to make that only one
+// frame in six was caught, and motion is what these recordings are for.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -54,18 +56,18 @@ if (mode === 'shot') {
   console.log('shot', out);
 } else {
   fs.mkdirSync(out, { recursive: true });
-  for (const f of fs.readdirSync(out)) if (/^\d+\.png$/.test(f)) fs.unlinkSync(path.join(out, f));
+  for (const f of fs.readdirSync(out)) if (/^\d+\.(png|jpg)$/.test(f)) fs.unlinkSync(path.join(out, f));
   const lines = [];
   let n = 0;
   handlers.push((m) => {
     if (m.method !== 'Page.screencastFrame') return;
     n++;
-    const f = String(n).padStart(5, '0') + '.png';
+    const f = String(n).padStart(5, '0') + '.jpg';
     fs.writeFileSync(path.join(out, f), Buffer.from(m.params.data, 'base64'));
     lines.push(`${f} ${m.params.metadata.timestamp}`);
     send('Page.screencastFrameAck', { sessionId: m.params.sessionId }).catch(() => {});
   });
-  await send('Page.startScreencast', { format: 'png', everyNthFrame: 1 });
+  await send('Page.startScreencast', { format: 'jpeg', quality: 95, everyNthFrame: 1 });
   await sleep(400);
   const body = fs.readFileSync(actions, 'utf8');
   const pre = fs.readFileSync(new URL('./prelude.js', import.meta.url), 'utf8');

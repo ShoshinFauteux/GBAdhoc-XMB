@@ -1,6 +1,11 @@
 /* GBAdhoc XMB — the Online tab: "Host online room" (GBAdhoc's relay on this PC).
    Pure view code: describe(status) says what the state means, html(status, check, view) draws it.
-   desktop.js owns the polling and the buttons; tests/online_ui.js runs these on fixtures. */
+   desktop.js owns the polling and the buttons; tests/online_ui.js runs these on fixtures.
+   Codes are drawn as the lobby's code tiles (a letter a tile); the note carries the link light.
+   Two invites, each labelled for who it is for (hardware test 2026-12-02): the Internet invite
+   for friends elsewhere, the LAN invite for PSPs on this Wi-Fi. A PSP at home must use the LAN
+   invite: the router does not loop the public address back, and a PSP on a WPA2 plugin hears
+   no broadcasts, so it never finds this PC by itself. */
 (function (root) {
   'use strict';
   const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
@@ -22,11 +27,28 @@
   function shareText(st) {
     const b = bestCode(st), cd = (st && st.codes) || {};
     const how = 'On your PSP: GBAdhoc > Wireless > Online > Join with code.';
-    const same = 'Use the same GBAdhoc build as me, with gba_bios.bin in place.';
+    // GBAdhoc's own guidance for online play (its README and 5.0.0 notes): 5.0.0 on both PSPs and
+    // the same BIOS setup; the simplest is none (GBAdhoc bundles its own). A gba_bios.bin left on
+    // one PSP only is the most common reason a link is refused. Never tell anyone to add one.
+    const same = 'Both of us need GBAdhoc 5.0.0 and the same BIOS setup: easiest is a fresh install with no gba_bios.bin.';
     if (st && st.verdict === 'open' && b)
       return `Join my GBAdhoc room: ${b.code}. ${how}${b.backup ? ` If that code does not work, use ${b.backup}.` : ''} ${same}`;
-    if (cd.inviteLan) return `Join my GBAdhoc room on our Wi-Fi: ${cd.inviteLan}. ${how} ${same}`;
+    if (cd.inviteLan) return `Join my GBAdhoc room on our Wi-Fi: ${cd.inviteLan}. ${how} ${MORE} ${same}`;
     return '';
+  }
+
+  // the PSP's Code box shows four places and takes more
+  const MORE = 'An invite is longer than 4 letters: press → after the 4th to type more.';
+  const LAN_HOME = 'PSPs on this Wi-Fi join with the LAN invite below.';
+  // a code as tiles: slot names it for the ink-in (desktop.js), dashes become a small gap mark
+  function tiles(code, cls, slot) {
+    let i = 0;
+    const cells = String(code || '').split('').map(ch => ch === '-' ? '<i class="dash"></i>' : `<span style="--i:${i++}">${esc(ch)}</span>`).join('');
+    return `<span class="code ${cls || ''}"${slot ? ` data-slot="${esc(slot)}"` : ''} data-code="${esc(code)}" role="img" aria-label="${esc(String(code || '').split('').join(' '))}">${cells}</span>`;
+  }
+  function lamp(tone, running) { return `<i class="lamp ${running === false ? 'idle' : tone || 'info'}"></i>`; }
+  function noteHTML(d, running) {
+    return `<div class="note ${d.tone || 'info'} onote">${lamp(d.tone, running)}<div><b>${esc(d.title)}</b><div class="tx">${esc(d.text)}${d.shared ? ' ' + esc(sharedTip()) : ''}</div></div></div>`;
   }
 
   // What the state means, in words: {tone, title, text, shared}
@@ -35,7 +57,7 @@
     const up = st.upnp || {}, rel = st.relay || {}, wan = up.wan || '';
     switch (st.verdict) {
       case 'checking':
-        return { tone: 'info', title: 'Hosting · checking your router…', text: 'PSPs on this network can join already. Asking the router to open the ports with UPnP.', shared: false };
+        return { tone: 'info', title: 'Hosting · checking your router…', text: `${LAN_HOME} Asking the router to open the ports with UPnP.`, shared: false };
       case 'open': {
         const pub = rel.state === 'ok' && rel.pub ? rel.pub : wan;
         let text = `Players on the internet can reach this PC at its public address${pub ? ' (shown below)' : ''}.`;
@@ -43,7 +65,7 @@
         if (dir.state === 'failed')
           return { tone: 'warn', title: 'Hosting on this PC · the directory is unreachable',
             text: `${dir.name || SHARED} did not take the room code${dir.error ? ' (' + dir.error + ')' : ''}, so nobody can look it up right now. The invite code needs no server: share that instead. The room keeps trying to register every 60 s.`, shared: false };
-        text = `${ports(st)} open via UPnP. ` + text + ' Players anywhere can join with the room code or the invite code.';
+        text = `${ports(st)} open via UPnP. ` + text + ' Friends elsewhere join with the room code or the Internet invite; PSPs on this Wi-Fi with the LAN invite.';
         if (rel.state === 'ok') text += ' The shared relay sees the same address.';
         else if (rel.state === 'noanswer' || rel.state === 'nodns') text += ' Not verified from outside: the shared relay did not answer.';
         const b = bestCode(st);
@@ -52,53 +74,56 @@
       }
       case 'cgnat':
         return { tone: 'bad', title: 'Your internet connection is behind carrier-grade NAT',
-          text: `Your router's internet address${wan ? ' (' + wan + ')' : ''} is shared with other customers of your provider, so nobody on the internet can reach this PC. PSPs on this network still can.`, shared: true };
+          text: `Your router's internet address${wan ? ' (' + wan + ')' : ''} is shared with other customers of your provider, so nobody on the internet can reach this PC. PSPs on this Wi-Fi still can, with the LAN invite.`, shared: true };
       case 'double-nat':
         return { tone: 'bad', title: 'A second router sits in front of this one',
           text: `${wan && /^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/.test(wan) ? `Your router's internet address is ${wan}, a private address: another router (often the provider's modem) is between it and the internet` : 'The internet sees this PC at another address than your router has: another router is in between'}, and UPnP only opened the first one. Put the modem in bridge mode or forward ${ports(st)} on it too.`, shared: true };
       default: break;
     }
     // lan-only
-    if (up.state === 'off') return { tone: 'warn', title: 'Hosting for this network only', text: 'Port mapping is off, so only PSPs on this network can join (or forward the ports on your router by hand).', shared: true };
-    if (up.state === 'conflict') return { tone: 'warn', title: 'The port is taken on your router', text: `${up.detail || ''} Pick another port in Settings below. PSPs on this network can still join.`.trim(), shared: true };
+    if (up.state === 'off') return { tone: 'warn', title: 'Hosting for this network only', text: 'Port mapping is off, so only PSPs on this network can join, with the LAN invite (or forward the ports on your router by hand).', shared: true };
+    if (up.state === 'conflict') return { tone: 'warn', title: 'The port is taken on your router', text: `${up.detail || ''} Pick another port in Settings below. PSPs on this network can still join, with the LAN invite.`.trim(), shared: true };
     const fix = `The fix: turn on UPnP in your router's settings (a provider gateway you manage from a phone app has it, or Port forwarding, in that app), or forward ${ports(st)} to ${(st.lan || [])[0] || 'this PC'}; then Stop and Host again.`;
-    if (up.state === 'failed') return { tone: 'warn', title: "Your router didn't open a port, so only this network can join", text: `${up.detail || 'The router refused the port mapping.'} ${fix} PSPs on this network can join already.`, shared: true };
-    return { tone: 'warn', title: "Your router didn't open a port, so only this network can join", text: `No UPnP router answered. ${fix} PSPs on this network can join already.`, shared: true };
+    if (up.state === 'failed') return { tone: 'warn', title: "Your router didn't open a port, so only this network can join", text: `${up.detail || 'The router refused the port mapping.'} ${fix} ${LAN_HOME}`, shared: true };
+    return { tone: 'warn', title: "Your router didn't open a port, so only this network can join", text: `No UPnP router answered. ${fix} ${LAN_HOME}`, shared: true };
   }
 
-  // The two codes a friend types on the PSP (Wireless › Online › Join with code), as the
-  // mockup draws them: the room code via the directory, the invite code with no server.
-  // When the directory cannot be used the invite code comes first.
+  // What a friend types on the PSP (Wireless › Online › Join with code): the room code, four
+  // tiles, looked up in the directory; and the two invites, which need no server, each labelled
+  // for who it is for. When the directory cannot be used the invites come first.
+  function inviteRow(kind, code, sub, slot) {
+    const label = kind === 'lan' ? 'LAN invite' : 'Internet invite', who = kind === 'lan' ? 'for PSPs on this Wi-Fi' : 'for friends elsewhere';
+    return `<div class="srow invrow" data-invite="${kind}"><div class="t"><b>${label} <span class="lbl">${who}</span></b><small class="p">${sub}</small></div>${code ? tiles(code, 'sm', slot) + `<button class="b sm" data-copy="${esc(code)}">Copy</button>` : '<span class="none">—</span>'}</div>`;
+  }
   function codesHTML(st, view) {
     const cd = (st && st.codes) || {}, dir = cd.directory || {};
     if (!cd.room) return '';
     const outside = st.verdict === 'open';
     const dirOff = dir.state === 'off', dirDown = dir.state === 'failed' || (dir.state === 'registering' && (dir.tries || 0) >= 3);
-    const roomNote = dirOff ? 'The directory is off in Settings: only PSPs on this network that point at this PC can use these four letters. Share the invite code.'
+    const roomNote = dirOff ? 'The directory is off in Settings: only PSPs on this network that point at this PC can use these four letters. Share an invite.'
       : dir.state === 'registering' && !dirDown ? `Registering on ${esc(dir.name || SHARED)}…`
-      : dirDown ? `Cannot be looked up: the directory${dir.error ? ' refused it (' + esc(dir.error) + ')' : ' is unreachable'}. The invite code needs no server.`
+      : dirDown ? `Cannot be looked up: the directory${dir.error ? ' refused it (' + esc(dir.error) + ')' : ' is unreachable'}. The invites need no server.`
       : !outside && st.verdict !== 'checking' ? 'Registered, but players outside cannot reach this PC (see above). PSPs on this network can use it.'
       : `Looked up on ${esc(dir.name || SHARED)}. Lookups only; no game traffic.`;
     const inv = cd.invite || '', lanInv = cd.inviteLan || '';
     const len = s => s.replace(/-/g, '').length;
-    const room = `<div class="codebox ${dirOff || dirDown || !cd.roomRegistered ? 'off' : ''}"><div class="lbl">Room code <span class="hint" title="Four letters. The PSP asks the directory where room ${esc(cd.room)} is.">4 letters · via the directory</span></div>
-        <div class="big">${esc(cd.room)}</div><div class="sub">${roomNote}</div>
-        <div class="acts"><button class="b sm" data-copy="${esc(cd.room)}">Copy</button></div></div>`;
-    const invite = `<div class="codebox"><div class="lbl">Invite code <span class="hint" title="This PC's address and port plus a check character, Crockford base32 (no I, L, O or U).">${inv ? len(inv) : 8} characters · no server</span></div>
-        <div class="big inv">${inv ? esc(inv) : '—'}</div><div class="sub">${inv ? (view.showIp ? 'Encodes this PC\'s public address' : 'Encodes this PC\'s public address (hidden above, but anyone with the code can read it)') + `${len(inv) === 11 ? ' and its port' : ', the default port,'} and a check character. No server needed.` : 'No public address found yet, so there is no invite code for the internet.'}</div>
-        <div class="acts">${inv ? `<button class="b sm primary" data-copy="${esc(inv)}">Copy</button>` : ''}</div>
-        ${lanInv ? `<div class="sub lan">Same house or Wi-Fi as this PC? Use <span class="mono">${esc(lanInv)}</span> <button class="b sm" data-copy="${esc(lanInv)}">Copy</button></div>` : ''}</div>`;
-    const order = dirOff || dirDown ? [invite, room] : [room, invite];
+    const off = dirOff || dirDown || !cd.roomRegistered;
     const msg = shareText(st);
-    const share = msg ? `<div class="oshare"><div class="t"><small>Send this to your friend</small><div class="msg" id="on-share">${esc(msg)}</div></div><button class="b primary big" data-copy="${esc(msg)}" data-copylabel="the invite message" id="on-copyshare">Copy message</button></div>` : '';
-    return `<div class="sec codes"><h3>Tell your friend</h3>${share}<div class="coderow">${order.join('')}</div>
-      <div class="srow"><div class="t"><b>On their PSP</b><small class="p">Wireless › Online › <i>Join with code</i>, then type either code (one PSP creates the room with it, the other joins). GBAdhoc with online play, Settings › Online play on. PSPs on this network join the same way.</small></div></div></div>`;
+    const share = msg ? `<div class="oshare"><div class="t"><small>Send this to your friend</small><div class="msg" id="on-share">${esc(msg)}</div></div><button class="b primary big" data-copy="${esc(msg)}" data-copylabel="the invite message" id="on-copyshare">Copy message</button></div>` : '<div></div>';
+    const room = `<div class="tell"><div class="rc ${off ? 'off' : ''}">${tiles(cd.room, 'big' + (off ? ' idle' : ''), 'room')}
+        <div class="acts"><button class="b sm" data-copy="${esc(cd.room)}">Copy code</button><small title="Four letters. The PSP asks the directory where room ${esc(cd.room)} is.">Room code · 4 letters · via the directory</small></div>
+        <div class="sub">${roomNote}</div></div>${share}</div>`;
+    const invites = inviteRow('internet', inv, inv ? `Send it to a friend in another house. It is this PC's public address${len(inv) === 11 ? ' and port' : ' and the default port'} plus a check character${view.showIp ? '' : ' (hidden above, but anyone with the code can read it)'}; no server needed.` : 'No public address found yet, so there is no Internet invite.', 'inet')
+      + (lanInv ? inviteRow('lan', lanInv, 'Same house or Wi-Fi as this PC? Use this one: the Internet invite does not work from inside your own network, and a PSP on a WPA2 plugin never finds this PC by itself.', 'lan') : '');
+    const order = dirOff || dirDown ? invites + room : room + invites;
+    return `<div class="sec codes"><h3>Tell your friend</h3>${order}
+      <div class="srow"><div class="t"><b>On the PSP</b><small class="p">Wireless › Online › <i>Join with code</i>, then type the room code or an invite (one PSP creates the room with it, the other joins). The Code box shows four places and takes more: <b style="display:inline">press → after the 4th letter to type more</b>. GBAdhoc with online play, Settings › Online play on.</small></div></div></div>`;
   }
 
   function fmtDur(s) { s = Math.max(0, Math.floor(s || 0)); if (s < 60) return s + ' s'; if (s < 3600) return Math.floor(s / 60) + ' min ' + (s % 60) + ' s'; return Math.floor(s / 3600) + ' h ' + Math.floor(s % 3600 / 60) + ' min'; }
   function pathCell(p) {
     return p.path === 'direct' ? '<span class="pill ok" title="The two PSPs exchange game traffic directly; this PC only keeps the room">Direct</span>'
-      : '<span class="pill warn" title="No direct path between them, so this PC forwards every packet">Via host</span>';
+      : '<span class="pill warn" title="No direct path between them, so this PC forwards every packet">Via this PC</span>';
   }
   function pingCell(p) {
     if (p.path === 'direct') return '<span class="dim" title="Game traffic goes between the PSPs, not to this PC">—</span>';
@@ -111,8 +136,8 @@
 
   function roomsHTML(st) {
     const rooms = (st && st.rooms) || [];
-    if (!rooms.length) return `<div class="srow"><div class="t"><b>No rooms yet</b><small class="p">When PSPs join with this PC's room code or invite code (Wireless › Online › Join with code), they appear here. The first one in hosts the session.</small></div></div>`;
-    return rooms.map(r => `<div class="oroom" data-code="${esc(r.code)}"><div class="orh"><span class="ocode">${esc(r.code)}</span><span class="t"><b>${r.players.length} ${r.players.length === 1 ? 'player' : 'players'}</b><small class="p">${esc(MODE[r.mode] || 'any link')} · open ${fmtDur(r.ageS)}${r.joined ? '' : ' · waiting for a guest (the code lasts 10 minutes)'}</small></span><button class="b sm" data-copy="${esc(r.code)}">Copy code</button></div>
+    if (!rooms.length) return `<div class="srow"><div class="t"><b>No rooms yet</b><small class="p">When PSPs join with this PC's room code or an invite (Wireless › Online › Join with code), they appear here. The first one in hosts the session.</small></div></div>`;
+    return rooms.map(r => `<div class="oroom" data-code="${esc(r.code)}"><div class="orh"><span class="ocode">${tiles(r.code, 'sm', 'r:' + r.code)}</span><span class="t"><b>${r.players.length} ${r.players.length === 1 ? 'player' : 'players'}</b><small class="p">${esc(MODE[r.mode] || 'any link')} · open ${fmtDur(r.ageS)}${r.joined ? '' : ' · waiting for a guest (the code lasts 10 minutes)'}</small></span><span class="pill ${r.joined ? 'ok' : 'warn'}">${r.joined ? 'Linked' : 'Waiting'}</span><button class="b sm" data-copy="${esc(r.code)}">Copy code</button></div>
       <table class="otab"><thead><tr><th>Player</th><th>From</th><th>Path</th><th>Ping to this PC</th><th>Loss</th><th>Packets/s in · out</th><th>Connected</th></tr></thead><tbody>
       ${r.players.map(p => `<tr data-slot="${p.slot}"><td><b>${p.slot === 0 ? 'Host' : 'Guest ' + p.slot}</b>${p.nick ? ' · ' + esc(p.nick) : ''}</td><td>${esc(p.where)}<small> ${esc(p.ip)}</small></td><td>${pathCell(p)}</td><td>${pingCell(p)}</td><td>${lossCell(p)}</td><td class="mono">${p.ppsIn} · ${p.ppsOut}</td><td>${fmtDur(p.connS)}</td></tr>`).join('')}
       </tbody></table></div>`).join('');
@@ -131,7 +156,10 @@
       <div class="srow"><div class="t"><b>Verdict</b><small class="p">${c.verdict === 'open' ? 'UPnP and a public address: hosting here should work for players on the internet.' : c.verdict === 'lan-only' ? 'Only PSPs on this network could join, unless you forward the ports by hand.' : 'Use the shared relay for internet play.'}</small></div><span class="pill ${verdict[0]}">${verdict[1]}</span></div>`;
   }
 
-  function statusHTML(st, view) {
+  // The live part in pieces, so the poll redraws only what changed (and the link light, which
+  // stays in the page, can change state smoothly): note, codes, pc, rooms.
+  // noteData: the plain note's {tone, title, text, running}, or null when the note is a card.
+  function parts(st, view) {
     view = view || {};
     const d = describe(st);
     const up = (st && st.upnp) || {}, rel = (st && st.relay) || {};
@@ -145,13 +173,20 @@
         <div class="srow"><div class="t"><b>Reachable from</b><small class="p">PSPs on this network${lan.length ? ': ' + lan.map(ip => `<span class="mono">${esc(relayAddr(ip, st))}</span>`).join(', ') : ''}</small></div><span class="pill ${reach[0]}">${reach[1]}</span>${lan.length ? `<button class="b sm" data-copy="${esc(relayAddr(lan[0], st))}">Copy</button>` : ''}</div>
         ${pub ? `<div class="srow"><div class="t"><b>Public address</b><small>${view.showIp ? esc(relayAddr(pub, st)) : 'hidden · the guest sees this address'}</small></div><button class="b sm" data-showpub>${view.showIp ? 'Hide' : 'Show'}</button><button class="b sm" data-copypub>Copy</button></div>` : ''}`;
     }
-    const steps = '';   // the PSPs now join by code: the "Tell your friend" card (codesHTML)
-    const busy = !(st && st.running) && view.conflict ? conflictHTML(view.conflict, view) : '';
-    if (busy && view.useExternal) return busy;
-    return `${busy || `<div class="note ${d.tone || 'info'} onote"><b>${esc(d.title)}</b><div>${esc(d.text)}${d.shared ? ' ' + esc(sharedTip()) : ''}</div></div>`}
-      ${st && st.running ? codesHTML(st, view) : ''}
-      <div class="sec"><h3>This PC</h3>${rows || `<div class="srow"><div class="t"><b>Ports</b><small>${esc(ports(st))} (UDP), opened on the router with UPnP while you host and closed when you stop</small></div><span class="pill">Off</span></div>`}${steps}</div>
-      <div class="sec"><h3>Rooms</h3>${st && st.running ? roomsHTML(st) : `<div class="srow"><div class="t"><b>Not hosting</b><small class="p">Rooms appear here while this PC hosts.</small></div></div>`}</div>`;
+    const running = !!(st && st.running);
+    const busy = !running && view.conflict ? conflictHTML(view.conflict, view) : '';
+    if (busy && view.useExternal) return { note: busy, noteData: null, codes: '', pc: '', rooms: '' };
+    const noteData = busy ? null : { tone: d.tone || 'info', title: d.title, text: d.text + (d.shared ? ' ' + sharedTip() : ''), running };
+    return {
+      note: busy || noteHTML(d, running), noteData,
+      codes: running ? codesHTML(st, view) : '',
+      pc: `<div class="sec"><h3>This PC</h3>${rows || `<div class="srow"><div class="t"><b>Ports</b><small>${esc(ports(st))} (UDP), opened on the router with UPnP while you host and closed when you stop</small></div><span class="pill">Off</span></div>`}</div>`,
+      rooms: `<div class="sec"><h3>Rooms</h3>${running ? roomsHTML(st) : `<div class="srow"><div class="t"><b>Not hosting</b><small class="p">Rooms appear here while this PC hosts.</small></div></div>`}</div>`
+    };
+  }
+  function statusHTML(st, view) {
+    const p = parts(st, view);
+    return `<div id="on-note">${p.note}</div><div id="on-codes">${p.codes}</div><div id="on-rooms">${p.rooms}</div><div id="on-pc">${p.pc}</div>`;
   }
 
   // The port was busy when Host was pressed (desktop.js asked onlineConflict):
@@ -160,7 +195,7 @@
   //   holds it (desktop.js has already moved to the free port).  view.useExternal: "Use it" chosen.
   function conflictHTML(c, view) {
     if (!c) return '';
-    if (c.checking) return `<div class="note info onote" id="on-conflict"><b>UDP ${c.port}-${c.port + 1} is in use on this PC</b><div>Checking whether it is a GBAdhoc relay…</div></div>`;
+    if (c.checking) return `<div class="note info onote" id="on-conflict">${lamp('info')}<div><b>UDP ${c.port}-${c.port + 1} is in use on this PC</b><div class="tx">Checking whether it is a GBAdhoc relay…</div></div></div>`;
     if (!c.relay) return '';
     const p = c.port, fp = c.freePort;
     const where = c.addr && !/^127\./.test(c.addr) ? `${esc(c.addr)}:${p}` : `UDP ${p}`;
@@ -170,17 +205,15 @@
       : `Your router has no UPnP mapping of UDP ${p}: the internet invite works if you forwarded UDP ${p}-${p + 1} to this PC by hand.`;
     if (view && view.useExternal) {
       const inv = c.invite || '', lan = c.inviteLan || '';
-      return `<div class="note ok onote" id="on-conflict"><b>Using the GBAdhoc relay already running on this PC</b><div>It listens on ${where}. GBAdhoc XMB does not start, stop or watch it: its rooms and players are in that relay's own log. ${reach}</div></div>
-        <div class="sec codes"><h3>Tell your friend</h3><div class="coderow">
-          <div class="codebox"><div class="lbl">Invite code <span class="hint">no server</span></div><div class="big inv">${inv ? esc(inv) : '—'}</div>
-            <div class="sub">${inv ? `This PC's public address and port ${p}, plus a check character.${up.state === 'mapped' ? '' : ` Needs UDP ${p}-${p + 1} forwarded to this PC.`}` : 'No internet invite: no public address was found, or the router forwards this port to another device.'}</div>
-            <div class="acts">${inv ? `<button class="b sm primary" data-copy="${esc(inv)}">Copy</button>` : ''}</div>
-            ${lan ? `<div class="sub lan">For a PSP on this network: <span class="mono">${esc(lan)}</span> <button class="b sm" data-copy="${esc(lan)}">Copy</button></div>` : ''}</div>
-          <div class="codebox off"><div class="lbl">Room code</div><div class="big">—</div><div class="sub">That relay keeps its own rooms: the first PSP in with the invite code creates one and the second joins it.</div></div></div>
+      return `<div class="note ok onote" id="on-conflict">${lamp('ok')}<div><b>Using the GBAdhoc relay already running on this PC</b><div class="tx">It listens on ${where}. GBAdhoc XMB does not start, stop or watch it: its rooms and players are in that relay's own log. ${reach}</div></div></div>
+        <div class="sec codes"><h3>Tell your friend</h3>
+          ${inviteRow('internet', inv, inv ? `This PC's public address and port ${p}, plus a check character.${up.state === 'mapped' ? '' : ` Needs UDP ${p}-${p + 1} forwarded to this PC.`}` : 'No Internet invite: no public address was found, or the router forwards this port to another device.', 'xinet')}
+          ${lan ? inviteRow('lan', lan, 'Same house or Wi-Fi as this PC? Use this one: the Internet invite does not work from inside your own network.', 'xlan') : ''}
+          <div class="srow"><div class="t"><b>Room code</b><small class="p">None here: that relay keeps its own rooms. The first PSP in with an invite creates one and the second joins it. On the PSP the Code box takes more than four places: press → after the 4th letter to type more.</small></div></div>
           <div class="srow"><div class="t"><b>Or host here instead</b><small class="p">${fp ? `GBAdhoc XMB can host its own room on UDP ${fp}-${fp + 1} (the invite code then carries the port). The relay on ${p} keeps running.` : 'No free port pair nearby.'}</small></div>${fp ? `<button class="b sm" data-hostport="${fp}">Host on ${fp}</button>` : ''}<button class="b sm" data-unuse>Back</button></div></div>`;
     }
-    return `<div class="note info onote" id="on-conflict"><b>A GBAdhoc relay is already running on this PC</b><div>It answers on ${where}, so GBAdhoc XMB leaves it alone. Use it (PSPs join it with an invite code), or host this app's own room on the next free port.</div>
-      <div class="oacts"><button class="b sm primary" data-useext>Use it</button>${fp ? `<button class="b sm" data-hostport="${fp}">Host on UDP ${fp}-${fp + 1} instead</button>` : ''}<button class="b sm" data-unconflict>Dismiss</button></div></div>`;
+    return `<div class="note info onote" id="on-conflict">${lamp('warn')}<div><b>A GBAdhoc relay is already running on this PC</b><div class="tx">It answers on ${where}, so GBAdhoc XMB leaves it alone. Use it (PSPs join it with an invite), or host this app's own room on the next free port.</div>
+      <div class="oacts"><button class="b sm primary" data-useext>Use it</button>${fp ? `<button class="b sm" data-hostport="${fp}">Host on UDP ${fp}-${fp + 1} instead</button>` : ''}<button class="b sm" data-unconflict>Dismiss</button></div></div></div>`;
   }
 
   function logHTML(st) {
@@ -200,11 +233,11 @@
         <div id="on-live">${statusHTML(st, view)}</div>
         <div class="sec"><h3>Network check</h3><div id="on-checkres">${checkHTML(check, view.checking)}</div></div>
         <div class="sec"><h3>Settings</h3>
-          <div class="srow"><div class="t"><b>Port</b><small class="p">UDP, and the next one up for the address check. GBAdhoc's default is 27420; another port makes the invite code 11 characters (it has to carry the port)</small></div><input class="num" id="on-port" type="number" min="1024" max="65534" value="${esc(view.port || 27420)}" ${running ? 'disabled' : ''}></div>
-          <div class="srow"><div class="t"><b>Open the ports with UPnP</b><small class="p">Asks your router to forward them to this PC while you host, and removes them when you stop</small></div><span class="tog ${view.upnp !== false ? 'on' : ''}" id="on-upnp" ${running ? 'aria-disabled="true"' : ''}></span></div></div>
+          <div class="srow"><div class="t"><b>Port</b><small class="p">UDP, and the next one up for the address check. GBAdhoc's default is 27420; another port makes an invite 11 characters (it has to carry the port)</small></div><input class="num" id="on-port" type="number" min="1024" max="65534" value="${esc(view.port || 27420)}" ${running ? 'disabled' : ''}></div>
+          <div class="srow"><div class="t"><b>Open the ports with UPnP</b><small class="p">Asks your router to forward them to this PC while you host, and removes them when you stop</small></div><span class="tog ${view.upnp !== false ? 'on' : ''}" id="on-upnp" ${running ? 'aria-disabled="true"' : ''}></span></div>
           <div class="srow"><div class="t"><b>Host when GBAdhoc XMB starts</b><small class="p">Opens the room as soon as the app opens, with the settings above. Off by default.</small></div><span class="tog ${view.autoHost ? 'on' : ''}" id="on-auto"></span></div>
-          <div class="srow"><div class="t"><b>List the room in the directory</b><small class="p">Registers "this room code is at this PC" on ${esc(SHARED)} so a four-letter code works from anywhere. Off, only the invite code works. The directory stores the code and this PC's address while you host; no names, no game traffic. Default on (the owner may change it).</small></div><span class="tog ${view.directory !== false ? 'on' : ''}" id="on-dir" ${running ? 'aria-disabled="true"' : ''}></span></div>
-        <div class="sec"><div class="srow"><div class="t"><b>Trouble connecting?</b><small class="p">Hotspots, desyncs, routers, "Via host": the answers are in the FAQ.</small></div><button class="b sm" data-faq id="on-faq">Open the FAQ</button></div></div>
+          <div class="srow"><div class="t"><b>List the room in the directory</b><small class="p">Registers "this room code is at this PC" on ${esc(SHARED)} so a four-letter code works from anywhere. Off, only the invites work. The directory stores the code and this PC's address while you host; no names, no game traffic. Default on (the owner may change it).</small></div><span class="tog ${view.directory !== false ? 'on' : ''}" id="on-dir" ${running ? 'aria-disabled="true"' : ''}></span></div></div>
+        <div class="sec"><div class="srow"><div class="t"><b>Trouble connecting?</b><small class="p">Hotspots, desyncs, routers, "Via this PC": the answers are in the FAQ.</small></div><button class="b sm" data-faq id="on-faq">Open the FAQ</button></div></div>
         <div class="sec"><h3>Before you host</h3>
           <div class="srow"><div class="t"><b>No game files</b><small class="p" id="on-nofiles">${esc(NO_FILES)}</small></div></div>
           <div class="srow"><div class="t"><b>Your address</b><small class="p">A guest on the internet connects to this PC, so they see its public IP address (with the shared relay, nobody sees anyone's).</small></div></div>
@@ -218,5 +251,5 @@
   // the address the Copy button of the public row copies (kept out of the page until asked)
   function publicAddr(st) { const up = (st && st.upnp) || {}, rel = (st && st.relay) || {}; const pub = rel.state === 'ok' && rel.pub ? rel.pub : up.wan; return pub ? relayAddr(pub, st) : ''; }
 
-  root.ONLINE = { FAQ, describe, shareText, bestCode, publicAddr, html, statusHTML, logHTML, checkHTML, roomsHTML, codesHTML, conflictHTML, NO_FILES, SHARED };
+  root.ONLINE = { FAQ, describe, shareText, bestCode, publicAddr, html, statusHTML, parts, tiles, logHTML, checkHTML, roomsHTML, codesHTML, conflictHTML, NO_FILES, SHARED };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -14,9 +14,17 @@ body{font-family:var(--font);background:var(--ink-0);color:var(--fg);display:fle
 
 /* ---- window + theme tokens ---- */
 .win{width:1280px;height:800px;flex:0 0 auto;border-radius:10px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 30px 90px rgba(0,0,0,.7),0 0 0 1px rgba(255,255,255,.08);position:relative;
-  --bg:var(--d-bg);--bg-2:var(--d-bg-2);--bg-3:var(--d-bg-3);--panel:var(--d-panel);--card:var(--d-card);--text:var(--fg);--text-2:var(--fg-2);--text-3:var(--fg-3);--text-4:var(--fg-4);--bd:var(--line);--bd-2:var(--line-2);--hover:rgba(255,255,255,.06);--field:rgba(0,0,0,.3);--shadow:0 10px 30px rgba(0,0,0,.5);--logo:url(assets/logo-dark@2x.png);
+  --bg:var(--d-bg);--bg-2:var(--d-bg-2);--bg-3:var(--d-bg-3);--panel:var(--d-panel);--card:var(--d-card);--text:var(--fg);--text-2:var(--fg-2);--text-3:var(--fg-3);--text-4:var(--fg-4);--bd:var(--line);--bd-2:var(--line-2);--hover:rgba(255,255,255,.06);--field:rgba(0,0,0,.3);--shadow:0 10px 30px rgba(0,0,0,.5);--logo:var(--wm-dark);--strip-img:var(--strip);--psp:var(--psp-img);
+  --cbg:var(--card-bg);--cink:var(--card-ink);--cmoon:var(--card-moon);--rule-gba:var(--sys-gba);--rule-gb:var(--sys-gb);--rule-gbc:var(--sys-gbc);
   background:var(--bg);color:var(--text);font-size:13px;line-height:1.4}
-.win[data-theme=light]{--bg:var(--dl-bg);--bg-2:var(--dl-bg-2);--bg-3:var(--dl-bg-3);--panel:#ffffff;--card:#ffffff;--text:var(--dl-text);--text-2:var(--dl-text-2);--text-3:var(--dl-text-3);--text-4:var(--dl-text-4);--bd:var(--dl-line);--bd-2:var(--dl-line-2);--hover:var(--dl-hover);--sel:var(--dl-sel);--focus:var(--dl-focus);--accent-text:var(--dl-accent-text);--ok-text:var(--dl-ok-text);--bad-text:var(--dl-bad-text);--warn-text:var(--dl-warn-text);--info-text:var(--dl-info-text);--field:#fff;--shadow:0 10px 30px rgba(20,22,46,.14);--logo:url(assets/logo-light@2x.png)}
+/* the light window: every value a theme's light form needs is one of its --dl-* tokens (brand.css) */
+.win[data-theme=light]{--bg:var(--dl-bg);--bg-2:var(--dl-bg-2);--bg-3:var(--dl-bg-3);--panel:var(--dl-panel);--card:var(--dl-card);--text:var(--dl-text);--text-2:var(--dl-text-2);--text-3:var(--dl-text-3);--text-4:var(--dl-text-4);--bd:var(--dl-line);--bd-2:var(--dl-line-2);--hover:var(--dl-hover);--sel:var(--dl-sel);--focus:var(--dl-focus);
+  --accent:var(--dl-accent);--accent-ink:var(--dl-accent-ink);--accent-hover:var(--dl-accent-hover);--accent-text:var(--dl-accent-text);--accent-soft:var(--dl-accent-soft);--accent-glow:var(--dl-accent-glow);
+  --ok:var(--dl-ok);--warn:var(--dl-warn);--bad:var(--dl-bad);--ok-text:var(--dl-ok-text);--bad-text:var(--dl-bad-text);--warn-text:var(--dl-warn-text);--info-text:var(--dl-info-text);
+  --ok-soft:var(--dl-ok-bg);--ok-line:var(--dl-ok-line);--warn-soft:var(--dl-warn-bg);--warn-line:var(--dl-warn-line);--bad-soft:var(--dl-bad-bg);--bad-line:var(--dl-bad-line);--info-soft:var(--dl-info-bg);--info-line:var(--dl-info-line);
+  --label:var(--dl-label);--moon:var(--dl-moon);--scrim:var(--dl-scrim);--strip-img:var(--dl-strip);--psp:var(--dl-psp-img);
+  --cbg:var(--dl-card-bg);--cink:var(--dl-card-ink);--cmoon:var(--dl-card-moon);--rule-gba:var(--dl-sys-gba);--rule-gb:var(--dl-sys-gb);--rule-gbc:var(--dl-sys-gbc);
+  --field:var(--dl-field);--shadow:var(--dl-shadow);--logo:var(--wm-light)}
 .titlebar{height:38px;display:flex;align-items:center;padding:0 0 0 14px;gap:10px;background:var(--bg-2);border-bottom:1px solid var(--bd);-webkit-app-region:drag;flex:0 0 auto}
 .titlebar .ico{width:18px;height:18px;border-radius:4px;background:var(--accent);position:relative}
 .titlebar .ico::after{content:"";position:absolute;inset:4px;border-radius:2px;background:var(--bg)}
@@ -35,7 +43,8 @@ body{font-family:var(--font);background:var(--ink-0);color:var(--fg);display:fle
 /* ---- side rail ---- */
 .rail{width:232px;flex:0 0 auto;background:var(--panel);border-right:1px solid var(--bd);display:flex;flex-direction:column;padding:14px 12px;box-sizing:border-box;gap:14px}
 .rail .logo{display:flex;align-items:center;gap:8px;padding:2px 6px}
-.rail .logo i{display:block;width:118px;height:42px;background:var(--logo) center/contain no-repeat}
+/* the real wordmark SVG (440x160), its empty margin cropped to the 364x107 mark; never redrawn */
+.rail .logo i{display:block;width:118px;height:34.7px;flex:0 0 auto;background:var(--logo) -12.32px -12.32px/142.64px auto no-repeat}
 .rail .logo .xmb{font-weight:800;font-size:12px;letter-spacing:.14em;padding:3px 7px;border-radius:5px;background:var(--accent);color:var(--accent-ink)}
 .dev{border:1px solid var(--bd);border-radius:10px;padding:10px 12px;background:var(--bg-2);display:flex;flex-direction:column;gap:6px}
 .dev .h{display:flex;align-items:center;gap:8px;font-weight:700;font-size:12.5px}
@@ -52,13 +61,8 @@ body{font-family:var(--font);background:var(--ink-0);color:var(--fg);display:fle
 .nav a{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;color:var(--text-2);font-weight:600;font-size:13px;cursor:pointer;text-decoration:none;transition:background .15s}
 .nav a:hover{background:var(--hover)}
 .nav a.on{background:var(--sel);color:var(--text)}
-.nav a i{width:18px;height:18px;border-radius:5px;display:inline-block;flex:0 0 auto;background:var(--text-4)}
-.nav a.on i{background:var(--accent)}
-.nav a i.lib{clip-path:polygon(0 15%,45% 15%,45% 100%,0 100%,0 15%,55% 15%,55% 0,100% 0,100% 100%,55% 100%)}
-.nav a i.xmbi{clip-path:polygon(15% 0,85% 0,100% 100%,0 100%)}
-.nav a i.attn{clip-path:polygon(50% 0,100% 100%,0 100%)}
-.nav a i.art{border-radius:50%}
-.nav a i.set{clip-path:polygon(50% 0,80% 10%,100% 40%,95% 75%,65% 100%,35% 100%,5% 75%,0 40%,20% 10%)}
+.nav a svg{width:18px;height:18px;flex:0 0 auto;fill:none;stroke:var(--text-4);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.nav a.on svg{stroke:var(--accent)}
 .nav a .n{margin-left:auto;font-size:11px;font-weight:700;color:var(--text-3);background:var(--hover);padding:1px 7px;border-radius:9px}
 .nav a.on .n{background:var(--accent);color:var(--accent-ink)}
 .rail .foot{margin-top:auto;display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--text-3)}
@@ -123,8 +127,7 @@ body{font-family:var(--font);background:var(--ink-0);color:var(--fg);display:fle
 .empty .arcwrap{display:flex;justify-content:center;margin-bottom:14px}
 
 /* ---- inspector ---- */
-.insp{width:400px;flex:0 0 auto;border-left:1px solid var(--bd);background:var(--panel);display:flex;flex-direction:column;overflow:hidden;animation:slidein .25s cubic-bezier(.2,.7,.2,1)}
-@keyframes slidein{from{transform:translateX(24px)}to{transform:none}}
+.insp{width:400px;flex:0 0 auto;border-left:1px solid var(--bd);background:var(--panel);display:flex;flex-direction:column;overflow:hidden}
 .insp .sc{flex:1;min-height:0;overflow:auto;padding:16px 18px 18px;display:flex;flex-direction:column;gap:14px}
 .insp .sc>*{flex:0 0 auto}
 .insp .hd{display:flex;align-items:flex-start;gap:10px}
@@ -176,8 +179,9 @@ body{font-family:var(--font);background:var(--ink-0);color:var(--fg);display:fle
 .ini{background:var(--field);border:1px solid var(--bd);border-radius:8px;padding:8px 10px;font-family:var(--mono);font-size:11px;color:var(--text-2);white-space:pre;overflow:auto}
 
 /* ---- queue drawer ---- */
-.drawer{position:absolute;left:232px;right:0;bottom:26px;height:0;background:var(--panel);border-top:1px solid var(--bd-2);box-shadow:0 -10px 40px rgba(0,0,0,.35);transition:height .3s cubic-bezier(.2,.7,.2,1);overflow:hidden;z-index:4;display:flex;flex-direction:column}
-.drawer.open{height:300px}
+/* the sheet slides on transform only (no layout while it moves) and takes no clicks while shut */
+.drawer{position:absolute;left:232px;right:0;bottom:26px;height:300px;background:var(--panel);border-top:1px solid var(--bd-2);box-shadow:0 -10px 40px rgba(0,0,0,.35);transform:translateY(calc(100% + 40px));visibility:hidden;transition:transform .28s var(--ease),visibility 0s .28s;overflow:hidden;z-index:4;display:flex;flex-direction:column}
+.drawer.open{transform:none;visibility:visible;transition:transform .28s var(--ease),visibility 0s}
 .drawer .dh{display:flex;align-items:center;gap:12px;padding:12px 20px;border-bottom:1px solid var(--bd)}
 .drawer .dh h3{margin:0;font-size:14px;font-weight:800}
 .drawer .dh .sub{font-size:12px;color:var(--text-3)}
@@ -195,10 +199,16 @@ body{font-family:var(--font);background:var(--ink-0);color:var(--fg);display:fle
 @keyframes spin{to{transform:rotate(360deg)}}
 
 /* ---- dialogs / toasts ---- */
-.ovl{position:absolute;inset:0;background:rgba(5,6,15,.55);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;z-index:9}
-.dlg{width:460px;background:var(--panel);border-radius:12px;box-shadow:0 30px 80px rgba(0,0,0,.6),0 0 0 1px var(--bd-2);padding:18px 20px;position:relative;overflow:hidden;animation:pop .25s cubic-bezier(.2,.7,.2,1)}
+/* dialogs fade and scale in, always centred; going out they take no clicks (input is never held) */
+.ovl{position:absolute;inset:0;background:var(--scrim);display:flex;align-items:center;justify-content:center;z-index:9;animation:ovl-in .2s var(--ease) both}
+.dlg{width:460px;background:var(--panel);border-radius:12px;box-shadow:0 30px 80px rgba(0,0,0,.6),0 0 0 1px var(--bd-2);padding:18px 20px;position:relative;overflow:hidden;animation:pop .24s var(--ease) both}
 .dlg::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:var(--accent)}
-@keyframes pop{from{transform:translateY(10px) scale(.98)}to{transform:none}}
+.ovl.out{animation:ovl-out .16s var(--ease) both;pointer-events:none}
+.ovl.out .dlg{animation:pop-out .16s var(--ease) both}
+@keyframes ovl-in{from{opacity:0}to{opacity:1}}
+@keyframes ovl-out{to{opacity:0}}
+@keyframes pop{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}
+@keyframes pop-out{to{opacity:0;transform:scale(.98)}}
 .dlg h3{margin:0 0 4px;font-size:16px;font-weight:800}
 .dlg .sub{font-size:12px;color:var(--text-3);font-family:var(--mono);margin-bottom:10px}
 .dlg .bd{font-size:13px;color:var(--text-2);line-height:1.5}

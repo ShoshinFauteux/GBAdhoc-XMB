@@ -11,7 +11,7 @@ work by other people, each under its own licence.
 | **Inter** (variable), The Inter Project Authors | `psp/fonts/InterVariable.ttf`, `desktop/ui/fonts/Inter-latin.woff2` | SIL Open Font License 1.1 (`LICENSES/OFL-1.1.txt`) | PSP app (baked into `psp/gen/xmb_fonts.h`), desktop UI |
 | **Shippori Mincho** ExtraBold, The Shippori Mincho Project Authors (a subset: the Latin letters the app sets, cut from the upstream font by `psp/tools/bake_fonts.py --subset`) | `psp/fonts/ShipporiMincho-ExtraBold-latin.ttf` | SIL Open Font License 1.1 (`LICENSES/OFL-1.1.txt`) | PSP app (baked into `psp/gen/xmb_fonts.h`): names in the Woodblock themes, titles on the icons it writes |
 | **JetBrains Mono** 500, The JetBrains Mono Project Authors | `desktop/ui/fonts/JetBrainsMono-500-latin.woff2` | SIL Open Font License 1.1 (`LICENSES/OFL-1.1.txt`) | desktop UI |
-
+| **Shippori Mincho** 700 and 800, The Shippori Mincho Project Authors | `desktop/ui/fonts/ShipporiMincho-700-latin.woff2`, `ShipporiMincho-800-latin.woff2` (Latin subsets) | SIL Open Font License 1.1 (`LICENSES/OFL-1.1.txt`) | desktop UI: the Woodblock theme's names and the titles on the icons it draws |
 | **WebView2.h**, Microsoft.Web.WebView2 1.0.2903.40, Microsoft Corporation | `desktop/third_party/webview2/` | BSD-style (`desktop/third_party/webview2/LICENSE.txt`, also `LICENSES/WebView2-BSD.txt`) | desktop app; header only, the WebView2 runtime is part of Windows |
 | **GBR1 relay core** and its test client and tests, from [GBAdhoc](https://github.com/ShoshinFauteux/GBAdhoc) (`cb6eb47f`), by the same author | `shared/relay/` (see its `README.md`) | GPL-2.0-or-later, as this repository | Windows app: the Online tab's relay; tests |
 | **Root CA certificates**: ISRG Root X1 and X2, USERTrust ECC and RSA, DigiCert Global Root G2 | `psp/net_ca.h` | Public certificates, redistributed as in every CA bundle | PSP app: checking the TLS servers it fetches from |
@@ -75,4 +75,4 @@ ROMs and drawn placeholder art.
 
 | Component | Licence | Used for |
 |---|---|---|
-| **"Sony PSP" 3D model** by [Ilya Ostrovsky](https://sketchfab.com/strov) ([source](https://sketchfab.com/3d-models/sony-psp-dca89d10ec304d0cab76837750df7761)) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) | the README hero image (`docs/img/hero.png`) and the Windows app's "Connect your PSP" picture (`desktop/ui/assets/psp@2x.png`), both rendered with the app's screen on it. The model itself is not in this repository. |
+| **"Sony PSP" 3D model** by [Ilya Ostrovsky](https://sketchfab.com/strov) ([source](https://sketchfab.com/3d-models/sony-psp-dca89d10ec304d0cab76837750df7761)) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) | the README hero image (`docs/img/hero.png`) and the Windows app's "Connect your PSP" picture (`desktop/ui/assets/psp-paper@2x.png` and `psp-night@2x.png`), both rendered with the app's screen on it. The model itself is not in this repository. |

@@ -4,6 +4,12 @@ Copyright (c) 2016-present The Inter Project Authors (https://github.com/rsms/in
 JetBrains Mono is licensed under the SIL Open Font License, Version 1.1.
 Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
 
-Both fonts here are the Latin subsets Google Fonts serves (Inter variable
-400-800, JetBrains Mono 500).  They are embedded in GBAdhoc-XMB.exe with the
-UI.  Full licence text: ../../../LICENSES/OFL-1.1.txt
+Shippori Mincho is licensed under the SIL Open Font License, Version 1.1.
+Copyright 2021 The Shippori Mincho Project Authors (https://github.com/fontdasu/ShipporiMincho)
+
+Inter and JetBrains Mono here are the Latin subsets Google Fonts serves (Inter
+variable 400-800, JetBrains Mono 500).  Shippori Mincho is a Latin subset made
+from the project's Bold (700) and ExtraBold (800) with fontTools: ASCII and the
+punctuation the UI uses, 117 glyphs each; the faces and their names are not
+changed.  All are embedded in GBAdhoc-XMB.exe with the UI.
+Full licence text: ../../../LICENSES/OFL-1.1.txt

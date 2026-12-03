@@ -10,8 +10,10 @@
     stretch: 'Box art widened 1.3× so less is cropped, kept on its title band.',
     fit: 'Box art fitted on a transparent icon; the XMB shows at the sides.'
   };
-  // composed icons arrive after the first paint: draw again with the real pixels
-  X.onComposed = () => { if (typeof render === 'function' && !document.querySelector('.ovl')) render(); };
+  // composed icons arrive after the first paint: each card takes its own (fading in), and the
+  // open game's panel redraws the preview it was still waiting for. Never the whole page.
+  X.onIcon = (g) => { const c = lib && lib.cards.get(g.id); if (c) updateCard(g, c); };
+  X.onComposed = () => { refreshPending(); };
   const H = window.HOST;
   const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
   const $ = (id) => document.getElementById(id);
@@ -21,10 +23,44 @@
   let onSt = null, onCheck = null, onTimer = null; // the Online tab (below)
   let hello = null, netInfo = null, cacheInfo = null, cardDirs = [], queueState = null, lastDevice = null;
 
+  // ---------- motion ----------
+  // One easing curve (--ease), 180 to 280 ms. Changing section, opening a game and dark <-> light
+  // go through the View Transitions API (WebView2 has it); without it the new content fades and
+  // slides in on its own. Nothing waits for an animation: the change is made at once, the
+  // overlay takes no pointer events (app.css), and a new change simply ends the one running.
+  //   page   another section            fade   the same section, other content
+  //   insp   a game opens or closes     swap   another game in the open panel
+  //   theme  dark <-> light, or another theme
+  const root = document.documentElement;
+  const calmMQ = window.matchMedia('(prefers-reduced-motion: reduce)');
+  if (/[?&]motion=off/.test(location.search)) root.dataset.motion = 'off';
+  const calm = () => calmMQ.matches || root.dataset.motion === 'off';
+  const anyDialog = () => win.querySelector('.ovl:not(.out)');
+  let vtSeq = 0;   // (state is changed by the caller at once; `change` only redraws)
+  // Returns a promise that is done once `change` has run (at once, or a frame later inside a
+  // view transition): code that must see the new page waits for it.
+  function transit(kind, change) {
+    if (calm() || anyDialog() || document.hidden) { change(); return Promise.resolve(); }
+    if (!document.startViewTransition) {
+      change();
+      const m = $('main'); m.classList.remove('vt-fallback'); void m.offsetWidth; m.classList.add('vt-fallback');
+      return Promise.resolve();
+    }
+    const seq = ++vtSeq; root.dataset.vt = kind;
+    X.composeHold(340);   // no icon is composed while the page is in motion
+    let t, ran = false;
+    const once = () => { if (!ran) { ran = true; change(); } };
+    try { t = document.startViewTransition(once); } catch (e) { delete root.dataset.vt; once(); return Promise.resolve(); }
+    t.ready.catch(() => {});
+    t.finished.catch(() => {}).then(() => { if (seq === vtSeq) delete root.dataset.vt; });
+    return t.updateCallbackDone.catch((e) => { console.error(e); }).then(once);
+  }
+
   // ---------- window size: a big (maximised) window zooms the UI a little, then reflows ----------
   // 1.0 up to 1480x920 CSS px, then with the smaller of the two ratios, in 5 % steps, at most
   // 1.3 (a 2560x1440 monitor at 100 %). Windows' own scaling (125 %, 150 %) is already in the
   // CSS px, so a scaled monitor zooms less. The window's size is set in zoomed px so it fills.
+  let started = false;   // (set once the page's own state below exists: fitWindow runs before it)
   function fitWindow() {
     const w = window.innerWidth, h = window.innerHeight;
     const z = Math.min(1.3, Math.max(1, Math.floor(Math.min(w / 1480, h / 920) * 20) / 20));
@@ -32,9 +68,19 @@
     win.style.width = z === 1 ? '' : (w / z) + 'px';
     win.style.height = z === 1 ? '' : (h / z) + 'px';
     win.dataset.zoom = String(z);
+    // one device pixel in CSS px, for pictures that must never be drawn above their own size
+    const dpr = window.devicePixelRatio || 1;
+    win.style.setProperty('--dev-px', (1 / (z * dpr)).toFixed(5));
+    // the scale a card's icon is composed at: the widest a card's picture gets in this window
+    // (beside the open panel, or without it), in device pixels, over the icon's 144
+    const tile = (gw) => { const cols = Math.max(1, Math.floor((gw + 14) / 230)); return (gw - 14 * (cols - 1)) / cols; };
+    const full = w / z - 236 - 52, side = full - 372;
+    const k = Math.min(6, Math.max(2, Math.ceil(Math.max(tile(full), side > 216 ? tile(side) : 0) * z * dpr / 144 - 0.02)));
+    if (k !== X.iconScale) { X.iconScale = k; if (started && lib) render(); }
   }
   fitWindow();
-  window.addEventListener('resize', fitWindow);
+  let fitTimer = 0;
+  window.addEventListener('resize', () => { clearTimeout(fitTimer); fitTimer = setTimeout(fitWindow, 120); });
 
   // ---------- banners ----------
   function banners() {
@@ -75,25 +121,46 @@
     $('dev').className = 'dev' + (connected() ? '' : ' off');
     const others = X.devices.filter(d => d.psp || d.install);
     const pick = others.length > 1 ? `<div class="pick">${others.map(d => `<span class="${X.sameDevice(d, s) ? 'on' : ''}" data-dev="${esc(d.id)}" title="${esc((d.product || '') + (d.installTitle ? ' · ' + d.installTitle : ' · no GBAdhoc') + (X.sameDevice(d, s) ? ' · shown now' : ' · click to work on this one'))}">${esc(d.letter || d.id)} ${d.kind === 'ef0' ? 'internal' : 'stick'}</span>`).join('')}</div>` : '';
-    $('dev').innerHTML = connected()
+    const devHTML = connected()
       ? `<div class="h"><i></i>${esc(s.model)} on ${esc(X.where())}</div><div class="l">${esc(s.label)} · ${s.installTitle ? esc(s.installTitle) : 'no GBAdhoc'}</div><div class="meter"><b class="${free * 1024 < X.ENTRY_KB ? 'full' : ''}" style="width:${s.totalMB ? Math.min(100, used / s.totalMB * 100) : 0}%"></b></div><div class="f ${free * 1024 < X.ENTRY_KB ? 'bad' : ''}"><span>${X.fmtMB(free)} free</span><span>${X.fmtMB(s.totalMB)}</span></div>${pick}`
-      : `<div class="h"><i></i>No PSP</div><div class="l">Waiting for a PSP in USB mode…</div>${lastDevice ? `<div class="f"><span>Last seen: ${esc(lastDevice.where)}, ${esc(lastDevice.model)}</span></div>` : ''}`;
-    $('dev').querySelectorAll('[data-dev]').forEach(sp => sp.addEventListener('click', () => {
-      const d = X.devices.find(x => x.id === sp.dataset.dev);
-      if (!d || X.sameDevice(d, s) || running) { if (running) toast('The queue is writing to the PSP shown; switch when it is done', 'warn'); return; }
-      prefs.device = d.id; prefs.deviceUid = d.uid || ''; X.storage.id = ''; X.storage.uid = ''; X.savePrefs(); scan();
-    }));
+      : `<div class="h"><i></i>${lastDevice ? 'No PSP' : 'No PSP yet'}</div><div class="l">Waiting for a PSP in USB mode…</div>${lastDevice ? `<div class="f"><span>Last seen: ${esc(lastDevice.where)}, ${esc(lastDevice.model)}</span></div>` : ''}`;
+    const dev = $('dev');
+    if (dev.dataset.h !== devHTML) {
+      dev.innerHTML = devHTML; dev.dataset.h = devHTML;
+      dev.querySelectorAll('[data-dev]').forEach(sp => sp.addEventListener('click', () => {
+        const d = X.devices.find(x => x.id === sp.dataset.dev);
+        if (!d || X.sameDevice(d, s) || running) { if (running) toast('The queue is writing to the PSP shown; switch when it is done', 'warn'); return; }
+        prefs.device = d.id; prefs.deviceUid = d.uid || ''; X.storage.id = ''; X.storage.uid = ''; X.savePrefs(); scan();
+      }));
+    }
     const attnKeys = ['unknown', 'moved', 'noart', 'missing'];
     const counts = { lib: X.games.filter(g => !g.orphan).length, xmb: X.games.filter(g => g.entry).length, attn: X.games.filter(g => attnKeys.includes(X.status(g).key)).length };
-    $('nav').innerHTML = `<div class="cap">Games</div>
-      <a data-v="lib" class="${ui.view === 'lib' ? 'on' : ''}"><i class="lib"></i>Library<span class="n">${counts.lib}</span></a>
-      <a data-v="xmb" class="${ui.view === 'xmb' ? 'on' : ''}"><i class="xmbi"></i>In the XMB<span class="n">${counts.xmb}</span></a>
-      <a data-v="attn" class="${ui.view === 'attn' ? 'on' : ''}"><i class="attn"></i>Needs attention<span class="n">${counts.attn}</span></a>
-      <div class="cap">App</div>
-      <a data-v="art" class="${ui.view === 'art' ? 'on' : ''}"><i class="art"></i>Art sources</a>
-      <a data-v="online" class="${ui.view === 'online' ? 'on' : ''}" id="nav-online"><i class="onl"></i>Online${onSt && onSt.running ? '<span class="n live">Live</span>' : ''}</a>
-      <a data-v="settings" class="${ui.view === 'settings' ? 'on' : ''}"><i class="set"></i>Settings</a>`;
-    $('nav').querySelectorAll('a').forEach(a => a.addEventListener('click', () => { ui.view = a.dataset.v; ui.filter = 'all'; render(); if (ui.view === 'art') refreshNet(); if (ui.view === 'settings') refreshSettings(); if (ui.view === 'online') pollOnline(); }));
+    const nav = $('nav');
+    if (!nav.firstChild) {
+      const item = (v, label, n) => `<a data-v="${v}"${v === 'online' ? ' id="nav-online"' : ''}>${NAV_ICON[v]}${label}${n ? `<span class="n" data-n="${v}"></span>` : ''}</a>`;
+      nav.innerHTML = `<div class="cap">Games</div>${item('lib', 'Library', 1)}${item('xmb', 'In the XMB', 1)}${item('attn', 'Needs attention', 1)}<div class="cap">App</div>${item('art', 'Art sources')}${item('online', 'Online')}${item('settings', 'Settings')}`;
+      nav.addEventListener('click', (e) => { const a = e.target.closest('a[data-v]'); if (a) go(a.dataset.v); });
+    }
+    nav.querySelectorAll('a[data-v]').forEach(a => {
+      a.classList.toggle('on', a.dataset.v === ui.view);
+      const n = a.querySelector('[data-n]'); if (n && n.textContent !== String(counts[n.dataset.n])) n.textContent = counts[n.dataset.n];
+    });
+    const on = $('nav-online'), live = on.querySelector('.live'), hosting = !!(onSt && onSt.running);
+    if (hosting && !live) on.insertAdjacentHTML('beforeend', '<span class="n live">Live</span>'); else if (!hosting && live) live.remove();
+  }
+  const NAV_ICON = {
+    lib: '<svg viewBox="0 0 18 18"><rect x="2.5" y="2.5" width="5.5" height="5.5" rx="1"/><rect x="10" y="2.5" width="5.5" height="5.5" rx="1"/><rect x="2.5" y="10" width="5.5" height="5.5" rx="1"/><rect x="10" y="10" width="5.5" height="5.5" rx="1"/></svg>',
+    xmb: '<svg viewBox="0 0 18 18"><rect x="2.5" y="3.5" width="13" height="11" rx="2"/><path d="M6 9.2l2.1 2.1L12 7.2"/></svg>',
+    attn: '<svg viewBox="0 0 18 18"><path d="M9 2.8l6.6 11.6H2.4z"/><path d="M9 7.4v3.2M9 12.4v.2"/></svg>',
+    art: '<svg viewBox="0 0 18 18"><rect x="2.5" y="3.5" width="13" height="11" rx="2"/><circle cx="6.4" cy="7.2" r="1.2"/><path d="M3 13l4-3.6 2.6 2.2 2.4-2 3 2.8"/></svg>',
+    online: '<svg viewBox="0 0 18 18"><circle cx="9" cy="9" r="6.5"/><path d="M2.5 9h13M9 2.5c2.2 2 2.2 11 0 13M9 2.5c-2.2 2-2.2 11 0 13"/></svg>',
+    settings: '<svg viewBox="0 0 18 18"><path d="M3 5.5h7M13.5 5.5H15M3 12.5h1.5M8 12.5h7"/><circle cx="11.7" cy="5.5" r="1.8"/><circle cx="6.2" cy="12.5" r="1.8"/></svg>'
+  };
+  // another section: never a hard cut
+  function go(v) {
+    if (v === ui.view) { if (ui.filter !== 'all') { ui.filter = 'all'; render(); } return; }
+    ui.view = v; ui.filter = 'all'; transit('page', render);
+    if (v === 'art') refreshNet(); if (v === 'settings') refreshSettings(); if (v === 'online') pollOnline();
   }
 
   // ---------- main ----------
@@ -107,33 +174,26 @@
     const fs = FILTERS[ui.view] || FILTERS.lib; const f = fs.find(x => x[0] === ui.filter) || fs[0];
     return X.games.filter(f[2]).filter(g => !ui.q || (X.state[g.id].title + ' ' + g.file).toLowerCase().includes(ui.q.toLowerCase()));
   }
+  const isLib = () => ui.view === 'lib' || ui.view === 'xmb' || ui.view === 'attn';
   function render() {
     banners(); renderRail(); statusbar();
     document.body.classList.toggle('light', win.dataset.theme === 'light');
     const m = $('main');
     m.classList.toggle('paged', ui.view === 'online' || (!ui.scanning && (ui.view === 'settings' || ui.view === 'art')));
+    if (ui.view === 'online' || ui.scanning || !isLib() || (!connected() && !X.games.length)) lib = null;
+    // the print along the foot of the window shows in the main area only on Connect your PSP
+    win.classList.toggle('sky', ui.view !== 'online' && !ui.scanning && isLib() && !connected() && !X.games.length);
     if (ui.view === 'online') return renderOnline(m);
-    if (ui.scanning) { m.innerHTML = `<div class="scanning"><div class="arc"><i></i><i></i><i></i><i></i><i></i></div><div>${esc(ui.scanMsg || 'Scanning the Memory Stick…')}</div><div class="f">${esc(ui.scanFile || '')}</div><div class="pb"><b style="width:${ui.scanP}%"></b></div></div>`; return; }
+    if (ui.scanning) return renderScanning(m);
     if (ui.view === 'settings') return renderSettings(m);
     if (ui.view === 'art') return renderArt(m);
     if (!connected() && !X.games.length) return renderWaiting(m);
-    const titles = { lib: 'Library', xmb: 'In the XMB', attn: 'Needs attention' };
-    const fs = FILTERS[ui.view]; const list = visible(); const nsel = ui.sel.size;
-    m.innerHTML = `<div class="tools"><h1>${titles[ui.view]}</h1>
-      <label class="search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="q" placeholder="Search titles and files" value="${esc(ui.q)}"></label>
-      <div class="chips">${fs.map(f => `<span class="${ui.filter === f[0] ? 'on' : ''}" data-f="${f[0]}">${f[1]}<i>${X.games.filter(f[2]).length}</i></span>`).join('')}</div><span class="grow"></span>
-      <button class="b" id="getall" ${!connected() || X.scenario.offline || running ? 'disabled' : ''}>${nsel ? 'Get art · ' + nsel : 'Get all art'}</button>
-      <button class="b primary" id="makeall" ${!canWrite() || running ? 'disabled' : ''}>${nsel ? 'Make ' + nsel + ' entries' : 'Make all entries'}</button></div>
-      <div class="content"><div class="grid-wrap">${list.length ? `<div class="grid">${list.map(cardHTML).join('')}</div>` : emptyHTML()}</div><div id="insp"></div></div>`;
-    m.querySelector('#q').addEventListener('input', e => { ui.q = e.target.value; render(); const q = $('q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); });
-    m.querySelectorAll('.chips span').forEach(c => c.addEventListener('click', () => { ui.filter = c.dataset.f; render(); }));
-    m.querySelectorAll('.card').forEach(c => {
-      c.addEventListener('click', (e) => { const id = c.dataset.id; if (e.target.closest('.chk')) { ui.sel.has(id) ? ui.sel.delete(id) : ui.sel.add(id); render(); return; } ui.open = ui.open === id ? null : id; render(); });
-    });
-    const es = m.querySelector('.empty [data-act=settings]'); if (es) es.addEventListener('click', () => { ui.view = 'settings'; render(); refreshSettings(); });
-    m.querySelector('#getall').addEventListener('click', () => batch('art'));
-    m.querySelector('#makeall').addEventListener('click', () => batch('make'));
-    renderInspector();
+    renderLibrary(m);
+  }
+  // the scanning screen is updated in place, so the loader never starts over
+  function renderScanning(m) {
+    if (!m.querySelector(':scope > .scanning')) m.innerHTML = '<div class="scanning"><div class="arc"><i></i><i></i><i></i><i></i><i></i></div><div id="sc-msg"></div><div class="f" id="sc-file"></div><div class="pb"><b id="sc-bar"></b></div></div>';
+    $('sc-msg').textContent = ui.scanMsg || 'Scanning the Memory Stick…'; $('sc-file').textContent = ui.scanFile || ''; $('sc-bar').style.width = ui.scanP + '%';
   }
   function emptyHTML() {
     if (ui.q) return `<div class="empty"><h3>Nothing here</h3>No game matches "${esc(ui.q)}".</div>`;
@@ -141,21 +201,197 @@
     return `<div class="empty"><h3>Nothing here</h3>No games match this filter.</div>`;
   }
   function renderWaiting(m) {
-    m.innerHTML = `<div class="waiting"><img class="psp" src="assets/psp@2x.png" width="380" height="228" alt="A PSP showing GBAdhoc XMB's library"><h2>Connect your PSP</h2><p>GBAdhoc XMB finds the PSP by itself, whichever drive letter Windows gives it, on a PSP-1000, 2000, 3000 or a PSP Go.</p>
+    if (m.querySelector(':scope > .waiting')) return;
+    m.innerHTML = `<div class="waiting"><i class="moon"></i><div class="psp" role="img" aria-label="A PSP showing GBAdhoc XMB's library"></div><h2>Connect your PSP</h2><p>GBAdhoc XMB finds the PSP by itself, whichever drive letter Windows gives it, on a PSP-1000, 2000, 3000 or a PSP Go.</p>
       <ol><li><b>1</b>Connect the PSP to this PC with a USB cable.</li><li><b>2</b>On the PSP, open Settings › USB connection.</li><li><b>3</b>Your games appear here.</li></ol></div>`;
   }
-  function cardHTML(g) {
+
+  // ---------- the library: tools, the Home banner, the grid ----------
+  // Built once per visit and then updated in place: a card is made once for a game and reused
+  // (filters and search only hide and show them), so the list keeps its scroll position, art is
+  // never decoded twice, and typing, polling or a finished icon never rebuilds the page. One
+  // ring element glides from card to card. Nothing listens to the wheel: scrolling is the
+  // browser's own, and icons are not composed while it moves (X.composeHold).
+  let lib = null, firstGrid = true, followTimer = 0;
+  const TITLES = { lib: 'Library', xmb: 'In the XMB', attn: 'Needs attention' };
+  const NUM = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen', 'Twenty'];
+  const num = (n, lower) => { const w = n <= 20 ? NUM[n] : String(n); return lower ? w.toLowerCase() : w; };
+  // Home: what is on the PSP, in a sentence (Woodblock shows it over the print; app.css hides it elsewhere)
+  function bannerHTML() {
+    if (ui.view !== 'lib' || ui.filter !== 'all' || ui.q || ui.open || !connected()) return '';
+    const real = X.games.filter(g => !g.orphan); if (!real.length) return '';
+    const inx = real.filter(g => g.entry).length, left = real.length - inx;
+    const noart = real.filter(g => X.status(g).key === 'noart').length, unk = real.filter(g => X.status(g).key === 'unknown').length;
+    const h = `${num(real.length)} ${real.length === 1 ? 'game' : 'games'}, ${inx === 0 ? 'none in the XMB yet' : inx === real.length ? 'all in the XMB' : num(inx, true) + ' already in the XMB'}.`;
+    const p = [];
+    if (left) p.push(`${num(left)} more ${left === 1 ? 'is' : 'are'} ready to make.`); else p.push('Every game on this PSP has its own place in the XMB.');
+    if (noart) p.push(`${num(noart)} ${noart === 1 ? 'has' : 'have'} no art yet and will get a title card.`);
+    if (unk) p.push(`${num(unk)} ${unk === 1 ? 'was' : 'were'} not recognised.`);
+    return `<div class="hbanner"><i class="moon"></i><i class="wstrip"></i><span class="eyebrow">${esc(X.storage.model)} · connected over USB</span><h2>${h}</h2><p>${p.join(' ')}</p></div>`;
+  }
+  function metaHTML(g) {
     const st = X.status(g), s = X.state[g.id];
     const meta = g.orphan ? `${g.system} · entry ${esc(g.entry.folder)}` : `${g.system} · ${esc(g.folder)} · ${g.size >= 1 ? Math.round(g.size * 10) / 10 + ' MB' : Math.max(1, Math.round(g.size * 1024)) + ' KB'}`;
-    return `<div class="card ${ui.open === g.id ? 'on' : ''} ${ui.sel.has(g.id) ? 'sel' : ''}" data-id="${g.id}">
-      <div class="tile">${X.iconHTML(g)}<span class="chk">${ui.sel.has(g.id) ? '✓' : ''}</span></div>
-      <div class="meta"><h3>${esc(s.title)}</h3><div class="f">${meta}</div>
-      <div class="s"><span class="sys">${g.system}</span>${g.orphan ? '<span class="no">ROM not on the stick</span>' : g.recognised ? `${g.save ? '<span class="ok">Save</span>' : '<span>No save</span>'}` : '<span class="no">No No-Intro match</span>'}<span class="badge ${st.tone}">${esc(st.label)}</span></div></div></div>`;
+    return `<h3>${esc(s.title)}</h3><div class="f">${meta}</div>
+      <div class="s"><span class="sys">${g.system}</span>${g.orphan ? '<span class="no">ROM not on the stick</span>' : g.recognised ? `${g.save ? '<span class="ok">Save</span>' : '<span>No save</span>'}` : '<span class="no">No No-Intro match</span>'}<span class="badge ${st.tone} k-${st.key}">${esc(st.label)}</span></div>`;
+  }
+  function mountLibrary(m) {
+    m.innerHTML = `<div class="tools"><h1></h1>
+      <label class="search"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="q" placeholder="Search titles and files"></label>
+      <div class="chips"></div><span class="grow"></span>
+      <button class="b" id="getall"></button><button class="b primary" id="makeall"></button></div>
+      <div class="content"><div class="grid-wrap" id="gw"><div id="hb"></div><div class="grid" id="grid"><i class="gring"></i></div></div><div id="insp"></div></div>`;
+    const q = (sel) => m.querySelector(sel);
+    lib = { tools: q('.tools'), h1: q('h1'), q: q('#q'), chips: q('.chips'), getall: q('#getall'), makeall: q('#makeall'), wrap: q('#gw'), hb: q('#hb'), grid: q('#grid'), ring: q('.gring'),
+      cards: new Map(), order: [], vis: new Set(), chipsHTML: '', hbHTML: '', emHTML: '', ringId: null, ringW: 0 };
+    lib.q.value = ui.q;
+    lib.q.addEventListener('input', () => { ui.q = lib.q.value; render(); });
+    lib.chips.addEventListener('click', (e) => { const c = e.target.closest('span[data-f]'); if (c && c.dataset.f !== ui.filter) { ui.filter = c.dataset.f; transit('fade', render); } });
+    lib.grid.addEventListener('click', (e) => {
+      const c = e.target.closest('.card'); if (!c) return;
+      const id = c.dataset.id; ui.keys = false;
+      if (e.target.closest('.chk')) { ui.sel.has(id) ? ui.sel.delete(id) : ui.sel.add(id); render(); return; }
+      openGame(ui.open === id ? null : id);
+    });
+    lib.getall.addEventListener('click', () => batch('art'));
+    lib.makeall.addEventListener('click', () => batch('make'));
+    lib.wrap.addEventListener('scroll', () => X.composeHold(140), { passive: true });
+    lib.io = new IntersectionObserver((list) => {
+      for (const en of list) {
+        const id = en.target.dataset.id;
+        if (!lib) return;
+        if (!en.isIntersecting) { lib.vis.delete(id); continue; }
+        lib.vis.add(id);
+        const g = X.games.find(x => x.id === id), c = lib.cards.get(id);
+        if (!g || !c) continue;
+        // a card's icon is composed when the card first comes near the screen, not before
+        if (!c.seen) { c.seen = true; c.el.classList.add('seen'); updateCard(g, c); } else X.iconSoon(g);
+      }
+    }, { root: lib.wrap, rootMargin: '700px 0px' });
+    lib.ro = new ResizeObserver(() => { measureCard(); placeRing(false); });
+    lib.ro.observe(lib.grid);
+  }
+  function newCard(g) {
+    const t = document.createElement('template');
+    t.innerHTML = `<div class="card" data-id="${esc(g.id)}"><div class="tile"><div class="ic0 pending"></div><span class="chk"></span></div><div class="meta"></div></div>`;
+    return { el: t.content.firstElementChild, mh: '', is: '', seen: false };
+  }
+  // a card's text and its icon, each only when it changed; an icon that was still being
+  // composed fades in
+  function updateCard(g, c) {
+    const mh = metaHTML(g);
+    if (c.mh !== mh) { c.el.lastElementChild.innerHTML = mh; c.mh = mh; }
+    if (!c.seen) return;
+    const is = X.iconSig(g);
+    if (c.is === is) return;
+    const was = c.el.querySelector('.ic0'), waited = was.classList.contains('pending');
+    was.outerHTML = X.iconHTML(g); c.is = X.iconSig(g);
+    const now = c.el.querySelector('.ic0');
+    if (waited && !now.classList.contains('pending') && now.firstElementChild) now.firstElementChild.classList.add('fresh');
+  }
+  function renderLibrary(m) {
+    if (!lib || !lib.grid.isConnected) mountLibrary(m);
+    const fs = FILTERS[ui.view] || FILTERS.lib, list = visible(), nsel = ui.sel.size, L = lib;
+    L.h1.textContent = TITLES[ui.view];
+    L.tools.classList.toggle('narrow', !!ui.open);
+    const chips = fs.map(f => `<span class="${ui.filter === f[0] ? 'on' : ''}" data-f="${f[0]}">${f[1]}<i>${X.games.filter(f[2]).length}</i></span>`).join('');
+    if (L.chipsHTML !== chips) { L.chips.innerHTML = chips; L.chipsHTML = chips; }
+    if (document.activeElement !== L.q && L.q.value !== ui.q) L.q.value = ui.q;
+    L.getall.textContent = nsel ? 'Get art · ' + nsel : 'Get all art'; L.getall.disabled = !connected() || X.scenario.offline || running;
+    L.makeall.textContent = nsel ? 'Make ' + nsel + ' entries' : 'Make all entries'; L.makeall.disabled = !canWrite() || running;
+    const hb = bannerHTML(); if (L.hbHTML !== hb) { L.hb.innerHTML = hb; L.hbHTML = hb; }
+
+    // one card a game, in the library's order; the ones this view does not show are hidden
+    const first = L.cards.size === 0, show = new Set(list.map(g => g.id)), have = new Set();
+    let prev = L.ring;
+    for (const g of X.games) {
+      have.add(g.id);
+      let c = L.cards.get(g.id);
+      if (!c) { c = newCard(g); L.cards.set(g.id, c); L.io.observe(c.el); }
+      updateCard(g, c);
+      if (prev.nextElementSibling !== c.el) prev.after(c.el);
+      prev = c.el;
+      const el = c.el, gone = !show.has(g.id), sel = ui.sel.has(g.id);
+      if (el.classList.contains('gone') !== gone) el.classList.toggle('gone', gone);
+      if (el.classList.contains('on') !== (ui.open === g.id)) el.classList.toggle('on', ui.open === g.id);
+      if (el.classList.contains('sel') !== sel) { el.classList.toggle('sel', sel); el.querySelector('.chk').textContent = sel ? '✓' : ''; }
+    }
+    for (const [id, c] of L.cards) if (!have.has(id)) { L.io.unobserve(c.el); c.el.remove(); L.cards.delete(id); L.vis.delete(id); }
+    L.order = list.map(g => g.id);
+    // the cards on screen get their icons first (a new theme asks for all of them again)
+    [...L.vis].reverse().forEach(id => { const g = X.games.find(x => x.id === id); if (g) X.iconSoon(g); });
+    // the first load only: the first rows come in with a small stagger
+    if (first && firstGrid && list.length) {
+      firstGrid = false;
+      if (!calm()) {
+        L.grid.classList.add('stagger');
+        list.slice(0, 28).forEach((g, i) => L.cards.get(g.id).el.style.setProperty('--i', i));
+        setTimeout(() => { if (lib === L) L.grid.classList.remove('stagger'); }, 1400);
+      }
+    }
+    const em = list.length ? '' : emptyHTML();
+    if (L.emHTML !== em) {
+      const old = L.wrap.querySelector(':scope > .empty'); if (old) old.remove();
+      if (em) { L.wrap.insertAdjacentHTML('beforeend', em); const es = L.wrap.querySelector('.empty [data-act=settings]'); if (es) es.addEventListener('click', () => { go('settings'); }); }
+      L.emHTML = em; L.grid.style.display = em ? 'none' : '';
+    }
+    if (ui.cursor && !show.has(ui.cursor)) ui.cursor = null;
+    renderInspector();
+    // a game that was just opened stays in view (the grid has fewer columns beside the panel)
+    if (ui.open && L.shown !== ui.open) { const c = L.cards.get(ui.open); if (c && !c.el.classList.contains('gone')) c.el.scrollIntoView({ block: 'nearest' }); }
+    L.shown = ui.open;
+    placeRing(true);
+  }
+  // the height an off-screen card is given (app.css --card-h): that of a card on screen
+  function measureCard() {
+    const L = lib; if (!L) return;
+    let el = null; for (const id of L.vis) { const c = L.cards.get(id); if (c && !c.el.classList.contains('gone')) { el = c.el; break; } }
+    const h = el ? el.offsetHeight : 0;
+    if (h && h !== L.cardH) { L.cardH = h; L.grid.style.setProperty('--card-h', h + 'px'); }
+  }
+  // the ring: on the open game, or where the arrow keys or the gamepad are. It moves on
+  // transform alone; it jumps (no glide) when the grid itself was laid out anew.
+  function placeRing(glide) {
+    const L = lib; if (!L) return;
+    const c = (ui.open || ui.keys) && ui.cursor ? L.cards.get(ui.cursor) : null, r = L.ring;
+    if (!c || c.el.classList.contains('gone')) { r.classList.remove('show'); L.ringId = null; return; }
+    const el = c.el, w = el.offsetWidth, x = el.offsetLeft, y = el.offsetTop;
+    const jump = !glide || calm() || !L.ringId || L.ringW !== L.grid.clientWidth;
+    if (jump) r.style.transition = 'none';
+    r.style.width = w + 'px'; r.style.height = el.offsetHeight + 'px'; r.style.transform = `translate(${x}px,${y}px)`;
+    r.classList.add('show');
+    if (jump) { void r.offsetWidth; r.style.transition = ''; }
+    L.ringId = ui.cursor; L.ringW = L.grid.clientWidth;
+  }
+  // open a game's panel (null closes it); another game while it is open swaps the panel only
+  function openGame(id) {
+    const was = ui.open;
+    if (id === was) return;
+    if (id) ui.cursor = id;
+    ui.open = id; transit(!was || !id ? 'insp' : 'swap', render);
+  }
+  // arrow keys and the gamepad: the ring glides, the list follows with a smooth scroll, and an
+  // open panel follows the ring once it rests
+  function moveCursor(dx, dy) {
+    const L = lib; if (!L || !L.order.length) return false;
+    const o = L.order; let i = o.indexOf(ui.cursor);
+    if (i < 0) i = 0;
+    else {
+      const cols = getComputedStyle(L.grid).gridTemplateColumns.split(' ').filter(Boolean).length || 1;
+      const n = i + dx + dy * cols;
+      if (n < 0 || n >= o.length) return true;
+      i = n;
+    }
+    ui.cursor = o[i]; ui.keys = true;
+    placeRing(true);
+    L.cards.get(ui.cursor).el.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' });
+    if (ui.open) { clearTimeout(followTimer); followTimer = setTimeout(() => { if (ui.open && ui.cursor && ui.open !== ui.cursor) openGame(ui.cursor); }, 160); }
+    return true;
   }
   function statusbar() {
     const real = X.games.filter(g => !g.orphan); const rec = real.filter(g => g.recognised).length;
     const net = X.scenario.offline ? 'Offline' : X.scenario.rateLimited ? 'GitHub rate limit' + (X.scenario.rateReset ? ' · resets ' + esc(X.scenario.rateReset) : '') : 'libretro-thumbnails · GBAdhoc-heroart reachable';
-    $('statusbar').innerHTML = `<span><b>${real.length}</b> ROMs in ${Math.max(1, X.storage.folders.length)} ${X.storage.folders.length > 1 ? 'folders' : 'folder'} · <b>${rec}</b> recognised · <b>${real.length - rec}</b> not</span><span><b>${X.games.filter(g => g.entry).length}</b> entries in the XMB</span><span class="sp"></span>${onSt && onSt.running ? `<span class="onl"><b>Hosting online</b> · ${onSt.rooms.length} ${onSt.rooms.length === 1 ? 'room' : 'rooms'}</span>` : ''}<span>${net}</span><span>${connected() ? esc(X.where()) + ' · ' + X.fmtMB(X.freeMB()) + ' free' : 'No PSP'}</span>`;
+    $('statusbar').innerHTML = `${!connected() && !X.games.length ? '<span>No PSP connected</span>' : `<span><b>${real.length}</b> ROMs in ${Math.max(1, X.storage.folders.length)} ${X.storage.folders.length > 1 ? 'folders' : 'folder'} · <b>${rec}</b> recognised · <b>${real.length - rec}</b> not</span><span><b>${X.games.filter(g => g.entry).length}</b> entries in the XMB</span>`}<span class="sp"></span>${onSt && onSt.running ? `<span class="onl"><b>Hosting online</b> · ${onSt.rooms.length} ${onSt.rooms.length === 1 ? 'room' : 'rooms'}</span>` : ''}<span class="net ${X.scenario.offline ? 'bad' : X.scenario.rateLimited ? 'warn' : 'ok'}">${net}</span><span>${connected() ? esc(X.where()) + ' · ' + X.fmtMB(X.freeMB()) + ' free' : 'No PSP'}</span>`;
   }
 
   // ---------- inspector ----------
@@ -174,15 +410,16 @@
     else if (g.how === 'fuzzy') note = `<div class="note info"><b>Matched by name</b> to "${esc(g.nointro)}" (${g.confidence}%). If that is the wrong game, rename the ROM to its No-Intro name and rescan.</div>`;
     const sugg = [...new Set([g.shortTitle, g.title, g.file.replace(/\.[^.]+$/, '').replace(/\s*\([^)]*\)/g, '').trim()].filter(Boolean))].filter(t => t !== s.title).slice(0, 3);
     const folder = g.entry ? g.entry.folder : X.folderPlanned(s.title, g);
+    const st = X.status(g), pill = { inxmb: 'ok', noart: 'warn', ready: '' }[st.key];
     host.innerHTML = `<div class="sc">
-      <div class="hd"><h2>${esc(s.title)}</h2><span class="x" title="Close">✕</span></div>
+      <div class="hd"><h2>${esc(s.title)}</h2><span class="pill ${pill === undefined ? 'bad' : pill}">${esc(st.label)}</span><span class="x" title="Close">✕</span></div>
       ${note}
       <div class="pvbox"><span class="tag">XMB PREVIEW</span></div>
       <div class="pvcap"><span>Game column, as it will look</span><a id="pv-bg">${s.bg.kind === 'none' ? 'No background' : 'Toggle background'}</a></div>
-      <div class="fld"><label>Title in the XMB</label><input type="text" id="title" maxlength="64" value="${esc(s.title)}"><div class="hint" id="title-hint">${titleHint(s.title, folder)}</div>${sugg.length ? `<div class="sg">${sugg.map(t => `<span data-t="${esc(t)}">${esc(t)}</span>`).join('')}</div>` : ''}</div>
+      <div class="fld"><div class="rowh"><label>Title in the XMB</label><span class="cnt" id="title-cnt">${s.title.length} / 64</span></div><input type="text" id="title" maxlength="64" value="${esc(s.title)}"><div class="hint" id="title-hint">${titleHint(s.title, folder)}</div>${sugg.length ? `<div class="sg">${sugg.map(t => `<span data-t="${esc(t)}">${esc(t)}</span>`).join('')}</div>` : ''}</div>
       <div class="fld"><div class="rowh"><label>Box art</label><span class="lk" data-pick="icon">Change…</span></div>${choiceHTML(g, 'icon')}</div>
       <div class="fld"><div class="rowh"><label>Hero art · PIC1 480×272</label><span class="lk" data-pick="bg">Change…</span></div>${choiceHTML(g, 'bg')}</div>
-      <div class="fld"><div class="rowh"><label>Icon · ICON0 144×80</label><span class="seg" id="fit">${X.FITS.map(([k, n]) => `<b class="${s.iconFit === k ? 'on' : ''}" data-f="${k}">${n}</b>`).join('')}</span></div><div class="hint">${s.icon.kind === 'entry' ? 'The icon the entry has now. Choose box art to make a new one.' : !X.hasIcon(g) ? 'No art yet: the icon is a title card with the game\'s name. Add box art or a hero to change it.' : FIT_HINT[s.iconFit] || ''}</div></div>
+      <div class="fld fit"><div class="rowh"><label>Icon · ICON0 144×80</label><span class="seg" id="fit">${X.FITS.map(([k, n]) => `<b class="${s.iconFit === k ? 'on' : ''}" data-f="${k}">${n}</b>`).join('')}</span></div><div class="hint">${s.icon.kind === 'entry' ? 'The icon the entry has now. Choose box art to make a new one.' : !X.hasIcon(g) ? 'No art yet: the icon is a title card with the game\'s name. Add box art or a hero to change it.' : FIT_HINT[s.iconFit] || ''}</div></div>
       <div class="fld"><label>What gets written</label><div class="ini">PSP/GAME/${esc(folder)}/
   EBOOT.PBP     launcher, 130 KB
   ICON0.PNG     ${s.icon.kind === 'entry' ? '144×80 · as it is now' : !X.hasIcon(g) ? '144×80 title card (no art yet)' : '144×80 · ' + X.fitName(s.iconFit).toLowerCase()}
@@ -196,7 +433,7 @@
       ${g.entry ? `<button class="b danger full" id="a-remove" ${connected() && !running ? '' : 'disabled'}>Remove from the XMB</button>` : ''}
     </div>`;
     host.querySelector('.pvbox').insertBefore(X.xmbPreview(g), host.querySelector('.pvbox .tag'));
-    host.querySelector('.x').addEventListener('click', () => { ui.open = null; render(); });
+    host.querySelector('.x').addEventListener('click', () => openGame(null));
     const ti = host.querySelector('#title');
     ti.addEventListener('input', () => { s.title = ti.value; refreshQuiet(g); });
     host.querySelectorAll('.sg span').forEach(sp => sp.addEventListener('click', () => { s.title = sp.dataset.t; render(); }));
@@ -209,12 +446,20 @@
     host.querySelector('#a-make').addEventListener('click', () => makeFlow(g));
     const rm = host.querySelector('#a-remove'); if (rm) rm.addEventListener('click', () => removeFlow(g));
   }
-  function titleHint(t, folder) { return `${t.length}/64 · PARAM.SFO title; folder PSP/GAME/${esc(folder)}/`; }
+  function titleHint(t, folder) { return `PARAM.SFO title; folder PSP/GAME/${esc(folder)}/`; }
   function refreshQuiet(g) {
     const host = $('insp'); const t = X.state[g.id].title;
     const lab = host.querySelector('.xmbp-item.sel .xmbp-label'); if (lab) lab.textContent = t;
-    host.querySelector('h2').textContent = t; const card = document.querySelector(`.card[data-id="${g.id}"] h3`); if (card) card.textContent = t;
+    host.querySelector('h2').textContent = t; const c = lib && lib.cards.get(g.id); if (c) { const h3 = c.el.querySelector('h3'); if (h3) h3.textContent = t; c.mh = ''; }
+    const n = host.querySelector('#title-cnt'); if (n) n.textContent = t.length + ' / 64';
     const h = host.querySelector('#title-hint'); if (h) h.innerHTML = titleHint(t, g.entry ? g.entry.folder : X.folderPlanned(t, g));
+  }
+  // the open panel's preview, once the icons it was waiting for are composed (the title field
+  // and everything else in the panel is left alone)
+  function refreshPending() {
+    const host = $('insp'); if (!host || !ui.open || anyDialog()) return;
+    const pv = host.querySelector('.pvbox .xmbp'); if (!pv || !pv.querySelector('.ic0.pending')) return;
+    const g = X.games.find(x => x.id === ui.open); if (g) pv.replaceWith(X.xmbPreview(g));
   }
   function choiceHTML(g, which) {
     const s = X.state[g.id]; const v = which === 'icon' ? s.icon : s.bg;
@@ -248,7 +493,7 @@
     const tiles = list.map((c, i) => `<div class="pk ${isCurrent(g, which, c) ? 'on' : ''} ${c.below ? 'below' : ''}" data-i="${i}"><div class="im ${c.kind === 'none' || c.kind === 'own-file' ? 'none' : ''} ${c.cover || which === 'bg' ? 'cover' : ''}" ${c.src ? `style="background-image:url('${c.src}')"` : ''}>${c.kind === 'none' ? 'None' : c.kind === 'own-file' ? 'Browse for a file…' : ''}${c.conf !== undefined ? `<span class="conf ${c.below ? 'below' : c.conf < 80 ? 'low' : ''}">${c.conf}%</span>` : ''}</div><div class="lab">${esc(c.label)}${isCurrent(g, which, c) ? '<span class="cur">IN USE</span>' : ''}</div><div class="meta">${esc(c.meta)}</div></div>`);
     if (loading) tiles.splice(list.findIndex(c => c.kind === 'picture' || c.kind === 'own-file'), 0, `<div class="pk"><div class="im loading"><i></i></div><div class="lab">Looking up…</div><div class="meta">${which === 'icon' ? 'libretro-thumbnails' : 'GBAdhoc-heroart'}</div></div>`);
     d.set(`<div class="grid2">${tiles.join('')}</div>`);
-    if (loading) { X.fetchArt(g).then(res => { s.fetched = res; if (d.el.isConnected) { d.close(); pickerSheet(g, which); } }); }
+    if (loading) { X.fetchArt(g).then(res => { s.fetched = res; if (d.el.isConnected && !d.el.classList.contains('out')) { d.close(); pickerSheet(g, which); } }); }
     d.el.querySelectorAll('.pk[data-i]').forEach(pk => pk.addEventListener('click', async () => {
       const c = list[+pk.dataset.i];
       if (c.kind === 'own-file') {
@@ -297,9 +542,13 @@
     const o = document.createElement('div'); o.className = 'ovl';
     o.innerHTML = `<div class="dlg"><h3>${esc(opts.title)}</h3>${opts.sub ? `<div class="sub">${esc(opts.sub)}</div>` : ''}<div class="bd">${opts.body || ''}</div><div class="btns">${(opts.buttons || []).map((b, i) => `<button class="b ${b.cls || ''}" data-i="${i}">${esc(b.label)}</button>`).join('')}</div></div>`;
     win.appendChild(o);
-    o.querySelectorAll('.btns .b').forEach(b => b.addEventListener('click', () => { o.remove(); const a = opts.buttons[+b.dataset.i]; a.action && a.action(); }));
-    o.addEventListener('click', (e) => { if (e.target === o && opts.dismiss !== false) o.remove(); });
-    return { el: o, close: () => o.remove(), set: (html) => { o.querySelector('.bd').innerHTML = html; }, setButtons: (btns) => { opts.buttons = btns; o.querySelector('.btns').innerHTML = btns.map((b, i) => `<button class="b ${b.cls || ''}" data-i="${i}">${esc(b.label)}</button>`).join(''); o.querySelectorAll('.btns .b').forEach(b => b.addEventListener('click', () => { o.remove(); const a = btns[+b.dataset.i]; a.action && a.action(); })); }, title: (t) => { o.querySelector('h3').textContent = t; } };
+    o.querySelectorAll('.btns .b').forEach(b => b.addEventListener('click', () => { shut(o); const a = opts.buttons[+b.dataset.i]; a.action && a.action(); }));
+    o.addEventListener('click', (e) => { if (e.target === o && opts.dismiss !== false) shut(o); });
+    return { el: o, close: () => shut(o), set: (html) => { o.querySelector('.bd').innerHTML = html; }, setButtons: (btns) => { opts.buttons = btns; o.querySelector('.btns').innerHTML = btns.map((b, i) => `<button class="b ${b.cls || ''}" data-i="${i}">${esc(b.label)}</button>`).join(''); o.querySelectorAll('.btns .b').forEach(b => b.addEventListener('click', () => { shut(o); const a = btns[+b.dataset.i]; a.action && a.action(); })); }, title: (t) => { o.querySelector('h3').textContent = t; } };
+  }
+  function shut(o) {
+    if (calm() || o.classList.contains('out')) { o.remove(); return; }
+    o.classList.add('out'); setTimeout(() => o.remove(), 170);
   }
   function toast(msg, tone) { const t = document.createElement('div'); t.className = 'toast ' + (tone || ''); t.textContent = msg; $('toasts').appendChild(t); setTimeout(() => t.remove(), 3600); }
   const stepsHTML = (steps, live) => `<div class="steps">${steps.map(st => `<div class="step ${st.pending && live ? 'pend' : st.ok === false ? 'bad' : st.warn ? 'warn' : st.ok || !st.pending ? 'ok' : ''}"><i></i><span>${esc(st.msg)}</span></div>`).join('')}</div>`;
@@ -448,10 +697,8 @@
     const countIn = (f) => X.games.filter(g => !g.orphan && (g.path || '').toLowerCase().startsWith((X.storage.root + f + '/').toLowerCase())).length;
     const options = cardDirs.filter(f => !folders.some(x => x.toLowerCase() === f.toLowerCase()));
     m.innerHTML = `<div class="tools"><h1>Settings</h1></div><div class="page">
-      <div class="sec"><h3>Folders to scan on ${esc(X.where())}</h3>${folders.map((f, i) => `<div class="srow"><div class="t"><b>${esc(f)}</b><small>${countIn(f)} ROMs</small></div>${i === 0 ? '<span class="pill ok">GBAdhoc</span>' : `<button class="b sm" data-rm="${esc(f)}">Remove</button>`}</div>`).join('')}
+      <div class="sec"><h3>Folders to scan on ${esc(X.where())}</h3>${folders.map((f, i) => `<div class="srow"><div class="t"><b class="path">${esc(f)}</b><small class="p">${countIn(f)} ROMs</small></div>${i === 0 ? '<span class="pill ok">GBAdhoc’s own</span>' : `<button class="b sm" data-rm="${esc(f)}">Remove</button>`}</div>`).join('')}
         <div class="srow"><div class="t"><b>Add a folder</b><small class="p">ROMs outside GBAdhoc's roms folder get an absolute ${esc(X.storage.kind)}: path in launch.ini</small></div><select class="sel" id="addf" ${options.length ? '' : 'disabled'}>${options.length ? options.map(f => `<option>${esc(f)}</option>`).join('') : '<option>No other folders</option>'}</select><button class="b sm" id="addb" ${options.length ? '' : 'disabled'}>Add</button><button class="b sm" id="rescan" ${connected() ? '' : 'disabled'}>Rescan</button></div></div>
-      <div class="sec"><h3>Appearance</h3>
-        <div class="srow"><div class="t"><b>Theme</b><small class="p">The colours of this app. Dark and light are at the foot of the side bar. New title cards are drawn in the theme's colours</small></div><span class="theme tpick" id="palette" role="radiogroup" aria-label="Theme">${PALETTES.map(([k, n]) => `<button role="radio" aria-checked="${document.documentElement.dataset.theme === k}" class="${document.documentElement.dataset.theme === k ? 'on' : ''}" data-p="${k}"><i></i>${n}</button>`).join('')}</span></div></div>
       <div class="sec"><h3>Art</h3>
         <div class="srow"><div class="t"><b>Prefer GBAdhoc's own art</b><small class="p">Use the boxart and hero folders before asking the internet</small></div><span class="tog ${prefs.preferOwn ? 'on' : ''}" data-p="preferOwn"></span></div>
         <div class="srow"><div class="t"><b>Box art region</b><small class="p">Which No-Intro region wins when several match</small></div><select class="sel" id="region">${['USA, Europe first', 'Europe first', 'Japan first'].map(r => `<option ${prefs.region === r ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
@@ -463,7 +710,6 @@
         <div class="srow"><div class="t"><b>Launcher</b><small class="p">Every entry gets the same 130 KB launcher; updating GBAdhoc updates every entry</small></div><span class="pill">1.0 · built in</span></div>
         <div class="srow"><div class="t"><b>Written straight through to the stick</b><small class="p">Every file is flushed as it is written and checked after, and an entry only appears in PSP/GAME once it is whole, so pulling the cable never leaves half an entry</small></div><span class="pill ok">Always</span></div></div>
       <div class="sec"><h3>About</h3><div class="srow"><div class="t"><b>GBAdhoc XMB ${esc(hello ? hello.version : '0.3.0-beta.1')}</b><small class="p">A sibling of GBAdhoc. Box art: libretro-thumbnails (Named_Boxarts). Hero art: GBAdhoc-heroart. No-Intro names: libretro-database. The PSP picture: a render of the "Sony PSP" 3D model by Ilya Ostrovsky (sketchfab.com/strov), CC BY 4.0. WebView2 ${esc(hello ? hello.runtime : '')}.</small></div></div></div></div>`;
-    m.querySelectorAll('#palette button').forEach(b => b.addEventListener('click', () => { setPalette(b.dataset.p); prefs.palette = b.dataset.p; X.savePrefs(); render(); }));
     m.querySelectorAll('.tog[data-p]').forEach(t => t.addEventListener('click', () => { prefs[t.dataset.p] = !prefs[t.dataset.p]; X.savePrefs(); render(); }));
     m.querySelector('#region').addEventListener('change', e => { prefs.region = e.target.value; X.savePrefs(); });
     m.querySelectorAll('[data-rm]').forEach(b => b.addEventListener('click', () => { prefs.folders = prefs.folders.filter(f => f !== b.dataset.rm); X.savePrefs(); toast('Folder removed; rescan to update the library', 'ok'); render(); }));
@@ -491,8 +737,20 @@
   const onView = { port: 27420, upnp: true, directory: true, autoHost: false, showIp: false, logOpen: false, busy: false, checking: false };
   function onPrefs() { const o = prefs.online || {}; if (o.port) onView.port = o.port; if (o.upnp === false) onView.upnp = false; if (o.directory === false) onView.directory = false; onView.autoHost = o.autoHost === true; }
   function saveOnPrefs() { prefs.online = { port: onView.port, upnp: onView.upnp, directory: onView.directory, autoHost: onView.autoHost }; X.savePrefs(); }
+  let onLast = null;            // the live pieces as they are on the page (O.parts)
+  const inked = new Map();      // code slot -> the code inked in there
+  // a code that is new in its slot is inked in, tile by tile; one that was there is left alone
+  function inkCodes(scope) {
+    const seen = new Set();
+    scope.querySelectorAll('.code[data-slot]').forEach(el => {
+      const k = el.dataset.slot, v = el.dataset.code; seen.add(k);
+      if (inked.get(k) !== v) { inked.set(k, v); if (!el.classList.contains('idle')) el.classList.add('inkin'); }
+    });
+    for (const k of [...inked.keys()]) if (!seen.has(k)) inked.delete(k);
+  }
   function renderOnline(m) {
     m.innerHTML = O.html(onSt, onCheck, onView);
+    onLast = O.parts(onSt, onView); inkCodes(m);
     m.querySelector('#on-host').addEventListener('click', () => (onSt && onSt.running ? stopHosting() : startHosting()));
     m.querySelector('#on-check').addEventListener('click', () => netCheck());
     const port = m.querySelector('#on-port');
@@ -505,14 +763,26 @@
   // the live parts only, so the port field and the open log keep their state
   function paintOnline() {
     const live = $('on-live'); if (!live) return;
-    live.innerHTML = O.statusHTML(onSt, onView);
+    const p = O.parts(onSt, onView), was = onLast || {};
+    for (const k of ['note', 'codes', 'rooms', 'pc']) {
+      if (was[k] === p[k]) continue;
+      const el = $('on-' + k); if (!el) { live.innerHTML = O.statusHTML(onSt, onView); break; }
+      // the note keeps its element, so the link light and the tint change state smoothly
+      const note = k === 'note' && p.noteData && was.noteData ? el.querySelector('.onote') : null;
+      if (note && note.querySelector('.lamp')) {
+        const d = p.noteData;
+        note.className = `note ${d.tone} onote`; note.querySelector('.lamp').className = 'lamp ' + (d.running ? d.tone : 'idle');
+        note.querySelector('b').textContent = d.title; note.querySelector('.tx').textContent = d.text;
+      } else el.innerHTML = p[k];
+    }
+    onLast = p; inkCodes(live);
     $('on-log').innerHTML = O.logHTML(onSt);
     const pill = $('on-pill'); pill.textContent = onSt && onSt.running ? 'Hosting' : 'Not hosting'; pill.className = 'pill ' + (onSt && onSt.running ? 'ok' : '');
   }
   async function pollOnline() {
     const was = !!(onSt && onSt.running);
     try { onSt = await H.call('onlineStatus'); } catch (e) { return; }
-    if (was !== !!onSt.running) { render(); return; }
+    if (was !== !!onSt.running) { if (ui.view === 'online') transit('fade', render); else render(); return; }
     if (ui.view === 'online') paintOnline();
     statusbar();
   }
@@ -529,7 +799,7 @@
       if (e.code === 'busy' && !port) { onView.busy = false; return busyPort(p); }
       toast(e.message, 'bad');
     }
-    onView.busy = false; render();
+    onView.busy = false; if (ui.view === 'online') transit('fade', render); else render();
   }
   // The port is taken on this PC. Never bind over it: ask whether a GBAdhoc relay answers there
   // (the standalone gbadhoc-relay); if so offer to use it, else host on the next free port.
@@ -545,7 +815,7 @@
   async function stopHosting() {
     onView.busy = true; render();
     try { onSt = await H.call('onlineStop'); toast('Stopped hosting' + (onView.upnp ? '; the router ports are closed' : ''), 'ok'); } catch (e) { toast(e.message, 'bad'); }
-    onView.busy = false; render();
+    onView.busy = false; if (ui.view === 'online') transit('fade', render); else render();
   }
   async function netCheck() {
     onView.checking = true; render();
@@ -567,7 +837,15 @@
   });
 
   // ---------- scan ----------
-  async function scan() {
+  // One scan at a time: a scan asked for while one runs (a PSP arriving as the app starts)
+  // waits for it and then runs once more, so two never fill the library at the same time.
+  let scanRun = null, scanAgain = false;
+  function scan() {
+    if (scanRun) { scanAgain = true; return scanRun; }
+    scanRun = (async () => { do { scanAgain = false; await scanOnce(); } while (scanAgain); })().finally(() => { scanRun = null; });
+    return scanRun;
+  }
+  async function scanOnce() {
     ui.scanning = true; ui.scanP = 5; ui.scanMsg = 'Looking for the PSP…'; ui.scanFile = ''; render();
     try {
       await X.scan((p) => { if (p.msg) ui.scanMsg = p.msg; if (p.file) ui.scanFile = p.file; if (p.p !== undefined) ui.scanP = p.p; render(); });
@@ -575,11 +853,12 @@
       toast(e.message, 'bad');
     }
     if (connected()) lastDevice = { where: X.where(), model: X.storage.model, id: X.storage.id };
-    ui.scanP = 100; render(); await X.delay(250); ui.scanning = false;
+    ui.scanP = 100; render(); await X.delay(250);
     if (ui.open && !X.games.find(g => g.id === ui.open)) ui.open = null;
     for (const r of X.storage.recovered || []) toast(r.did === 'finished' ? `Finished writing PSP/GAME/${r.folder}, which an unplug had interrupted` : r.did === 'restored' ? `Put PSP/GAME/${r.folder} back as it was before an unplug` : `Cleared a half-written ${r.folder} left by an unplug (it never reached the XMB)`, 'ok');
     windowTitle();
-    render();
+    // (the scan is over when the library is on the page: both change in the same step)
+    await transit('page', () => { ui.scanning = false; render(); });
   }
   async function quietRescan() {
     // after writing: re-read entries (their real ICON0 and PIC1) without the scanning screen
@@ -610,33 +889,58 @@
   });
 
   // ---------- chrome wiring ----------
-  // the colour theme (brand.css: <html data-theme>); dark/light is the window's own data-theme
-  const PALETTES = [['mono', 'Mono'], ['graphite', 'Graphite'], ['slate', 'Slate'], ['teal', 'Teal'], ['classic', 'Classic']];
-  function setPalette(p) {
-    if (!PALETTES.some(x => x[0] === p)) p = 'mono';   // new installs: Mono (a saved choice is kept)
-    document.documentElement.dataset.theme = p;
-  }
+  // Woodblock is day and night in one: the light window is the paper, the dark one Woodblock
+  // Night (the window's own data-theme). There is no other theme to choose.
   function setTheme(t) {
     win.dataset.theme = t; $('theme').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.t === t));
     document.body.classList.toggle('light', t === 'light');
     H.call('theme', { dark: t === 'dark' }).catch(() => {});
   }
-  $('theme').querySelectorAll('button').forEach(b => b.addEventListener('click', () => { setTheme(b.dataset.t); prefs.theme = b.dataset.t; X.savePrefs(); }));
+  $('theme').querySelectorAll('button').forEach(b => b.addEventListener('click', () => { if (b.dataset.t === win.dataset.theme) return; transit('theme', () => { setTheme(b.dataset.t); prefs.theme = b.dataset.t; X.savePrefs(); render(); }); }));
+  const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && e.target.tagName !== 'INPUT') { const o = win.querySelector('.ovl'); if (o && !o.querySelector('.btns:empty')) { o.remove(); return; } if (ui.open) { ui.open = null; render(); } }
+    const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName);
+    if (e.key === 'Escape' && e.target.tagName !== 'INPUT') { const o = anyDialog(); if (o && !o.querySelector('.btns:empty')) { shut(o); return; } if (ui.open) openGame(null); }
+    // the library by keyboard: arrows move the ring, Enter or Space opens the game it is on
+    if (lib && !typing && !anyDialog() && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      if (ARROWS[e.key]) { e.preventDefault(); moveCursor(ARROWS[e.key][0], ARROWS[e.key][1]); }
+      else if ((e.key === 'Enter' || e.key === ' ') && ui.cursor && e.target.tagName !== 'BUTTON') { e.preventDefault(); ui.keys = true; openGame(ui.open === ui.cursor ? null : ui.cursor); }
+    }
     if ((e.key === 'F5' || (e.ctrlKey && e.key === 'r')) && !running) { e.preventDefault(); scan(); }
   });
 
+  // a gamepad moves the same ring: d-pad or the left stick, A opens, B closes. It is read
+  // only while one is connected, once a frame.
+  let padRaf = 0, padHeld = '', padNext = 0;
+  function padLoop(t) {
+    const p = [...navigator.getGamepads()].find(Boolean);
+    if (!p) { padRaf = 0; return; }
+    padRaf = requestAnimationFrame(padLoop);
+    const b = (i) => !!(p.buttons[i] && p.buttons[i].pressed), ax = p.axes || [];
+    const k = b(14) || ax[0] < -0.5 ? 'L' : b(15) || ax[0] > 0.5 ? 'R' : b(12) || ax[1] < -0.5 ? 'U' : b(13) || ax[1] > 0.5 ? 'D' : b(0) ? 'A' : b(1) ? 'B' : '';
+    if (!k) { padHeld = ''; return; }
+    if (k === padHeld && t < padNext) return;
+    const again = k === padHeld; padNext = t + (again ? 110 : 320); padHeld = k;
+    if (!lib || anyDialog()) return;
+    if (k === 'A') { if (!again && ui.cursor) { ui.keys = true; openGame(ui.open === ui.cursor ? null : ui.cursor); } }
+    else if (k === 'B') { if (!again && ui.open) openGame(null); }
+    else moveCursor(k === 'L' ? -1 : k === 'R' ? 1 : 0, k === 'U' ? -1 : k === 'D' ? 1 : 0);
+  }
+  window.addEventListener('gamepadconnected', () => { if (!padRaf) padRaf = requestAnimationFrame(padLoop); });
+
   async function start() {
+    started = true;
     if (!H.native) { $('main').innerHTML = '<div class="waiting"><h2>GBAdhoc XMB</h2><p>This page is the inside of GBAdhoc-XMB.exe. Run the app to use it.</p></div>'; ui.scanning = false; return; }
     hello = await H.call('hello');
+    // the faces the icon painter draws with: asked for now, not waited for (the painter waits itself)
+    ['800 19px "Shippori Mincho"', '700 27px "Shippori Mincho"', '800 8px Inter', '500 12px "JetBrains Mono"'].forEach(f => document.fonts.load(f).catch(() => {}));
     const st = hello.store || {};
     if (st.prefs) Object.assign(prefs, st.prefs);
+    delete prefs.palette;   // a colour theme saved by an older version (Mono, Graphite, ...): Woodblock is the only one
     if (!Array.isArray(prefs.folders)) prefs.folders = [];
     if (st.queue && st.queue.ids && st.queue.ids.length) { queueState = st.queue; queueState.paused = true; }
     $('ver').textContent = 'GBAdhoc XMB ' + hello.version;
     onPrefs(); onlineLoop(); pollOnline().then(() => { if (onView.autoHost && !(onSt && onSt.running)) startHosting(); });
-    setPalette(prefs.palette);
     setTheme(prefs.theme || (hello.dark ? 'dark' : 'light'));
     X.netStatus().then(n => { netInfo = n; render(); });
     await scan();
@@ -646,8 +950,8 @@
 
   // demo deep links (screenshots and tests): ?demo=insp:<title words> | picker:.. | make:.. | queue | settings | art | light
   function runDemo() {
-    const th = /[?&]theme=([a-z]+)/.exec(location.search);
-    if (th) setPalette(th[1]);
+    const md = /[?&]mode=(dark|light)/.exec(location.search);
+    if (md) { setTheme(md[1]); render(); }
     const demo = /[?&]demo=([a-z]+)(?::([^&]+))?/.exec(location.search);
     if (!demo) return;
     const want = decodeURIComponent(demo[2] || '').toLowerCase();
@@ -667,6 +971,6 @@
     if (demo[1] === 'queue') runQueue(X.games.filter(x => x.recognised && !x.entry && !x.orphan), 'make', 0, false);
   }
 
-  window.DESK = { ui, render, startHosting, stopHosting, netCheck, pollOnline, get online() { return onSt; }, get onlineCheck() { return onCheck; }, onView, setPalette, PALETTES, scan, runQueue, resumeQueue, makeFlow, fetchFlow, pickerSheet, get running() { return running; }, get queueState() { return queueState; } };
+  window.DESK = { ui, render, go, openGame, moveCursor, transit, setTheme, get lib() { return lib; }, startHosting, stopHosting, netCheck, pollOnline, get online() { return onSt; }, get onlineCheck() { return onCheck; }, onView, scan, runQueue, resumeQueue, makeFlow, fetchFlow, pickerSheet, get running() { return running; }, get queueState() { return queueState; } };
   start().catch(e => { ui.scanning = false; toast(e.message, 'bad'); render(); });
 })();
