@@ -66,7 +66,7 @@ ROMs are never copied.**
 <sub>Every ROM in GBAdhoc's <code>roms</code> folder, recognised by its No-Intro name, with a preview of its place in the XMB. L and R filter by what is in the XMB, what is not, and what needs attention.</sub>
 </td>
 <td width="50%" valign="top">
-<picture><source srcset="docs/img/psp-game.avif" type="image/avif"><img src="docs/img/psp-game.webp" alt="Animation: Kirby and the Amazing Mirror opened with no box art yet; Get art from the internet finds three box art matches on libretro-thumbnails and the hero art, and the chosen box art goes into the XMB preview" width="100%"></picture>
+<picture><source srcset="docs/img/psp-game.avif" type="image/avif"><img src="docs/img/psp-game.webp" alt="Animation: Kirby and the Amazing Mirror opened with no box art yet; Get art from the internet finds its box art on libretro-thumbnails and the hero art, and the box art goes into the XMB preview" width="100%"></picture>
 <b>One game, your way</b><br>
 <sub><i>Get art from the internet</i>: box art from libretro-thumbnails and hero art from GBAdhoc-heroart, over the PSP's own Wi-Fi. Or change the title, pick the art yourself, or use a picture from the PSP.</sub>
 </td>
