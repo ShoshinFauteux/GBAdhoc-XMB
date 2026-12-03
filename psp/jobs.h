@@ -82,6 +82,10 @@ void jobs_frame_end(void);        /* free retired buffers (UI thread) */
 /* network status for the top bar */
 int jobs_online(void);
 void jobs_net_retry(void);
+/* run fn once on the network thread when it is idle (newconn.c) */
+void jobs_net_call(void (*fn)(void));
+/* try this saved connection first from now on (net.ini) */
+void jobs_net_prefer(int slot);
 void jobs_net_info(char *ssid, int cap);
 /* attempts the network thread has finished (a request waits for it to move) */
 int jobs_net_attempts(void);
