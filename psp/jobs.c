@@ -280,7 +280,9 @@ static void run_request(const req_t *r)
           * key covering everything the icon is made from (sources and their
           * sizes, fit, title, system) */
          char key[3 * PATHCAP + 200], cp[PATHCAP];
-         int hit = 0, night = art_card_night && art_icon_themed(g);
+         /* the look it is made in (the main thread changes these, then marks icons stale) */
+         int look_night = art_card_night, look_serif = art_icon_serif;
+         int hit = 0, night = look_night && art_icon_themed(g);
          /* "w1": the paper cards (a cache an older release left is not this icon); the face
           * of the title; "n": a card in Woodblock Night's look (only a card the theme paints:
           * art alone is the same in both, and a paper card keeps the key it always had) */
@@ -312,7 +314,7 @@ static void run_request(const req_t *r)
                image f;
                if (img_fit(&im, 144, 80, 0, &f) == 0) { img_free(&im); im = f; }
             }
-            if (im.px)
+            if (im.px && look_night == art_card_night && look_serif == art_icon_serif)   /* (not one made across a change) */
             {
                char cd[PATHCAP];
                snprintf(cd, sizeof(cd), "%s/cache", g_st.app_dir);
@@ -321,6 +323,11 @@ static void run_request(const req_t *r)
             }
          }
          publish(&g->icon_img, &im, ver, 0);
+         /* The look changed while it was made: the main thread's "make it again" (ver -1)
+          * came before this publish and was overwritten, so it is marked again.  The look
+          * is changed before icons are marked, so one of the two always sees the other. */
+         if (look_night != art_card_night || look_serif != art_icon_serif)
+            g->icon_img.ver = -1;
          LOG("icon %d %s %ums%s", r->game, g->stem, now_ms() - t0, hit ? " (cached)" : "");
       }
    }
