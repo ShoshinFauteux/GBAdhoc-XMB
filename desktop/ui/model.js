@@ -9,7 +9,6 @@
   const scenario = { offline: false, rateLimited: false, rateReset: '', stickFull: false, pspDisconnected: true, noInstall: false };
 
   function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
-  function uri(svg) { return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg).replace(/'/g, '%27'); }
 
   // ---------- the library: filled by scan() ----------
   const games = [];
@@ -19,7 +18,7 @@
   const storage = { device: '', id: '', letter: '', label: 'Memory Stick', totalMB: 0, freeMB: 0, isGo: false, kind: 'ms0',
     gbadhoc: 'PSP/GAME/GBAdhoc', gbadhocVersion: '', installTitle: '', folders: [], root: '' };
   let devices = [];
-  const prefs = { preferOwn: true, region: 'USA, Europe first', heroes: true, keepArt: true, folders: [], device: '', theme: '', palette: '' };
+  const prefs = { preferOwn: true, region: 'USA, Europe first', heroes: true, keepArt: true, folders: [], device: '', theme: '' };
 
   function freeMB() { return scenario.pspDisconnected ? 0 : storage.freeMB; }
   // the launcher (~130 KB) plus a typical ICON0 and PIC1
@@ -28,18 +27,14 @@
   function iconSrc(g) { const c = state[g.id].icon; return c && c.kind !== 'none' ? c.src : null; }
   function bgSrc(g) { const c = state[g.id].bg; return c && c.kind !== 'none' ? c.src : null; }
 
-  // ---------- Woodblock's icon painter (psp/art.c paints the same cards) ----------
-  // The card colours of the theme and of the window's dark or light form; null for the themes
-  // that keep the HSL painter (brand.css: --card-bg is "none" there).
-  let palAt = '', palNow = null;
+  // ---------- the icon painter (psp/art.c paints the same cards) ----------
+  // The card colours of the window's dark or light form (brand.css: --card-bg and its friends).
+  let palAt = null, palNow = null;
   function cardPal() {
-    const win = document.getElementById('win'), at = document.documentElement.dataset.theme + '|' + (win ? win.dataset.theme : '');
+    const win = document.getElementById('win'), at = win.dataset.theme;
     if (at === palAt) return palNow;
-    palAt = at; palNow = null;
-    if (!win) return null;
     const cs = getComputedStyle(win), v = n => cs.getPropertyValue(n).trim();
-    const bg = v('--cbg');
-    if (bg && bg !== 'none') palNow = { key: at, bg, ink: v('--cink'), moon: v('--cmoon'), rule: { GBA: v('--rule-gba'), GB: v('--rule-gb'), GBC: v('--rule-gbc') } };
+    palAt = at; palNow = { key: at, bg: v('--cbg'), ink: v('--cink'), moon: v('--cmoon'), rule: { GBA: v('--rule-gba'), GB: v('--rule-gb'), GBC: v('--rule-gbc') } };
     return palNow;
   }
   const SERIF = '"Shippori Mincho", Georgia, serif';
@@ -113,74 +108,6 @@
     serifLines(ctx, lines, fs, lh, 75, 6, 71, false); ctx.restore();
     ctx.fillStyle = pal.rule[g.system] || pal.rule.GBA; ctx.fillRect(0, 77, 144, 3);
   }
-  const cardCache = new Map();
-
-  // A title card: the icon a game gets when no art exists at all. Woodblock: the paper card
-  // above. The other themes: design A's card in the theme's hue family, unchanged.
-  function titleCard(g) {
-    const s = state[g.id]; const sys = g.system;
-    const wb = cardPal();
-    if (wb) {
-      const key = [wb.key, sys, s.title, g.file].join('|');
-      if (!cardCache.has(key)) {
-        const cv = document.createElement('canvas'); cv.width = 288; cv.height = 160;
-        const c = cv.getContext('2d'); c.scale(2, 2); paintCard(c, g, wb);
-        if (cardCache.size > 600) cardCache.clear();
-        cardCache.set(key, cv.toDataURL('image/png'));
-      }
-      return cardCache.get(key);
-    }
-    const name = s.title || g.shortTitle || g.file; let hsh = 0; for (let i = 0; i < name.length; i++) hsh = (hsh * 31 + name.charCodeAt(i)) >>> 0;
-    const cs = getComputedStyle(document.documentElement), tok = (n, d) => { const v = parseFloat(cs.getPropertyValue(n)); return isNaN(v) ? d : v; };
-    const fam = { GBA: [tok('--card-gba-hue', 270), tok('--card-gba-sat', 62), tok('--card-gba-light', 44)], GBC: [180, 55, 36], GB: [110, 24, 38] }[sys] || [tok('--card-other-hue', 232), 22, 38];
-    const spread = tok('--card-spread', 110), hue = (fam[0] + (hsh % (spread + 1)) - spread / 2 + 360) % 360;   // a spread inside the family
-    const light = fam[2] + ((hsh >> 5) % 5) * 4 - 6;
-    const pal = [`hsl(${hue} ${fam[1]}% ${light}%)`, `hsl(${(hue + 14) % 360} ${fam[1] + 8}% ${Math.max(10, light - 24)}%)`, `hsl(${(hue + 40) % 360} 70% 84%)`];
-    const motif = hsh % 3, mx = 96 + (hsh >> 3) % 40, my = 44 + (hsh >> 7) % 30;
-    const deco = motif === 0 ? `<circle cx="${mx}" cy="${my}" r="34" fill="rgba(255,255,255,.07)"/><circle cx="${mx}" cy="${my}" r="18" fill="rgba(255,255,255,.06)"/>`
-      : motif === 1 ? `<path d="M${mx - 60} 80 L${mx} 0 L${mx + 26} 0 L${mx - 34} 80Z" fill="rgba(255,255,255,.07)"/><path d="M${mx - 20} 80 L${mx + 40} 0 L${mx + 50} 0 L${mx - 10} 80Z" fill="rgba(255,255,255,.05)"/>`
-      : `<circle cx="${mx}" cy="${my}" r="36" fill="none" stroke="rgba(255,255,255,.09)" stroke-width="6"/><circle cx="${mx}" cy="${my}" r="20" fill="none" stroke="rgba(255,255,255,.07)" stroke-width="6"/>`;
-    const sysName = sys === 'GBA' ? 'GAME BOY ADVANCE' : sys === 'GBC' ? 'GAME BOY COLOR' : 'GAME BOY';
-    const W = 122, est = (t, fs) => t.length * fs * 0.58;
-    function greedy(title, fs, maxW) {
-      const lines = []; let cur = '';
-      for (let w of title.split(/\s+/)) {
-        if (est(w, fs) > maxW && fs > 11) return null;
-        while (est(w, fs) > maxW) { const n = Math.max(1, Math.floor(maxW / (fs * 0.58)) - 1); if (cur) { lines.push(cur); cur = ''; } lines.push(w.slice(0, n) + '-'); w = w.slice(n); }
-        const t = cur ? cur + ' ' + w : w;
-        if (est(t, fs) <= maxW) cur = t; else { if (cur) lines.push(cur); cur = w; }
-      }
-      if (cur) lines.push(cur);
-      return lines;
-    }
-    function layout(title) {
-      for (const fs of [19, 17, 16, 15, 14, 13, 12, 11]) {
-        let lines = greedy(title, fs, W);
-        if (!lines || lines.length > 3) continue;
-        if (63 - (lines.length - 1) * fs * 1.06 - fs * 0.78 < 29) continue;
-        if (lines.length > 1) {
-          let lo = est(title, fs) / lines.length, hi = W;
-          for (let i = 0; i < 12; i++) { const mid = (lo + hi) / 2; const l = greedy(title, fs, mid); if (l && l.length === lines.length) { hi = mid; lines = l; } else lo = mid; }
-        }
-        return { lines, fs };
-      }
-      return null;
-    }
-    const full = s.title || g.shortTitle || g.file.replace(/\.[^.]+$/, '');
-    let fit = layout(full) || (g.shortTitle && g.shortTitle !== full ? layout(g.shortTitle) : null);
-    if (!fit) { const l = layout(full.slice(0, 30) + '…') || { lines: [full.slice(0, 14) + '…'], fs: 11 }; fit = l; }
-    const lh = fit.fs * 1.06; const base = 63;
-    const text = fit.lines.map((l, i) => `<text x="12" y="${(base - (fit.lines.length - 1 - i) * lh).toFixed(1)}" font-family="Inter,Segoe UI,Arial,sans-serif" font-weight="800" font-size="${fit.fs}" letter-spacing="-.2" fill="#fff">${esc(l)}</text>`).join('');
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 80" width="144" height="80">
-<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${pal[0]}"/><stop offset="1" stop-color="${pal[1]}"/></linearGradient></defs>
-<rect width="144" height="80" fill="url(#g)"/>
-${deco}
-<text x="12" y="19" font-family="Inter,Segoe UI,Arial,sans-serif" font-weight="800" font-size="7.5" letter-spacing="1.6" fill="${pal[2]}">${sysName}</text>
-${text}
-<rect x="0" y="77" width="144" height="3" fill="${pal[2]}" fill-opacity=".85"/>
-</svg>`;
-    return uri(svg);
-  }
 
   // The ICON0 as it will be written, 144x80, as layered DOM. (design A)
   // ICON0 layouts (the PSP app's art.c draws the same five):
@@ -199,7 +126,7 @@ ${text}
   const showK = () => Math.min(6, Math.max(1, Math.round(window.XMB.iconScale || 3)));
   const composed = new Map(), composing = new Map(), queue = [];
   let composedTimer = 0, active = 0, holdUntil = 0, pumpTimer = 0;
-  function iconKey(g) { const s = state[g.id], p = cardPal(); return [s.icon.kind, iconSrc(g) || '', bgSrc(g) || '', s.iconFit, s.title, p ? p.key + '@' + showK() : ''].join('|'); }
+  function iconKey(g) { const s = state[g.id]; return [s.icon.kind, iconSrc(g) || '', bgSrc(g) || '', s.iconFit, s.title, cardPal().key + '@' + showK()].join('|'); }
   // a short string that changes when the icon a card shows would
   function iconSig(g) { const k = iconKey(g); return k.length + ':' + k.slice(-48) + (composed.has(k) ? '+' : '-'); }
   function composeHold(ms) { holdUntil = Math.max(holdUntil, performance.now() + ms); }
@@ -221,14 +148,13 @@ ${text}
   }
   function iconHTML(g, cls) {
     const s = state[g.id]; const ic = iconSrc(g); const bg = bgSrc(g);
-    const mode = s.iconFit, wb = cardPal();
+    const mode = s.iconFit;
     if (s.icon.kind === 'entry') return `<div class="ic0 ${cls || ''}"><div class="l fill" style="background-image:url('${ic}')"></div></div>`;
-    if (!hasIcon(g) && !wb) return `<div class="ic0 ${cls || ''} card"><div class="l fill" style="background-image:url('${titleCard(g)}')"></div></div>`;
     const key = iconKey(g), done = composed.get(key);   // null: it could not be composed
     if (done) return `<div class="ic0 ${cls || ''} ${!hasIcon(g) ? 'card' : mode === 'fit' ? 'transparent' : ''}"><div class="l fill" style="background-image:url('${done}')"></div></div>`;
     if (!composed.has(key) && !composing.has(key)) { composing.set(key, g); queue.push({ key, g }); pumpTimer = setTimeout(pump, 0); }
     if (!hasIcon(g)) return `<div class="ic0 ${cls || ''} card pending"></div>`;
-    // until it is composed: the box art fitted over its blur (Woodblock: the plain card)
+    // until it is composed: the box art fitted over its blur
     return `<div class="ic0 ${cls || ''} pending"><div class="l blur" style="background-image:url('${bg || ic}')"></div><div class="l fit" style="background-image:url('${ic || bg}')"></div></div>`;
   }
   function hasIcon(g) { const s = state[g.id]; return !!(iconSrc(g) || (s.iconFit !== 'fit' && bgSrc(g))); }
@@ -508,19 +434,8 @@ ${text}
     ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.63)'; ctx.shadowBlur = 6; ctx.shadowOffsetY = 2;
     ctx.drawImage(im, r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0, x, y, w, h); ctx.restore();
   }
-  // greedy wrap with canvas metrics; null when a word is wider than maxw
-  function wrapTitle(ctx, t, maxw) {
-    const lines = []; let cur = '';
-    for (const w of t.split(/\s+/).filter(Boolean)) {
-      if (ctx.measureText(w).width > maxw) return null;
-      const n = cur ? cur + ' ' + w : w;
-      if (ctx.measureText(n).width <= maxw) cur = n; else { lines.push(cur); cur = w; }
-    }
-    if (cur) lines.push(cur);
-    return lines;
-  }
   // k: 1 for the ICON0 that is written (144x80), showK() for the one a card shows. Only
-  // Woodblock's own two layouts (the title card, box + title) are drawn larger: they are text.
+  // the two layouts with text (the title card, box + title) are drawn larger.
   async function composeIcon(g, k, blob) {
     const s = state[g.id]; const cv = document.createElement('canvas'); cv.width = 144; cv.height = 80;
     // (a canvas kept in memory, not on the GPU: reading it back never waits for the GPU, which
@@ -528,14 +443,14 @@ ${text}
     const CPU = { willReadFrequently: true };
     let ctx = cv.getContext('2d', CPU); ctx.imageSmoothingQuality = 'high';
     const ic = iconSrc(g), bg = bgSrc(g), mode = s.iconFit, wb = cardPal();
-    k = wb && k > 1 ? k : 1;
+    k = k > 1 ? k : 1;
     const big = () => { cv.width = 144 * k; cv.height = 80 * k; ctx = cv.getContext('2d', CPU); ctx.imageSmoothingQuality = 'high'; ctx.scale(k, k); };
     // (a card's own picture is encoded off the main thread and shown from a blob)
     const out = () => blob ? new Promise((ok, bad) => cv.toBlob(b => b ? ok(URL.createObjectURL(b)) : bad(new Error('no picture')), 'image/png')) : cv.toDataURL('image/png');
     if (s.icon.kind === 'entry') { drawFit(ctx, await loadImg(ic), 144, 80, true); return cv.toDataURL('image/png'); }
     if (!hasIcon(g)) {
-      if (wb) { try { await document.fonts.load(`800 19px ${SERIF}`); } catch (e) { /* the fallback face */ } big(); paintCard(ctx, g, wb); return out(); }
-      drawFit(ctx, await loadImg(titleCard(g)), 144, 80, true); return cv.toDataURL('image/png');
+      try { await document.fonts.load(`800 19px ${SERIF}`); } catch (e) { /* the fallback face */ }
+      big(); paintCard(ctx, g, wb); return out();
     }
     if (!ic) { drawFit(ctx, await loadImg(bg), 144, 80, true); return cv.toDataURL('image/png'); }
     const im = await loadImg(ic);
@@ -552,37 +467,12 @@ ${text}
       ctx.drawImage(im, r.x0, r.y0, rw, rh, Math.floor((144 - w) / 2), Math.floor((80 - h) / 2), w, h);
       return cv.toDataURL('image/png');
     }
-    if (mode === 'side' && wb) {
+    if (mode === 'side') {
       try { await document.fonts.load(`800 15px ${SERIF}`); } catch (e) { /* the fallback face */ }
       big(); paintSide(ctx, g, wb, im, r, k); return out();
     }
     ctx.fillStyle = '#0a0c1e'; ctx.fillRect(0, 0, 144, 80);
     const back = bg ? await loadImg(bg).catch(() => im) : im;
-    if (mode === 'side') {
-      try { await document.fonts.load('800 15px Inter'); } catch (e) { /* the fallback face */ }
-      const title = (s.title || '').trim();
-      let bh = 70, fit = null, bw = 0;
-      for (let k = 0; k < 2 && !fit; k++, bh -= 10) {
-        bw = Math.min(76, Math.round(rw * bh / rh));
-        const tx = 5 + bw + 7;
-        for (const fs of [16, 15, 14, 13, 12, 11]) {
-          ctx.font = `800 ${fs}px Inter, "Segoe UI", Arial, sans-serif`;
-          const lines = wrapTitle(ctx, title, 144 - tx - 5);
-          if (lines && lines.length <= 4 && lines.length * fs * 1.08 <= 72) { fit = { lines, fs, tx, bh }; break; }
-        }
-      }
-      if (!fit) { bh = 70; bw = Math.min(76, Math.round(rw * bh / rh)); fit = { lines: [title.slice(0, 9)], fs: 11, tx: 5 + bw + 7, bh }; }
-      bh = fit.bh; bw = Math.min(76, Math.round(rw * bh / rh)); if (bw === 76) bh = Math.round(rh * 76 / rw);
-      softBackdrop(ctx, back, 0.42);
-      boxWithShadow(ctx, im, r, 5, Math.floor((80 - bh) / 2), bw, bh);
-      ctx.font = `800 ${fit.fs}px Inter, "Segoe UI", Arial, sans-serif`;
-      const lh = fit.fs * 1.08, y0 = 40 - fit.lines.length * lh / 2 + fit.fs * 0.78;
-      fit.lines.forEach((l, j) => {
-        ctx.fillStyle = 'rgba(0,0,0,.59)'; ctx.fillText(l, fit.tx + 1, y0 + j * lh + 1);
-        ctx.fillStyle = '#fff'; ctx.fillText(l, fit.tx, y0 + j * lh);
-      });
-      return cv.toDataURL('image/png');
-    }
     // tile, the blur frame
     const sc = Math.min(140 / rw, 76 / rh), w = Math.round(rw * sc), h = Math.round(rh * sc);
     softBackdrop(ctx, back, 0.6);
@@ -796,7 +686,7 @@ ${text}
 
   function savePrefs() { return H.call('store', { key: 'prefs', value: prefs }).catch(() => {}); }
 
-  window.XMB = { scenario, games, state, pictures, customs, FITS, fitName, onComposed: null, onIcon: null, iconScale: 3, iconSig, iconSoon, composeHold, cardPal, storage, prefs, get devices() { return devices; }, freeMB, fmtMB, ENTRY_KB, titleCard, iconSrc, bgSrc,
+  window.XMB = { scenario, games, state, pictures, customs, FITS, fitName, onComposed: null, onIcon: null, iconScale: 3, iconSig, iconSoon, composeHold, cardPal, storage, prefs, get devices() { return devices; }, freeMB, fmtMB, ENTRY_KB, iconSrc, bgSrc,
     iconHTML, hasIcon, fitLabel, sourceLabel, status, fetchArt, applyFetch, publishArt, sameDevice, makeEntry, removeEntry, repairEntry, scan, refreshDevice,
     pickDevice, setDevice, netStatus, delay, xmbPreview, injectPreviewCSS, savePrefs, where, whereOf, devOf, freeMBOn, folderFor, folderPlanned, categoryOf, composeIcon, composePic, freshState };
 })();

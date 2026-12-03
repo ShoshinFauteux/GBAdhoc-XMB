@@ -11,7 +11,7 @@
 # directory, two relay_client consoles (build them with tests/online/test_online.sh;
 # ONLINE_BIN = their folder).  The window is never on a monitor (XMB_TEST_OFFSCREEN=1, the tests'
 # switch: off every screen, no taskbar button, never activated); only its own PIDs are stopped.
-# THEME: the query the app opens with (default "?theme=woodblock&mode=light", the README's look).
+# THEME: the query the app opens with (default "?mode=light", the README's look; "?mode=dark" for night).
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../../.." && pwd)"
@@ -43,7 +43,7 @@ for c in $CLIPS; do
   fi
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=$PORT --remote-allow-origins=*" \
   XMB_TEST_OFFSCREEN=1 XMB_APPDATA="$(win "$W/appdata")" XMB_FAULT="$FAULT" \
-    "$EXE" --fake-psp "$(win "$W/card")" --ui-dir "$(win "$REPO/desktop/ui")" --open "${THEME:-?theme=woodblock&mode=light}" --size "$SIZE" &
+    "$EXE" --fake-psp "$(win "$W/card")" --ui-dir "$(win "$REPO/desktop/ui")" --open "${THEME:-?mode=light}" --size "$SIZE" &
   APP=$!
   REC_W=1280 REC_H=$H REC_DSF=1 node "$(win "$HERE/rec.mjs")" $PORT rec "$(win "$W/frames")" "$(win "$HERE/desktop-$c.js")" 600
   kill $APP 2>/dev/null

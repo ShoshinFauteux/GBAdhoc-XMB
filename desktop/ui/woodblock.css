@@ -1,5 +1,6 @@
-/* GBAdhoc XMB desktop — the Woodblock theme's own look (brand.css holds its tokens).
-   Everything here is under :root[data-theme=woodblock], so Mono and Graphite are untouched.
+/* GBAdhoc XMB desktop — Woodblock's own look (brand.css holds its tokens).
+   Everything here is nested under :root[data-theme=woodblock], which desktop.html always sets:
+   the selector is kept for its weight over desktop.css and app.css, the structure beneath.
    Paper and indigo ink by day (the light window), the site's dark ground by night (dark).
    The serif (Shippori Mincho) is for names: screen names, a game's title, dialog titles.
    Buttons, chips and pills are pills; hairlines are solid; nothing is violet.
@@ -228,8 +229,6 @@
   .pill.bad{color:var(--bad-text);background:var(--bad-soft);border-color:var(--bad-line)}
   select.sel{height:32px;padding:0 12px;border-radius:999px;background:var(--card);font:500 13px var(--font)}
   input.num{height:32px;box-sizing:border-box;border-radius:999px;padding:0 12px}
-  .th{background:var(--card)}
-  .th.on{border-color:var(--text);box-shadow:0 0 0 1px var(--text)}
 
   .statusbar{height:27px;font-size:12px;color:var(--i2);gap:18px;background:color-mix(in srgb,var(--bg) 70%,var(--deep))}
   .statusbar b{color:var(--text);font-weight:600}

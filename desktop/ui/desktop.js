@@ -696,10 +696,7 @@
     const folders = [X.storage.gbadhoc + '/roms', ...prefs.folders];
     const countIn = (f) => X.games.filter(g => !g.orphan && (g.path || '').toLowerCase().startsWith((X.storage.root + f + '/').toLowerCase())).length;
     const options = cardDirs.filter(f => !folders.some(x => x.toLowerCase() === f.toLowerCase()));
-    const now = root.dataset.theme;
     m.innerHTML = `<div class="tools"><h1>Settings</h1></div><div class="page">
-      <div class="sec"><h3>Appearance</h3>
-        <div class="srow top"><div class="t"><b>Theme</b><small class="p">The colours of this app and of new title cards. Dark and light are at the foot of the side bar.</small></div><div class="themes" id="palette" role="radiogroup" aria-label="Theme">${PALETTES.map(([k, n], i) => `<button role="radio" aria-checked="${now === k}" class="th ${now === k ? 'on' : ''}" data-p="${k}"><span class="pv" style="background:${THEME_PV[k][0]}">${THEME_PV[k][1]}</span><span class="n">${n}${i === 0 ? '<small>Default</small>' : ''}</span></button>`).join('')}</div></div></div>
       <div class="sec"><h3>Folders to scan on ${esc(X.where())}</h3>${folders.map((f, i) => `<div class="srow"><div class="t"><b class="path">${esc(f)}</b><small class="p">${countIn(f)} ROMs</small></div>${i === 0 ? '<span class="pill ok">GBAdhoc’s own</span>' : `<button class="b sm" data-rm="${esc(f)}">Remove</button>`}</div>`).join('')}
         <div class="srow"><div class="t"><b>Add a folder</b><small class="p">ROMs outside GBAdhoc's roms folder get an absolute ${esc(X.storage.kind)}: path in launch.ini</small></div><select class="sel" id="addf" ${options.length ? '' : 'disabled'}>${options.length ? options.map(f => `<option>${esc(f)}</option>`).join('') : '<option>No other folders</option>'}</select><button class="b sm" id="addb" ${options.length ? '' : 'disabled'}>Add</button><button class="b sm" id="rescan" ${connected() ? '' : 'disabled'}>Rescan</button></div></div>
       <div class="sec"><h3>Art</h3>
@@ -713,7 +710,6 @@
         <div class="srow"><div class="t"><b>Launcher</b><small class="p">Every entry gets the same 130 KB launcher; updating GBAdhoc updates every entry</small></div><span class="pill">1.0 · built in</span></div>
         <div class="srow"><div class="t"><b>Written straight through to the stick</b><small class="p">Every file is flushed as it is written and checked after, and an entry only appears in PSP/GAME once it is whole, so pulling the cable never leaves half an entry</small></div><span class="pill ok">Always</span></div></div>
       <div class="sec"><h3>About</h3><div class="srow"><div class="t"><b>GBAdhoc XMB ${esc(hello ? hello.version : '0.3.0-beta.1')}</b><small class="p">A sibling of GBAdhoc. Box art: libretro-thumbnails (Named_Boxarts). Hero art: GBAdhoc-heroart. No-Intro names: libretro-database. The PSP picture: a render of the "Sony PSP" 3D model by Ilya Ostrovsky (sketchfab.com/strov), CC BY 4.0. WebView2 ${esc(hello ? hello.runtime : '')}.</small></div></div></div></div>`;
-    m.querySelectorAll('#palette button').forEach(b => b.addEventListener('click', () => { if (b.dataset.p === root.dataset.theme) return; transit('theme', () => { setPalette(b.dataset.p); prefs.palette = b.dataset.p; X.savePrefs(); render(); }); }));
     m.querySelectorAll('.tog[data-p]').forEach(t => t.addEventListener('click', () => { prefs[t.dataset.p] = !prefs[t.dataset.p]; X.savePrefs(); render(); }));
     m.querySelector('#region').addEventListener('change', e => { prefs.region = e.target.value; X.savePrefs(); });
     m.querySelectorAll('[data-rm]').forEach(b => b.addEventListener('click', () => { prefs.folders = prefs.folders.filter(f => f !== b.dataset.rm); X.savePrefs(); toast('Folder removed; rescan to update the library', 'ok'); render(); }));
@@ -893,21 +889,8 @@
   });
 
   // ---------- chrome wiring ----------
-  // the colour theme (brand.css: <html data-theme>); dark/light is the window's own data-theme
-  // Woodblock is day and night in one: its light window is the paper, its dark one Woodblock Night.
-  const PALETTES = [['woodblock', 'Woodblock'], ['mono', 'Mono'], ['graphite', 'Graphite']];
-  // Settings › Theme: each card's little picture (ground, text, button or the print)
-  const THEME_PV = {
-    woodblock: ['#ebe2cb', '<i style="right:16px;top:8px;width:34px;height:34px;border-radius:50%;background:#f5eed9"></i><i style="left:9px;top:11px;width:52px;height:6px;background:#25213b"></i><i style="left:9px;top:22px;width:34px;height:4px;background:#8a8598"></i><i style="left:0;right:0;bottom:0;height:17px;border-radius:0;background:linear-gradient(180deg,#8d84a6,#4a4273)"></i>'],
-    mono: ['#0b0b0c', '<i style="left:9px;top:11px;width:52px;height:6px;background:#eeeeec"></i><i style="left:9px;top:22px;width:34px;height:4px;background:#8a8a8e"></i><i style="left:9px;bottom:9px;width:40px;height:12px;border-radius:6px;background:#d6d8dc"></i>'],
-    graphite: ['#171719', '<i style="left:9px;top:11px;width:52px;height:6px;background:#f1f1f0"></i><i style="left:9px;top:22px;width:34px;height:4px;background:#858589"></i><i style="left:9px;bottom:9px;width:40px;height:12px;border-radius:6px;background:#2f2f33;box-shadow:0 0 0 1.5px #fff"></i>']
-  };
-  function setPalette(p) {
-    // Woodblock for new installs and for a saved theme that is gone (slate, teal, classic);
-    // a saved Mono or Graphite is kept
-    if (!PALETTES.some(x => x[0] === p)) p = 'woodblock';
-    root.dataset.theme = p;
-  }
+  // Woodblock is day and night in one: the light window is the paper, the dark one Woodblock
+  // Night (the window's own data-theme). There is no other theme to choose.
   function setTheme(t) {
     win.dataset.theme = t; $('theme').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.t === t));
     document.body.classList.toggle('light', t === 'light');
@@ -953,11 +936,11 @@
     ['800 19px "Shippori Mincho"', '700 27px "Shippori Mincho"', '800 8px Inter', '500 12px "JetBrains Mono"'].forEach(f => document.fonts.load(f).catch(() => {}));
     const st = hello.store || {};
     if (st.prefs) Object.assign(prefs, st.prefs);
+    delete prefs.palette;   // a colour theme saved by an older version (Mono, Graphite, ...): Woodblock is the only one
     if (!Array.isArray(prefs.folders)) prefs.folders = [];
     if (st.queue && st.queue.ids && st.queue.ids.length) { queueState = st.queue; queueState.paused = true; }
     $('ver').textContent = 'GBAdhoc XMB ' + hello.version;
     onPrefs(); onlineLoop(); pollOnline().then(() => { if (onView.autoHost && !(onSt && onSt.running)) startHosting(); });
-    setPalette(prefs.palette);
     setTheme(prefs.theme || (hello.dark ? 'dark' : 'light'));
     X.netStatus().then(n => { netInfo = n; render(); });
     await scan();
@@ -967,11 +950,8 @@
 
   // demo deep links (screenshots and tests): ?demo=insp:<title words> | picker:.. | make:.. | queue | settings | art | light
   function runDemo() {
-    const th = /[?&]theme=([a-z]+)/.exec(location.search);
-    if (th) setPalette(th[1]);
     const md = /[?&]mode=(dark|light)/.exec(location.search);
-    if (md) setTheme(md[1]);
-    if (th || md) render();
+    if (md) { setTheme(md[1]); render(); }
     const demo = /[?&]demo=([a-z]+)(?::([^&]+))?/.exec(location.search);
     if (!demo) return;
     const want = decodeURIComponent(demo[2] || '').toLowerCase();
@@ -991,6 +971,6 @@
     if (demo[1] === 'queue') runQueue(X.games.filter(x => x.recognised && !x.entry && !x.orphan), 'make', 0, false);
   }
 
-  window.DESK = { ui, render, go, openGame, moveCursor, transit, setTheme, get lib() { return lib; }, startHosting, stopHosting, netCheck, pollOnline, get online() { return onSt; }, get onlineCheck() { return onCheck; }, onView, setPalette, PALETTES, scan, runQueue, resumeQueue, makeFlow, fetchFlow, pickerSheet, get running() { return running; }, get queueState() { return queueState; } };
+  window.DESK = { ui, render, go, openGame, moveCursor, transit, setTheme, get lib() { return lib; }, startHosting, stopHosting, netCheck, pollOnline, get online() { return onSt; }, get onlineCheck() { return onCheck; }, onView, scan, runQueue, resumeQueue, makeFlow, fetchFlow, pickerSheet, get running() { return running; }, get queueState() { return queueState; } };
   start().catch(e => { ui.scanning = false; toast(e.message, 'bad'); render(); });
 })();

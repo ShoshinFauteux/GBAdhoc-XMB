@@ -152,7 +152,8 @@ echo '{"folders": ["XMB_Golden_Sun_2"], "absent": ["XMB_Golden_Sun"], "romMissin
  "XMB_Golden_Sun_2": {"rom": "Golden Sun (USA, Europe).gba"}}' > "$OUT/exists-expect.json"
 cardcheck "$OUT/exists-expect.json"
 
-echo "== nopsp: nothing connected"
+echo "== nopsp: nothing connected (and settings saved by an older version: the Mono theme)"
+mkdir -p "$OUT/appdata-nopsp" && printf '{"prefs":{"palette":"mono","theme":"light"}}' > "$OUT/appdata-nopsp/prefs.json"
 app nopsp nopsp "$OUT/no-such-psp" && result "$OUT/nopsp.json"
 
 echo "== go: a PSP Go's internal storage"

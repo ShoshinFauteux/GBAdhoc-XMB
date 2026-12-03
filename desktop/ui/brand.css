@@ -1,15 +1,12 @@
 /* GBAdhoc XMB — design tokens, shared by the desktop app (this file) and the PSP app
-   (psp/theme.c holds the same values as a C table). Three themes, chosen in Settings:
-     woodblock  the GBAdhoc 5.0.0 print: warm paper and indigo ink by day, the site's dark
-                ground with moon cream as the one light by night (the default)
-     mono       true mono black: dark greys, off-white text, a soft silver accent
-     graphite   neutral graphite, white focus, the logo's amber accent
-   The theme is <html data-theme="...">; dark and light are the window's own data-theme
-   (desktop.css). Each theme block holds its dark values; the light window reads the
-   --dl-* tokens. Woodblock's dark is "Woodblock Night", its light the paper.
-   A saved theme that no longer exists (slate, teal, classic) falls back to Woodblock.
-   The GBAdhoc rainbow belongs to the logo and the arc loader in every theme.
-   tools/test_themes.py checks that every theme defines every token. */
+   (psp/theme.c holds the same values as a C table). One theme, Woodblock, the GBAdhoc
+   5.0.0 print, in two forms: warm paper and indigo ink by day, the site's dark ground with
+   moon cream as the one light by night. Dark and light are the window's own data-theme
+   (desktop.css): the tokens below are the dark values ("Woodblock Night"); the light
+   window, the paper, reads the --dl-* tokens. There is nothing to choose in Settings, and a
+   theme saved by an older version (mono, graphite, slate, teal, classic) is ignored.
+   The GBAdhoc rainbow belongs to the logo and the arc loader.
+   tools/test_themes.py checks the tokens against what the UI reads and against the PSP's. */
 :root {
   --r-violet: #8d7bf3;
   --r-lime:   #8ac32a;
@@ -29,11 +26,11 @@
   --wm-light: url(assets/logo-light.svg);
 }
 
-/* Woodblock (the default, owner 2026-12-02). Flat grounds, solid hairlines, no violet accent:
+/* Woodblock (owner 2026-12-02). Flat grounds, solid hairlines, no violet accent:
    buttons, focus and selection are ink by day and moon cream by night. Status is the lobby's:
    green = linked / in the XMB, amber = waiting / no art yet, seal red = wrong or destructive.
    Violet survives only as the 3 px rule under a GBA title card (the site's system colour). */
-:root, :root[data-theme=woodblock] {
+:root {
   /* dark = Woodblock Night */
   --ink-0: #0e0e13;   /* deepest */
   --ink-1: #131318;
@@ -84,9 +81,7 @@
   --xmb-wave-b: #163a8a;
   --xmb-wave-c: #081433;
 
-  /* generated title cards: Woodblock paints its own card (--card-bg and its friends below);
-     the hue family is for the themes that keep the HSL painter */
-  --card-gba-hue: 0; --card-gba-sat: 0; --card-gba-light: 0; --card-other-hue: 0; --card-spread: 0;
+  /* generated title cards and the Box + title icon: the card's ground, ink and moon */
   --card-bg: #1b1a26; --card-ink: #efe6cf; --card-moon: #2a2838;
   --sys-gba: #8f80ff; --sys-gb: #9bbc0f; --sys-gbc: #1fb8b0;        /* the 3 px rule on an icon */
 
@@ -116,177 +111,5 @@
   --dl-strip: url(assets/clouds-day.jpg);
   --dl-psp-img: url(assets/psp-paper@2x.png);
   --dl-card-bg: #efe7d2; --dl-card-ink: #25213b; --dl-card-moon: #f8f2df;
-  --dl-sys-gba: #4f3fc4; --dl-sys-gb: #6f9414; --dl-sys-gbc: #0b7d77;
-}
-
-/* Mono (owner 2026-11-05). True mono: near-black ground, layered dark greys for
-   surfaces and cards, off-white and mid-grey text, one restrained light accent (soft silver).
-   No orange or yellow anywhere; warnings are a muted sand so they never read as an accent. The
-   XMB badge is an outline (app.css). Gradients stop short of pure black (the PSP LCD crushes it). */
-:root[data-theme=mono] {
-  --ink-0: #0b0b0c;   /* deepest */
-  --ink-1: #111113;
-  --ink-2: #18181a;
-  --ink-3: #212124;
-  --ink-4: #2c2c30;
-  --line: rgba(255,255,255,.10);
-  --line-2: rgba(255,255,255,.20);
-  --fg: #eeeeec;
-  --fg-2: #c6c6c4;
-  --fg-3: #a2a2a0;
-  --fg-4: #8a8a8e;
-
-  /* accent: soft silver, light against the black */
-  --accent: #d6d8dc;
-  --accent-ink: #0b0b0c;
-  --accent-hover: #e8e9ec;
-  --accent-text: #e4e6ea;
-  --accent-soft: rgba(214,216,220,.12);
-  --accent-glow: rgba(214,216,220,.24);
-  --accent-edge: #f4f5f7;
-  --focus: #ffffff;                  /* white ring */
-  --focus-in: #0b0b0c;               /* dark gap inside it */
-  --sel: rgba(255,255,255,.11);      /* selected row / nav / chip: grey */
-  --cross: #8fc1ee;                  /* the PSP's cross glyph is blue */
-
-  /* status: the logo's lime and pink; warn is a muted sand, info a cool grey-blue */
-  --ok: var(--r-lime);   --ok-text: #b7ea5c; --ok-soft: rgba(138,195,42,.12); --ok-line: rgba(138,195,42,.45);
-  --warn: #c8b68e; --warn-text: #ddcfab; --warn-text-2: #ece3cc; --warn-soft: rgba(200,182,142,.14); --warn-line: rgba(200,182,142,.5);
-  --bad: var(--r-pink);  --bad-text: #ff8aa8; --bad-text-2: #ffc4d3; --bad-soft: rgba(239,63,109,.12); --bad-line: rgba(239,63,109,.4);
-  --info: #8ea4ba; --info-text: #b9cadb; --info-text-2: #dbe5ef; --info-soft: rgba(142,164,186,.14); --info-line: rgba(142,164,186,.45);
-
-  /* surfaces: layered greys, never pure black */
-  --page-bg: radial-gradient(120% 90% at 50% 110%,#1e1e20 0%,#0e0e0f 55%,#09090a 100%);
-  --bar-bg: rgba(13,13,14,.6);
-  --bar-bg-2: rgba(13,13,14,.8);
-  --toast-bg: rgba(13,13,14,.96);
-  --app-bg: radial-gradient(90% 70% at 100% 0,#262629 0%,#151517 42%,#0d0d0e 100%);
-  --app-glow: rgba(255,255,255,.06);
-  --panel-bg: linear-gradient(160deg,#252528,#151517);
-  --strip-fade: #131315;
-  --empty-a: #2c2c30;
-  --empty-b: #18181a;
-
-  /* the XMB preview: the PSP's own classic blue wave, not the app's colour */
-  --xmb-bg: #0e1a3a;
-  --xmb-wave-a: #2e63c9;
-  --xmb-wave-b: #163a8a;
-  --xmb-wave-c: #081433;
-
-  /* generated title cards (no art yet): near-neutral greys with a faint cool cast */
-  --card-gba-hue: 220; --card-gba-sat: 8; --card-gba-light: 32; --card-other-hue: 220; --card-spread: 30;
-  --card-bg: none; --card-ink: none; --card-moon: none;             /* none: the HSL painter */
-  --sys-gba: #8f80ff; --sys-gb: #9bbc0f; --sys-gbc: #1fb8b0;
-
-  /* no woodblock here: no moon, no strip, Inter everywhere */
-  --label: #8a8a8e; --moon: transparent; --scrim: rgba(5,6,15,.55);
-  --strip: none;
-  --psp-img: url(assets/psp@2x.png);
-  --serif: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
-
-  /* desktop window, dark */
-  --d-bg: #111113; --d-bg-2: #18181a; --d-bg-3: #202023; --d-panel: #141416; --d-card: #1b1b1e;
-  /* desktop window, light (the silver accent turns black there, so buttons keep their contrast) */
-  --dl-bg: #f4f4f4; --dl-bg-2: #e9e9ea; --dl-bg-3: #dededf;
-  --dl-panel: #ffffff; --dl-card: #ffffff; --dl-field: #ffffff;
-  --dl-text: #151516; --dl-text-2: #3a3a3d; --dl-text-3: #535357; --dl-text-4: #5d5d62;
-  --dl-line: rgba(21,21,22,.1); --dl-line-2: rgba(21,21,22,.2); --dl-hover: rgba(21,21,22,.05); --dl-sel: rgba(21,21,22,.08);
-  --dl-accent: #1b1b1d; --dl-accent-ink: #f4f4f4; --dl-accent-hover: #333336; --dl-accent-text: #2b2b2e;
-  --dl-accent-soft: rgba(21,21,22,.07); --dl-accent-glow: rgba(21,21,22,.18);
-  --dl-ok: #8ac32a; --dl-ok-text: #46710a; --dl-ok-bg: rgba(138,195,42,.12); --dl-ok-line: rgba(138,195,42,.45);
-  --dl-warn: #c8b68e; --dl-warn-text: #6a5a30; --dl-warn-bg: rgba(200,182,142,.14); --dl-warn-line: rgba(200,182,142,.5);
-  --dl-bad: #ef3f6d; --dl-bad-text: #b8123f; --dl-bad-bg: rgba(239,63,109,.12); --dl-bad-line: rgba(239,63,109,.4);
-  --dl-info-text: #3b5168; --dl-info-bg: rgba(142,164,186,.14); --dl-info-line: rgba(142,164,186,.45);
-  --dl-focus: #151516;   /* the focus ring on light surfaces */
-  --dl-shadow: 0 10px 30px rgba(20,22,46,.14);
-  --dl-label: #5d5d62; --dl-moon: transparent; --dl-scrim: rgba(5,6,15,.55);
-  --dl-strip: none;
-  --dl-psp-img: url(assets/psp@2x.png);
-  --dl-card-bg: none; --dl-card-ink: none; --dl-card-moon: none;
-  --dl-sys-gba: #4f3fc4; --dl-sys-gb: #6f9414; --dl-sys-gbc: #0b7d77;
-}
-
-/* Graphite. Neutral near-black, no blue cast. Focus is white on grey; the one
-   warm accent is the logo's amber. Warnings move to orange so they never read as the accent. */
-:root[data-theme=graphite] {
-  --ink-0: #0a0a0b;   /* deepest */
-  --ink-1: #111112;
-  --ink-2: #19191b;
-  --ink-3: #232326;
-  --ink-4: #2f2f33;
-  --line: rgba(255,255,255,.09);
-  --line-2: rgba(255,255,255,.18);
-  --fg: #f1f1f0;
-  --fg-2: #c8c8c6;
-  --fg-3: #a1a19f;
-  --fg-4: #858589;
-
-  /* accent: the logo's amber, warm against the graphite */
-  --accent: #f5c518;
-  --accent-ink: #141004;
-  --accent-hover: #ffd43a;
-  --accent-text: #f7d45c;
-  --accent-soft: rgba(245,197,24,.14);
-  --accent-glow: rgba(245,197,24,.30);
-  --accent-edge: #ffe596;
-  --focus: #ffffff;                  /* white ring */
-  --focus-in: #0a0a0b;               /* dark gap inside it */
-  --sel: rgba(255,255,255,.10);      /* selected row / nav / chip: grey, not coloured */
-  --cross: #8fc1ee;                  /* the PSP's cross glyph is blue */
-
-  /* status: warn is orange here, so it is never mistaken for the accent */
-  --ok: var(--r-lime);   --ok-text: #b7ea5c; --ok-soft: rgba(138,195,42,.12); --ok-line: rgba(138,195,42,.45);
-  --warn: #f2842b; --warn-text: #ffb36b; --warn-text-2: #ffd3a8; --warn-soft: rgba(242,132,43,.14); --warn-line: rgba(242,132,43,.5);
-  --bad: var(--r-pink);  --bad-text: #ff8aa8; --bad-text-2: #ffc4d3; --bad-soft: rgba(239,63,109,.12); --bad-line: rgba(239,63,109,.4);
-  --info: var(--r-teal); --info-text: #7fe2dd; --info-text-2: #c8f3f1; --info-soft: rgba(31,181,176,.14); --info-line: rgba(31,181,176,.45);
-
-  /* surfaces */
-  --page-bg: radial-gradient(120% 90% at 50% 110%,#222224 0%,#0f0f10 55%,#060607 100%);
-  --bar-bg: rgba(14,14,15,.6);
-  --bar-bg-2: rgba(14,14,15,.8);
-  --toast-bg: rgba(14,14,15,.96);
-  --app-bg: radial-gradient(90% 70% at 100% 0,#2a2a2e 0%,#171719 42%,#0d0d0e 100%);
-  --app-glow: rgba(255,255,255,.07);
-  --panel-bg: linear-gradient(160deg,#28282c,#161618);
-  --strip-fade: #141415;
-  --empty-a: #303034;
-  --empty-b: #19191b;
-
-  /* the XMB preview: the PSP's own classic blue wave, not the app's colour */
-  --xmb-bg: #0e1a3a;
-  --xmb-wave-a: #2e63c9;
-  --xmb-wave-b: #163a8a;
-  --xmb-wave-c: #081433;
-
-  /* generated title cards (no art yet): muted steel, no violet */
-  --card-gba-hue: 216; --card-gba-sat: 28; --card-gba-light: 36; --card-other-hue: 216; --card-spread: 50;
-  --card-bg: none; --card-ink: none; --card-moon: none;             /* none: the HSL painter */
-  --sys-gba: #8f80ff; --sys-gb: #9bbc0f; --sys-gbc: #1fb8b0;
-
-  /* no woodblock here: no moon, no strip, Inter everywhere */
-  --label: #858589; --moon: transparent; --scrim: rgba(5,6,15,.55);
-  --strip: none;
-  --psp-img: url(assets/psp@2x.png);
-  --serif: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
-
-  /* desktop window, dark */
-  --d-bg: #121214; --d-bg-2: #19191b; --d-bg-3: #212124; --d-panel: #151517; --d-card: #1c1c1f;
-  /* desktop window, light */
-  --dl-bg: #f4f4f4; --dl-bg-2: #e9e9ea; --dl-bg-3: #dedfe1;
-  --dl-panel: #ffffff; --dl-card: #ffffff; --dl-field: #ffffff;
-  --dl-text: #161617; --dl-text-2: #3c3c3f; --dl-text-3: #55555a; --dl-text-4: #5f5f65;
-  --dl-line: rgba(22,22,23,.1); --dl-line-2: rgba(22,22,23,.18); --dl-hover: rgba(22,22,23,.05); --dl-sel: rgba(22,22,23,.08);
-  --dl-accent: #f5c518; --dl-accent-ink: #141004; --dl-accent-hover: #ffd43a; --dl-accent-text: #7a5e00;
-  --dl-accent-soft: rgba(245,197,24,.14); --dl-accent-glow: rgba(245,197,24,.30);
-  --dl-ok: #8ac32a; --dl-ok-text: #46710a; --dl-ok-bg: rgba(138,195,42,.12); --dl-ok-line: rgba(138,195,42,.45);
-  --dl-warn: #f2842b; --dl-warn-text: #9a4a00; --dl-warn-bg: rgba(242,132,43,.14); --dl-warn-line: rgba(242,132,43,.5);
-  --dl-bad: #ef3f6d; --dl-bad-text: #b8123f; --dl-bad-bg: rgba(239,63,109,.12); --dl-bad-line: rgba(239,63,109,.4);
-  --dl-info-text: #0c6a66; --dl-info-bg: rgba(31,181,176,.14); --dl-info-line: rgba(31,181,176,.45);
-  --dl-focus: #161617;   /* the focus ring on light surfaces */
-  --dl-shadow: 0 10px 30px rgba(20,22,46,.14);
-  --dl-label: #5f5f65; --dl-moon: transparent; --dl-scrim: rgba(5,6,15,.55);
-  --dl-strip: none;
-  --dl-psp-img: url(assets/psp@2x.png);
-  --dl-card-bg: none; --dl-card-ink: none; --dl-card-moon: none;
   --dl-sys-gba: #4f3fc4; --dl-sys-gb: #6f9414; --dl-sys-gbc: #0b7d77;
 }

@@ -85,6 +85,23 @@
     const X = window.XMB;
     check('no PSP: disconnected', X.scenario.pspDisconnected);
     check('no PSP: waiting screen', !!document.querySelector('.waiting'));
+    // test_app.sh saved settings from an older version for this case: the Mono theme, light window
+    const D = window.DESK, root = document.documentElement, win = document.getElementById('win');
+    check('saved Mono theme: the app is Woodblock', root.dataset.theme === 'woodblock', root.dataset.theme);
+    check('saved Mono theme: forgotten, the light window kept', !('palette' in X.prefs) && X.prefs.theme === 'light' && win.dataset.theme === 'light', JSON.stringify(X.prefs));
+    const cs = getComputedStyle(win);
+    check('Woodblock by day: paper ground, ink text, the paper title card',
+      cs.getPropertyValue('--bg').trim() === '#ebe2cb' && cs.getPropertyValue('--text').trim() === '#25213b' && cs.getPropertyValue('--cbg').trim() === '#efe7d2',
+      [cs.getPropertyValue('--bg'), cs.getPropertyValue('--text'), cs.getPropertyValue('--cbg')].join(' '));
+    D.setTheme('dark');
+    check('Woodblock by night: the dark ground, moon cream, the dark title card',
+      cs.getPropertyValue('--bg').trim() === '#0e0e13' && cs.getPropertyValue('--accent').trim() === '#efe6cf' && cs.getPropertyValue('--cbg').trim() === '#1b1a26',
+      [cs.getPropertyValue('--bg'), cs.getPropertyValue('--accent'), cs.getPropertyValue('--cbg')].join(' '));
+    D.setTheme('light');
+    D.ui.view = 'settings'; D.render();
+    const page = document.querySelector('#main .page');
+    check('Settings: no theme to choose', !!page && /Downloaded art cache/.test(page.textContent) && !document.querySelector('#palette, .themes, [data-p=mono], [data-p=graphite]') && !/Mono|Graphite|Theme/.test(page.textContent), page ? page.textContent.slice(0, 80) : 'no page');
+    check('Dark and Light are the only choice', [...document.querySelectorAll('#theme button')].map(b => b.dataset.t).join() === 'dark,light');
   }
 
   async function full() {

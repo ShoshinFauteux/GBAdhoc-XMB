@@ -1,7 +1,7 @@
 /* GBAdhoc XMB desktop: the design's window is now the real window.
-   desktop.css is design A's, re-tokenised for the themes (brand.css); this file adapts it to the app
-   and holds what every theme shares: the new pieces (code tiles, the link light, theme cards) and
-   the motion. woodblock.css, loaded last, is the Woodblock theme's own look. */
+   desktop.css is design A's, re-tokenised (brand.css); this file adapts it to the app and holds
+   the structure of the new pieces (code tiles, the link light) and the motion. woodblock.css,
+   loaded last, is Woodblock's own look. */
 /* the confidence chips sit on a dark plate in light mode too: they keep the dark-mode text tints */
 :root{--chip-ok:var(--ok-text);--chip-warn:var(--warn-text);--chip-bad:var(--bad-text)}
 @font-face{font-family:"Inter";font-style:normal;font-weight:100 900;font-display:block;src:url(fonts/Inter-latin.woff2) format("woff2")}
@@ -43,23 +43,11 @@ body.light{background:var(--dl-bg)}
 .waiting ol li{display:flex;gap:10px;align-items:center}
 .waiting ol li b{width:20px;height:20px;border-radius:50%;background:var(--sel);color:var(--text);display:inline-flex;align-items:center;justify-content:center;font-size:11px;flex:0 0 auto}
 /* a render of the real PSP (sony_psp.glb, CC BY 4.0: Settings > About), 760x456 for 2x screens;
-   which render is the theme's (--psp: Woodblock shows its own library on the PSP's screen) */
+   --psp is the day's or the night's render, with the PSP app's own library on its screen */
 .win{--dev-px:1}
 .waiting .psp{display:block;width:min(380px,calc(760px * var(--dev-px)));max-width:72%;aspect-ratio:760/456;margin:-20px 0 -24px;background:var(--psp) center/contain no-repeat;user-select:none;animation:pspin .5s var(--ease) both}
 @keyframes pspin{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 
-/* Settings > Theme: one card per theme, a small picture of its ground, text and button */
-.themes{display:flex;gap:12px;flex-wrap:wrap}
-.th{width:154px;border:1px solid var(--bd);border-radius:12px;padding:7px 7px 8px;display:grid;gap:7px;background:var(--panel);cursor:pointer;font:inherit;color:var(--text);text-align:left;transition:transform .15s var(--ease)}
-.th:hover{transform:translateY(-1px)}
-.th.on{border-color:var(--focus);box-shadow:0 0 0 1px var(--focus)}
-.th:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-.th .pv{display:block;height:62px;border-radius:7px;position:relative;overflow:hidden;border:1px solid rgba(0,0,0,.18)}
-.th .pv i{position:absolute;border-radius:2px}
-.th .n{display:flex;align-items:center;justify-content:space-between;font-weight:600;font-size:13px;padding:0 3px}
-.th .n small{font:500 10.5px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--text-3)}
-.srow.top{align-items:flex-start}
-.srow.top .t{flex:0 0 230px}
 
 /* a banner's action button keeps the banner's own colour */
 .banner .b.sm{height:24px}
@@ -172,10 +160,7 @@ details#on-logbox[open] summary h3::after{content:" ▾"}
 .note{max-width:100%;box-sizing:border-box}
 .oacts{margin-top:10px;display:flex;gap:8px;flex-wrap:wrap}
 
-/* ---- Mono: the XMB badge is an outline in the text colour, never a filled plate ---- */
-:root[data-theme=mono] .rail .logo .xmb,:root[data-theme=mono] .brand .xmb{background:none;color:var(--text,var(--fg));box-shadow:inset 0 0 0 1.5px currentColor}
-
-/* ---- motion (every theme): one easing curve (--ease), 180 to 280 ms, transform and opacity
+/* ---- motion: one easing curve (--ease), 180 to 280 ms, transform and opacity
    only wherever a list is involved. Nothing here holds input: a view transition's overlay takes
    no pointer events, a closing dialog takes none, and prefers-reduced-motion turns it all off
    (desktop.js then skips the transitions too). ---- */
