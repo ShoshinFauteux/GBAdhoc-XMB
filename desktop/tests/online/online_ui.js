@@ -134,7 +134,7 @@ for (const [name, o, title, shared] of cases) {
   // the live part comes in pieces the poll redraws one by one
   const pp = O.parts(S({ codes }), {});
   check('parts: note, codes, rooms, pc', ['note', 'codes', 'rooms', 'pc'].every(k => typeof pp[k] === 'string' && pp[k]) && pp.noteData.tone === 'ok' && pp.noteData.running === true);
-  check('parts: statusHTML is the four of them', h === `<div id="on-note">${pp.note}</div><div id="on-codes">${pp.codes}</div><div id="on-rooms">${pp.rooms}</div><div id="on-pc">${pp.pc}</div>`);
+  check('parts: statusHTML is the four of them, and the USB section\'s slot', h === `<div id="on-note">${pp.note}</div><div id="on-usb"></div><div id="on-codes">${pp.codes}</div><div id="on-rooms">${pp.rooms}</div><div id="on-pc">${pp.pc}</div>`);
 }
 // router blocks hosting: one fix, said plainly; troubleshooting from real sessions; auto host
 {
