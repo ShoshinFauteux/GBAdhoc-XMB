@@ -29,6 +29,7 @@ typedef struct
                              (a Categories Lite category), or "" */
    char install_title[128];
    int fake;
+   int lab;               /* a Lab console's card (GBALAB/): never listed, never touched */
 } psp_dev;
 
 typedef void (*psp_prog)(void *ctx, const char *json_obj);

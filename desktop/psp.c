@@ -360,6 +360,10 @@ static void fill_space(psp_dev *d)
  * PSP/COMMON/GBAdhocXMB/id.txt, written the first time the app sees a PSP's
  * storage (one that reports itself as a PSP, or has GBAdhoc on it) and read
  * ever after.  A PSP Go's two storages each have one. */
+static void dev_uid_write(psp_dev *d);
+
+/* While listing (every poll): only READ id.txt.  Nothing is written to a storage the
+ * person has not chosen: dev_uid_write() runs from psp_scan, for the storage scanned. */
 static void dev_uid(psp_dev *d)
 {
    char dir[1100], p[1200];
@@ -377,6 +381,16 @@ static void dev_uid(psp_dev *d)
          return;
       d->uid[0] = '\0';
    }
+}
+
+static void dev_uid_write(psp_dev *d)
+{
+   char dir[1100], p[1200];
+   size_t i;
+   if (d->uid[0] || d->lab)
+      return;
+   u_join(dir, sizeof(dir), d->root, "PSP/COMMON/GBAdhocXMB");
+   u_join(p, sizeof(p), dir, "id.txt");
    if (!d->psp && !d->install[0])
       return;                       /* some other drive with a PSP folder: not written to */
    {
@@ -396,9 +410,36 @@ static void dev_uid(psp_dev *d)
    }
 }
 
+/* A Lab console's Memory Stick (GBAdhoc-Lab): it has GBALAB/ at the top and is mounted on
+ * this PC only during the Lab's card windows, which may unmount it at any moment; the Lab
+ * forbids any PC write outside GBALAB/.  Such a volume is not listed as a PSP at all (no
+ * scan, no id.txt, no art, no entries, no recovery can reach it through psp_find); the
+ * UI is told only that it is there ("Lab console (ignored)").  The test is one directory
+ * check, before anything else is read. */
+static char g_lab_seen[26];
+static int is_lab_volume(const char *root)
+{
+   char p[1100];
+   u_join(p, sizeof(p), root, "GBALAB");
+   return u_is_dir(p);
+}
+static void lab_note(char letter, const char *root)
+{
+   int k = letter >= 'A' && letter <= 'Z' ? letter - 'A' : -1;
+   if (k >= 0 && g_lab_seen[k])
+      return;
+   if (k >= 0)
+      g_lab_seen[k] = 1;
+   u_log("%s: a Lab console's card (GBALAB/): ignored, never read or written", root);
+}
+
+static int g_nlab;
+static char g_lab_root[8][1024];
+
 int psp_devices(psp_dev *out, int cap)
 {
    int n = 0, i;
+   g_nlab = 0;
    if (g_nfake)
    {
       for (i = 0; i < g_nfake && n < cap; i++)
@@ -408,6 +449,13 @@ int psp_devices(psp_dev *out, int cap)
          u_join(p, sizeof(p), g_fake[i].root, "PSP");
          if (!u_is_dir(p))
             continue;               /* "unplugged" */
+         if (is_lab_volume(g_fake[i].root))
+         {
+            lab_note(0, g_fake[i].root);
+            if (g_nlab < 8)
+               snprintf(g_lab_root[g_nlab++], sizeof(g_lab_root[0]), "%s", g_fake[i].root);
+            continue;
+         }
          memset(d, 0, sizeof(*d));
          snprintf(d->id, sizeof(d->id), "F%d", i);
          snprintf(d->root, sizeof(d->root), "%s", g_fake[i].root);
@@ -425,8 +473,30 @@ int psp_devices(psp_dev *out, int cap)
       }
       return n;
    }
+   /* Tests: real volumes OFF.  XMB_NO_REAL_VOLUMES=1, and always under XMB_TEST_OFFSCREEN=1:
+    * no drive letter is looked at, ever, even with no --fake-psp (a PC running the tests
+    * may have the owner's PSP or a Lab console's card mounted).  The real path below logs
+    * "volumes: looking at drive letters" once; the test scripts fail on that line. */
    {
-      DWORD mask = GetLogicalDrives();
+      char v[8];
+      DWORD k1 = GetEnvironmentVariableA("XMB_NO_REAL_VOLUMES", v, sizeof(v));
+      int off = k1 > 0 && k1 < sizeof(v) && !strcmp(v, "1");
+      DWORD k2 = GetEnvironmentVariableA("XMB_TEST_OFFSCREEN", v, sizeof(v));
+      off = off || (k2 > 0 && k2 < sizeof(v) && !strcmp(v, "1"));
+      if (off)
+      {
+         static LONG said;
+         if (InterlockedExchange(&said, 1) == 0)
+            u_log("test: real volumes are off: no drive letter is looked at");
+         return 0;
+      }
+   }
+   {
+      static LONG said_real;
+      DWORD mask;
+      if (InterlockedExchange(&said_real, 1) == 0)
+         u_log("volumes: looking at drive letters");
+      mask = GetLogicalDrives();
       UINT old = SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
       char sysdrv[8] = "C";
       GetEnvironmentVariableA("SystemDrive", sysdrv, sizeof(sysdrv));
@@ -441,6 +511,17 @@ int psp_devices(psp_dev *out, int cap)
          t = GetDriveTypeW(r);
          if (t != DRIVE_REMOVABLE && t != DRIVE_FIXED)
             continue;
+         {
+            char root[8];
+            snprintf(root, sizeof(root), "%c:/", 'A' + i);
+            if (is_lab_volume(root))
+            {
+               lab_note((char)('A' + i), root);
+               if (g_nlab < 8)
+                  snprintf(g_lab_root[g_nlab++], sizeof(g_lab_root[0]), "%s", root);
+               continue;
+            }
+         }
          snprintf(p, sizeof(p), "%c:/PSP", 'A' + i);
          if (!u_is_dir(p))
             continue;
@@ -523,6 +604,21 @@ void psp_devices_json(sb *b)
       if (i)
          sb_add(b, ",");
       dev_json(b, &d[i]);
+   }
+   /* the Lab's cards: shown as "Lab console (ignored)", never a target (psp_find never
+    * returns one: they are not in psp_devices' list) */
+   for (i = 0; i < g_nlab; i++)
+   {
+      char id[16];
+      if (n + i)
+         sb_add(b, ",");
+      sb_add(b, "{");
+      snprintf(id, sizeof(id), "lab:%d", i);
+      sb_kv_str(b, "id", id);
+      sb_kv_bool(b, "lab", 1);
+      sb_kv_str(b, "letter", g_lab_root[i][1] == ':' ? (char[]){ g_lab_root[i][0], ':', 0 } : "");
+      sb_kv_str(b, "root", g_lab_root[i]);
+      sb_add(b, "}");
    }
    sb_add(b, "]");
 }
@@ -1064,7 +1160,7 @@ int psp_scan(const jv *args, psp_prog cb, void *ctx, sb *out, char *err, size_t 
    psp_dev d, all[8];
    rom_list roms = { 0, 0, 0 };
    entry_rec *ent = NULL;
-   int nent = 0, i, k, nall, ngba = 0, ngbc = 0, ngb = 0;
+   int nent = 0, i, k, nall, ngba = 0, ngbc = 0, ngb = 0, shown = 0, *dup_of = NULL, *copies = NULL;
    char inst[1300], dir[1300], **folder_of;
    const jv *folders = jv_get(args, "folders");
    sb rec;
@@ -1074,6 +1170,7 @@ int psp_scan(const jv *args, psp_prog cb, void *ctx, sb *out, char *err, size_t 
       snprintf(err, cap, "The PSP is not connected.");
       return -1;
    }
+   dev_uid_write(&d);      /* the storage the person is working on: its id, once */
    sb_init(&rec);
    sb_add(&rec, "[");
    prog_kv(cb, ctx, "msg", "Looking for GBAdhoc…", "file", d.root, 5);
@@ -1142,20 +1239,95 @@ int psp_scan(const jv *args, psp_prog cb, void *ctx, sb *out, char *err, size_t 
          free(more);
       }
 
+   /* The same ROM twice in the folders walked (roms/Tetris.gb beside roms/GB/Tetris.gb, a copy
+    * left where an older layout had it) is one game, not two rows with one title: same name,
+    * same size, same CRC-32.  The copy kept is the one an XMB entry starts, else the one in
+    * GBAdhoc's own folder for its system (roms/GBA, roms/GB, roms/GBC), else the first. */
+   dup_of = (int *)calloc((size_t)(roms.n ? roms.n : 1), sizeof(int));
+   copies = (int *)calloc((size_t)(roms.n ? roms.n : 1), sizeof(int));
+   if (dup_of && copies)
+   {
+      unsigned long *crc = (unsigned long *)calloc((size_t)roms.n + 1, sizeof(*crc));
+      char *have = (char *)calloc((size_t)roms.n + 1, 1);
+      for (i = 0; i < roms.n; i++)
+         dup_of[i] = -1;
+      for (i = 0; i < roms.n && crc && have; i++)
+      {
+         if (dup_of[i] >= 0)
+            continue;
+         for (k = i + 1; k < roms.n; k++)
+         {
+            if (dup_of[k] >= 0 || roms.f[k].size != roms.f[i].size ||
+                !u_ieq(u_base(roms.f[k].path), u_base(roms.f[i].path)))
+               continue;
+            if (!have[i]) have[i] = u_file_crc(roms.f[i].path, &crc[i]) == 0 ? 1 : 2;
+            if (!have[k]) have[k] = u_file_crc(roms.f[k].path, &crc[k]) == 0 ? 1 : 2;
+            if (have[i] == 1 && have[k] == 1 && crc[i] == crc[k])
+               dup_of[k] = i;
+         }
+      }
+      /* the keeper of each group */
+      for (i = 0; i < roms.n && crc && have; i++)
+      {
+         int best = i, bs = -1;
+         if (dup_of[i] >= 0)
+            continue;
+         for (k = i; k < roms.n; k++)
+         {
+            int sc = 0, j2;
+            char lrk[1300], lr8k[1300], sys[8], want[1400];
+            const char *e = u_ext(roms.f[k].path);
+            if (k != i && dup_of[k] != i)
+               continue;
+            launch_rom(&d, roms.f[k].path, lrk, sizeof(lrk), lr8k, sizeof(lr8k));
+            for (j2 = 0; j2 < nent; j2++)
+               if (u_ieq(ent[j2].rom_abs, roms.f[k].path) || u_ieq(ent[j2].info.rom, lrk))
+                  sc += 4;
+            snprintf(sys, sizeof(sys), "%s", u_ieq(e, "gba") ? "GBA" : u_ieq(e, "gbc") ? "GBC" : "GB");
+            snprintf(want, sizeof(want), "%s/roms/%s/", inst, sys);
+            if (d.install[0] && u_istarts(roms.f[k].path, want))
+               sc += 2;
+            if (sc > bs)
+            {
+               bs = sc;
+               best = k;
+            }
+         }
+         if (best != i)
+         {
+            /* the keeper leads the group */
+            for (k = i; k < roms.n; k++)
+               if (k == i || dup_of[k] == i)
+                  dup_of[k] = best;
+            dup_of[best] = -1;
+         }
+      }
+      for (i = 0; i < roms.n; i++)
+         if (dup_of[i] >= 0)
+         {
+            copies[dup_of[i]]++;
+            u_log("scan: %s is a copy of %s: listed once", roms.f[i].path, roms.f[dup_of[i]].path);
+         }
+      free(crc);
+      free(have);
+   }
    sb_add(out, "{");
    sb_kv_str(out, "dev", d.id);
+   sb_kv_str(out, "uid", d.uid);          /* (written just now if it had none) */
    sb_kv_str(out, "install", d.install);
    sb_key(out, "games");
    sb_add(out, "[");
    folder_of = NULL;
    (void)folder_of;
-   for (i = 0; i < roms.n; i++)
+   for (i = 0, shown = 0; i < roms.n; i++)
    {
       const char *path = roms.f[i].path;
       art_ident id;
       char gid[16], lr[1300], lr8[1300], folder[1200], stem[512], hero[1300], box[1300], url[2700];
       char m[700];
       int j;
+      if (dup_of && dup_of[i] >= 0)
+         continue;                          /* a copy of a ROM listed once (above) */
       snprintf(m, sizeof(m), "%d ROMs found, matching No-Intro titles…", i + 1);
       prog_kv(cb, ctx, "msg", m, "file", u_base(path), 45 + 50.0 * i / roms.n);
       art_identify(path, roms.f[i].size, &id);
@@ -1180,11 +1352,13 @@ int psp_scan(const jv *args, psp_prog cb, void *ctx, sb *out, char *err, size_t 
          snprintf(rel, sizeof(rel), "%s", u_istarts(path, r) ? path + strlen(r) : u_base(path));
          xw_default_art(inst, rel, hero, sizeof(hero), box, sizeof(box));
       }
-      if (i)
+      if (shown++)
          sb_add(out, ",");
       sb_add(out, "{");
       sb_kv_str(out, "id", gid);
       sb_kv_str(out, "path", path);
+      if (copies && copies[i])
+         sb_kv_num(out, "copies", copies[i]);
       sb_kv_str(out, "file", u_base(path));
       sb_kv_str(out, "folder", folder);
       sb_kv_str(out, "stem", stem);
@@ -1250,6 +1424,8 @@ int psp_scan(const jv *args, psp_prog cb, void *ctx, sb *out, char *err, size_t 
    sb_free(&rec);
    free(roms.f);
    free(ent);
+   free(dup_of);
+   free(copies);
    return 0;
 }
 

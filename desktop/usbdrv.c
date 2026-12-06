@@ -276,12 +276,34 @@ int usbdrv_run(const char *action, int dry, usbdrv_prog cb, void *ctx, sb *out)
       }
       proc = se.hProcess;
    }
-   prog(cb, ctx, "working", !strcmp(action, "install") ? "Installing the WinUSB driver for the PSP…" : "Removing the PSP's driver…");
-   if (WaitForSingleObject(proc, WAIT_MS) == WAIT_TIMEOUT)
+   /* the elevated copy can take a minute or two (Windows stages the driver): a beat every
+    * 2 s with the time so far, so the page shows it is alive; the reply comes the moment
+    * the copy exits */
    {
-      CloseHandle(proc);
-      fail_json(out, action, dry, "timeout", "The driver step did not finish in 3 minutes. Windows may still be busy: look in Device Manager, then try again.");
-      return -1;
+      ULONGLONG t0 = GetTickCount64();
+      DWORD w = WAIT_TIMEOUT;
+      while (w == WAIT_TIMEOUT && GetTickCount64() - t0 < WAIT_MS)
+      {
+         sb b;
+         sb_init(&b);
+         sb_add(&b, "{");
+         sb_kv_str(&b, "stage", "working");
+         sb_kv_str(&b, "msg", !strcmp(action, "install") ? "Installing the WinUSB driver for the PSP…" : "Removing the PSP's driver…");
+         sb_kv_num(&b, "elapsedS", (double)((GetTickCount64() - t0) / 1000));
+         sb_add(&b, "}");
+         if (cb)
+            cb(ctx, b.s);
+         sb_free(&b);
+         w = WaitForSingleObject(proc, 2000);
+      }
+      u_log("usbdrv: the %s copy %s after %llu s", action, w == WAIT_OBJECT_0 ? "ended" : "is still running",
+            (unsigned long long)((GetTickCount64() - t0) / 1000));
+      if (w != WAIT_OBJECT_0)
+      {
+         CloseHandle(proc);
+         fail_json(out, action, dry, "timeout", "The driver step did not finish in 3 minutes. Windows may still be busy: look in Device Manager, then try again.");
+         return -1;
+      }
    }
    GetExitCodeProcess(proc, &code);
    CloseHandle(proc);

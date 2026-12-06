@@ -120,14 +120,15 @@
     const free = X.freeMB(); const s = X.storage; const used = s.totalMB - free;
     $('dev').className = 'dev' + (connected() || O.usbPresent(usbSt) ? '' : ' off');
     const others = X.devices.filter(d => d.psp || d.install);
+    const labNote = X.labs.length ? `<div class="f lab" title="A Lab console's Memory Stick (it has a GBALAB folder): GBAdhoc XMB never reads or writes it">${X.labs.map(l => esc(l.letter || 'A card')).join(', ')} · Lab console (ignored)</div>` : '';
     const pick = others.length > 1 ? `<div class="pick">${others.map(d => `<span class="${X.sameDevice(d, s) ? 'on' : ''}" data-dev="${esc(d.id)}" title="${esc((d.product || '') + (d.installTitle ? ' · ' + d.installTitle : ' · no GBAdhoc') + (X.sameDevice(d, s) ? ' · shown now' : ' · click to work on this one'))}">${esc(d.letter || d.id)} ${d.kind === 'ef0' ? 'internal' : 'stick'}</span>`).join('')}</div>` : '';
     const usbDev = !connected() && O.usbPresent(usbSt);
     $('dev').classList.toggle('usb', !!usbDev);
     const devHTML = usbDev
       ? `<div class="h"><i></i>PSP on USB (via PC)</div><div class="l">${usbSt.state === 'linked' ? 'Online through this PC' : usbSt.state === 'cable' ? 'Connected for online play' : 'Online play mode'}</div><div class="f"><span>Games and art: the XMB's USB mode</span></div>`
       : connected()
-      ? `<div class="h"><i></i>${esc(s.model)} on ${esc(X.where())}</div><div class="l">${esc(s.label)} · ${s.installTitle ? esc(s.installTitle) : 'no GBAdhoc'}</div><div class="meter"><b class="${free * 1024 < X.ENTRY_KB ? 'full' : ''}" style="width:${s.totalMB ? Math.min(100, used / s.totalMB * 100) : 0}%"></b></div><div class="f ${free * 1024 < X.ENTRY_KB ? 'bad' : ''}"><span>${X.fmtMB(free)} free</span><span>${X.fmtMB(s.totalMB)}</span></div>${pick}`
-      : `<div class="h"><i></i>${lastDevice ? 'No PSP' : 'No PSP yet'}</div><div class="l">Waiting for a PSP in USB mode…</div>${lastDevice ? `<div class="f"><span>Last seen: ${esc(lastDevice.where)}, ${esc(lastDevice.model)}</span></div>` : ''}`;
+      ? `<div class="h"><i></i>${esc(s.model)} on ${esc(X.where())}</div><div class="l">${esc(s.label)} · ${s.installTitle ? esc(s.installTitle) : 'no GBAdhoc'}</div><div class="meter"><b class="${free * 1024 < X.ENTRY_KB ? 'full' : ''}" style="width:${s.totalMB ? Math.min(100, used / s.totalMB * 100) : 0}%"></b></div><div class="f ${free * 1024 < X.ENTRY_KB ? 'bad' : ''}"><span>${X.fmtMB(free)} free</span><span>${X.fmtMB(s.totalMB)}</span></div>${pick}${labNote}`
+      : `<div class="h"><i></i>${lastDevice ? 'No PSP' : 'No PSP yet'}</div><div class="l">Waiting for a PSP in USB mode…</div>${lastDevice ? `<div class="f"><span>Last seen: ${esc(lastDevice.where)}, ${esc(lastDevice.model)}</span></div>` : ''}${labNote}`;
     const dev = $('dev');
     if (dev.dataset.h !== devHTML) {
       dev.innerHTML = devHTML; dev.dataset.h = devHTML;
@@ -628,6 +629,13 @@
   async function runQueue(list, mode, startAt, chosenOnly) {
     const dr = $('drawer'); dr.classList.add('open'); running = true; let stop = false, unplugged = null;
     const items = list.map((g, i) => ({ g, st: i < startAt ? 'ok' : '', msg: i < startAt ? 'Done earlier' : 'Waiting' }));
+    // the queue works on the storage it was started on, found by its id (never "whichever is
+    // shown now"): if that storage goes, the queue pauses; it never moves to another PSP
+    const qUid = X.storage.uid || '', qId = X.storage.id;
+    const qDev = () => X.devices.find(d => qUid ? d.uid === qUid : d.id === qId) || null;
+    // one game at most ITEM_MS: a lookup or a write that never answers is skipped, with a note
+    const ITEM_MS = +((/[?&]itemms=(\d+)/.exec(location.search) || [])[1]) || 120000;   // (?itemms=: tests)
+    const timed = (p) => new Promise((res, rej) => { const t = setTimeout(() => rej(Object.assign(new Error('timed out'), { code: 'timeout' })), ITEM_MS); p.then(v => { clearTimeout(t); res(v); }, e => { clearTimeout(t); rej(e); }); });
     queueState = { mode, ids: list.map(g => g.id), at: startAt || 0, chosen: !!chosenOnly, paused: false, dev: X.storage.id, uid: X.storage.uid || '',
       where: `${X.storage.label} on ${X.where()}`, next: '' };
     saveQueue(); render();
@@ -649,11 +657,20 @@
       const it = items[k];
       if (k < startAt) continue;
       if (stop || unplugged) { it.msg = unplugged ? 'Waiting' : 'Skipped'; continue; }
-      queueState.at = k; queueState.next = X.state[it.g.id].title; saveQueue();
       const s = X.state[it.g.id];
+      if (!s) { it.st = 'bad'; it.msg = 'Not on this PSP any more, skipped'; paint(false); continue; }
+      queueState.at = k; queueState.next = s.title; saveQueue();
+      const qd = qDev();
+      if (!qd) { it.st = 'bad'; it.msg = 'PSP disconnected'; unplugged = it; X.scenario.pspDisconnected = true; paint(false); continue; }
       if (mode === 'art' || ((!X.hasIcon(it.g) || s.bg.kind === 'none') && !s.fetched && it.g.recognised && !X.scenario.offline)) {
         it.st = 'pend'; it.msg = 'Getting art…'; paint(false);
-        const res = await X.fetchArt(it.g); X.applyFetch(it.g, res);
+        let res;
+        try { res = await timed(X.fetchArt(it.g, null, qd.id)); X.applyFetch(it.g, res); }
+        catch (e) {
+          // skip and go on: the note stays on the row
+          it.st = 'bad'; it.msg = e.code === 'timeout' ? `No answer in ${ITEM_MS >= 60000 ? ITEM_MS / 60000 + " min" : ITEM_MS / 1000 + " s"}, skipped` : `Failed (${e.message}), skipped`;
+          console.error(e); paint(false); continue;
+        }
         if (mode === 'art') { it.st = res.status === 'ok' ? 'ok' : res.status === 'none' ? 'warn' : 'bad'; it.msg = res.status === 'ok' ? `${res.box.filter(c => !c.below).length} box art · ${res.hero ? 'hero found' : 'no hero'}` : res.status === 'offline' ? 'Offline' : res.status === 'rate' ? 'Rate-limited' + (res.rateReset ? ' until ' + res.rateReset : '') : 'Nothing found'; render(); paint(false); if (res.status === 'rate' || res.status === 'offline') { stop = true; } continue; }
         if (res.status !== 'ok') it.note = res.status === 'offline' ? 'offline' : res.status === 'rate' ? 'rate-limited' : 'no art';
       }
@@ -661,7 +678,9 @@
         if (!connected()) { it.st = 'bad'; it.msg = 'PSP disconnected'; unplugged = it; paint(false); continue; }
         it.st = 'pend'; it.msg = 'Writing…'; paint(false);
         if (it.g.entry && !chosenOnly) { it.st = 'ok'; it.msg = 'Already in the XMB, skipped'; paint(false); continue; }
-        const r = await X.makeEntry(it.g, null, { replace: true });
+        let r;
+        try { r = await timed(X.makeEntry(it.g, null, { replace: true })); }
+        catch (e) { r = { ok: false, code: e.code === 'timeout' ? 'timeout' : 'error', steps: [{ msg: e.code === 'timeout' ? `No answer in ${ITEM_MS >= 60000 ? ITEM_MS / 60000 + " min" : ITEM_MS / 1000 + " s"}, skipped` : `Failed (${e.message}), skipped` }] }; }
         if (r.ok) { it.st = X.hasIcon(it.g) ? 'ok' : 'warn'; it.msg = X.hasIcon(it.g) ? 'Made' : `Made with a title card (${it.note || 'no art'})`; }
         else if (r.code === 'disconnected') { it.st = 'bad'; it.msg = 'PSP disconnected'; unplugged = it; X.scenario.pspDisconnected = true; }
         else { it.st = 'bad'; it.msg = r.code === 'nospace' ? 'Not enough space' : r.code === 'exists' ? (it.g.entry ? 'Another folder has this name' : 'Every folder name for it is taken') : (r.steps[r.steps.length - 1] || {}).msg || r.code; if (r.code === 'nospace') stop = true; }
@@ -919,8 +938,14 @@
     try {
       res = await H.call('usbDriver', { action }, (p) => {
         if (p.stage === 'uac') steps[0] = { msg: p.msg, pending: true };
-        if (p.stage === 'working') { steps[0] = { msg: steps[0].msg.replace('…', ''), pending: false }; steps.push({ msg: p.msg, pending: true }); }
-        d.set(stepsHTML(steps, true));
+        if (p.stage === 'working') {
+          // the host beats every 2 s while the elevated copy runs: one line, the time so far
+          if (steps[0].pending) steps[0] = { msg: steps[0].msg.replace('…', '') + ': done', pending: false };
+          const t = p.elapsedS || 0;
+          steps[1] = { msg: `${p.msg} ${t ? t + ' s' : ''}`.trim(), pending: true };
+        }
+        if (p.stage === 'done') steps[1] = { msg: (steps[1] ? steps[1].msg.replace('…', '').replace(/ \d+ s$/, '') : 'Done'), pending: false };
+        d.set(stepsHTML(steps, true) + ((steps[1] && steps[1].pending) ? `<p class="udry">Windows can take a minute or two to ${inst ? 'stage and install' : 'remove'} a driver. This closes by itself when it is done.</p>` : ''));
       });
     } catch (e) { err = e; }
     usbBusy = false;
@@ -969,6 +994,17 @@
 
   // ---------- devices coming and going ----------
   H.on('devices', async (list) => {
+    if (running) {
+      // a queue is working on its own storage: keep the list current, mark that storage
+      // gone if it went (the queue pauses there), but never switch to another PSP or rescan
+      // under it (it used to: the queue then wrote the next game's art to the new one and
+      // stopped on a game the new library did not have)
+      X.takeList(list);
+      if (!list.find(d => !d.lab && X.sameDevice(d, X.storage))) X.scenario.pspDisconnected = true;
+      render();
+      return;
+    }
+    const raw = list; list = X.takeList(raw);   // (the Lab's cards are never a PSP here)
     const had = connected();
     const same = list.find(d => X.sameDevice(d, X.storage));   // by its id: another PSP on its letter is not it
     if (had && !same) {
@@ -979,9 +1015,9 @@
       return;
     }
     // (pickDevice also takes the new list: a second PSP plugged in now shows in the rail)
-    if (had && same) { X.pickDevice(list); X.setDevice(same); render(); return; }
+    if (had && same) { X.pickDevice(raw); X.setDevice(same); render(); return; }
     // nothing connected before: a PSP arrived
-    const d = X.pickDevice(list);
+    const d = X.pickDevice(raw);
     if (d && ui.view === 'online' && usbSeenAt && !O.usbPresent(usbSt) && !(onSt && onSt.running)) go('lib');
     if (d) {
       toast(`${d.go ? 'PSP Go' : 'PSP'} connected on ${d.letter || 'the test folder'}`, 'ok');

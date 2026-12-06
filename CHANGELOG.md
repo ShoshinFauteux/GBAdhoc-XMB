@@ -21,6 +21,23 @@
 - **Windows app: the notification area.** While the USB link runs, closing or minimising the
   window keeps the app (and the PSP's session, and a hosted room) running in the notification
   area; *Quit* there stops the link cleanly.
+- **Windows app: a Lab console's Memory Stick is never touched.** A volume with a `GBALAB` folder
+  at its top (a GBAdhoc-Lab console's card, mounted only during the Lab's windows) is not listed
+  as a PSP: no scan, no id, no art, no entries; the side bar names it "Lab console (ignored)". The
+  app used to write its id file to every PSP volume it saw, and could pick such a card as the PSP
+  to work on.
+- **Windows app: the id file is written only to the PSP you work on** (when it is scanned), not
+  to every PSP volume that appears.
+- **Windows app: Get art and Make no longer stall.** A queue works on the PSP it was started on:
+  if that PSP goes away it pauses ("PSP disconnected"); it no longer moves to another PSP that
+  appeared meanwhile (it used to write the next game's art there, then stop for good on that
+  game). A game whose lookup or write does not answer in 2 minutes is skipped with a note, and
+  the queue goes on.
+- **Windows app: a ROM in two folders is listed once** (e.g. `roms/Tetris.gb` beside
+  `roms/GB/Tetris.gb`, same file): the copy kept is the one an XMB entry starts, else the one in
+  GBAdhoc's `roms/GB`, `roms/GBC` or `roms/GBA`.
+- **Windows app: the driver install shows its time.** While Windows installs the driver (a minute
+  or two), the dialog counts the seconds and says it closes by itself when done.
 - Licences: libusb (LGPL-2.1) and libwdi (LGPL-3.0, its WinUSB templates modified for Windows 8+)
   are statically linked; the Windows exe as a whole is distributed under the GPL, version 3 or
   later. NOTICE, THIRD_PARTY.md, LICENSES/.

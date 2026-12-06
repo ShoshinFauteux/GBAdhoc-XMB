@@ -16,6 +16,7 @@
 # Needs docker (gcc:13, gbadhoc-xmb-mingw), python, node, and desktop/dist/GBAdhoc-XMB.exe.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
+. "$HERE/../no_real_volumes.sh"   # real volumes OFF for every app instance
 DESK="$(cd "$HERE/../.." && pwd)"
 TREE="$(cd "$DESK/.." && pwd)"
 OUT="${1:-$(mktemp -d)}"
@@ -126,5 +127,6 @@ echo "-- carrier-grade NAT"; app onlinecgnat onlinecgnat cgnat
 echo "-- no UPnP router"; app onlinenoupnp onlinenoupnp nossdp
 
 echo
+no_real_volumes_check "$OUT" || rc=1
 [ $rc = 0 ] && echo "ALL PASS" || echo "FAILED"
 exit $rc

@@ -17,6 +17,7 @@
 # python, desktop/dist/GBAdhoc-XMB.exe and GBAdhoc-XMB-fakeusb.exe (desktop/build.sh fakeusb).
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
+. "$HERE/../no_real_volumes.sh"   # real volumes OFF for every app instance
 DESK="$(cd "$HERE/../.." && pwd)"
 TREE="$(cd "$DESK/.." && pwd)"
 OUT="${1:-$(mktemp -d)}"
@@ -124,5 +125,6 @@ MODE=nodriver SHOT= app nodrv usbnodriver --session-after-ms 60000
 [ -f "$OUT/nodrv.json" ] && { $PY -I "$(win "$DESK/tests/result.py")" "$(win "$OUT/nodrv.json")" || rc=1; } || { echo "FAIL: no result"; rc=1; }
 
 echo
+no_real_volumes_check "$OUT" || rc=1
 [ $rc = 0 ] && echo "ALL PASS" || echo "FAILED"
 exit $rc

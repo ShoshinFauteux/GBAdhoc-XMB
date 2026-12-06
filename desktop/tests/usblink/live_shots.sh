@@ -5,6 +5,7 @@
 # joins; the shot is taken 16 s in.  Off-screen, loopback only, own PIDs.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"; DESK="$(cd "$HERE/../.." && pwd)"
+. "$HERE/../no_real_volumes.sh"   # real volumes OFF for every app instance
 OUT="${1:?out dir}"; BIN="${2:?bin dir with fakepsp.exe and relay_client.exe}"
 mkdir -p "$OUT"
 win() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else echo "$1"; fi; }
@@ -30,3 +31,4 @@ for mode in light dark; do
   kill $CL 2>/dev/null; wait $CL 2>/dev/null
   echo "  usb-live-session-$mode.png"
 done
+no_real_volumes_check "$OUT" || exit 1

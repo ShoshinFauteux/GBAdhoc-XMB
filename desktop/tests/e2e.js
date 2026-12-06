@@ -425,7 +425,10 @@
     const X = window.XMB, D = window.DESK;
     const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     const banner = () => document.getElementById('banners').textContent;
-    check('two PSPs, each with its own id', X.devices.length === 2 && !!X.devices[0].uid && !!X.devices[1].uid && X.devices[0].uid !== X.devices[1].uid, X.devices.map(d => d.uid));
+    // (an id is written only on the PSP being worked on, when it is scanned: not on every PSP
+    // that is listed; the other one gets its own when it is shown, below)
+    check('two PSPs; the one shown has its id, the other none yet', X.devices.length === 2 && !!X.storage.uid &&
+      X.devices.filter(d => d.uid === X.storage.uid).length === 1 && X.devices.filter(d => !d.uid).length === 1, X.devices.map(d => d.uid));
     const A = { uid: X.storage.uid, root: X.storage.root };
     check('the rail lists both and marks the one shown', document.querySelectorAll('#dev .pick [data-dev]').length === 2 && document.querySelectorAll('#dev .pick .on').length === 1);
     const todo = X.games.filter(g => g.recognised && !g.entry && !g.orphan);

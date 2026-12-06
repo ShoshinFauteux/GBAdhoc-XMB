@@ -31,6 +31,7 @@
 #              is in the XMB, not "GBAdhoc moved" (the launcher starts that one)
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
+. "$HERE/tests/no_real_volumes.sh"   # real volumes OFF for every app instance
 EXE="$HERE/dist/GBAdhoc-XMB.exe"
 TPL="$HERE/../launcher/EBOOT.PBP"
 OUT="${1:-$(mktemp -d)}"
@@ -333,5 +334,6 @@ wait $pid
 A_ID=$(cat "$PA/PSP/COMMON/GBAdhocXMB/id.txt" 2>/dev/null); B_ID=$(cat "$PB/PSP/COMMON/GBAdhocXMB/id.txt" 2>/dev/null)
 [ ${#A_ID} = 16 ] && [ ${#B_ID} = 16 ] && [ "$A_ID" != "$B_ID" ] && echo "  ok   each PSP carries its own id (PSP/COMMON/GBAdhocXMB/id.txt)" || { echo "FAIL: ids \"$A_ID\" \"$B_ID\""; rc=1; }
 
+no_real_volumes_check "$OUT" || rc=1
 [ $rc = 0 ] && echo "ALL PASS" || echo "FAILED"
 exit $rc

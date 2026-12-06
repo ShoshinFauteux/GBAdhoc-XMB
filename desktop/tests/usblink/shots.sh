@@ -4,6 +4,7 @@
 # every monitor (XMB_TEST_OFFSCREEN=1) from the fixtures in usb_ui.js.  No PSP, no network.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"; DESK="$(cd "$HERE/../.." && pwd)"
+. "$HERE/../no_real_volumes.sh"   # real volumes OFF for every app instance
 OUT="${1:?out dir}"; EXE="${2:-$DESK/dist/GBAdhoc-XMB.exe}"
 mkdir -p "$OUT/appdata"
 win() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else echo "$1"; fi; }
@@ -24,3 +25,4 @@ for mode in light dark; do
   shot usb-stick stick ok $mode
   shot usb-install-dialog nodriver none $mode "&dlg=install"
 done
+no_real_volumes_check "$OUT" || exit 1

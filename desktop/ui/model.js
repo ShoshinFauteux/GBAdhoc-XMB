@@ -186,8 +186,12 @@
   // a second PSP gets the first one's letter.  The one shown is kept while it is there;
   // else the one chosen in the rail (prefs.deviceUid), else the first PSP with GBAdhoc.
   function sameDevice(d, s) { return !!d && !!s && (d.uid && s.uid ? d.uid === s.uid : d.id === s.id && d.root === s.root); }
+  // A Lab console's card (GBALAB/ at its top) comes from the host as {lab:true} and nothing
+  // else: never a device, never picked, only named in the rail as ignored.
+  let labs = [];
+  function takeList(list) { list = list || []; labs = list.filter(d => d.lab); devices = list.filter(d => !d.lab); return devices; }
   function pickDevice(list) {
-    devices = list || [];
+    takeList(list);
     const keep = (storage.id && devices.find(d => sameDevice(d, storage)))
       || devices.find(d => prefs.deviceUid && d.uid === prefs.deviceUid && d.install)
       || devices.find(d => !prefs.deviceUid && d.id === prefs.device && d.install)
@@ -270,6 +274,8 @@
     setDevice(d);
     if (!d) { games.length = 0; return []; }
     const res = await H.call('scan', { dev: d.id, folders: prefs.folders }, (p) => onProgress && onProgress(p));
+    // the id is written when a storage is first worked on (its scan): known from now on
+    if (res.uid && !storage.uid) { storage.uid = res.uid; const dd = devices.find(x => x.id === d.id); if (dd) dd.uid = res.uid; }
     customs.length = 0;
     try { (await H.call('custom', { dev: d.id })).forEach(p => customs.push({ name: p.name, src: p.url, path: p.path })); } catch (e) { /* none */ }
     const prevState = Object.assign({}, state);
@@ -300,10 +306,9 @@
     return games;
   }
   async function refreshDevice() {
-    const list = await H.call('devices');
+    const list = takeList(await H.call('devices'));
     const d = list.find(x => sameDevice(x, storage));   // the same PSP, on whichever letter it has now
     if (d) setDevice(d);
-    devices = list;
     return d;
   }
 
@@ -317,7 +322,7 @@
       return n;
     } catch (e) { return null; }
   }
-  async function fetchArt(g, onStep) {
+  async function fetchArt(g, onStep, dev) {
     const res = { box: [], hero: null, status: 'ok', steps: [] };
     const step = (s) => { if (!s.pending) res.steps.push(s); onStep && onStep(s, res); };
     try {
@@ -333,7 +338,7 @@
       res.status = 'offline';
       res.steps.push({ src: 'network', ok: false, msg: e.message });
     }
-    res.published = await publishFetched(g, res);
+    res.published = await publishFetched(g, res, dev);
     if (res.published.box || res.published.hero)
       step({ src: 'gbadhoc', ok: true, msg: "Put in GBAdhoc's " + (res.published.box && res.published.hero ? 'boxart and hero folders' : res.published.box ? 'boxart folder' : 'hero folder') + ': it shows there now' });
     return res;
@@ -341,10 +346,10 @@
   // A picture into GBAdhoc's hero/ or boxart/ folder as <ROM stem>.565, the file GBAdhoc 5.0.0
   // shows (the host resizes and dithers it).  Never over a picture that is there unless
   // `replace`.  -> { written, taken } ; on an error { written: false, error }
-  async function publishArt(g, which, src, replace) {
+  async function publishArt(g, which, src, replace, dev) {
     if (scenario.noInstall || !g.path || g.orphan || !src) return { written: false };
     try {
-      const r = await H.call('publish', { dev: storage.id, rom: g.path, kind: which === 'icon' ? 'box' : 'hero', src, replace: !!replace });
+      const r = await H.call('publish', { dev: dev || storage.id, rom: g.path, kind: which === 'icon' ? 'box' : 'hero', src, replace: !!replace });
       if (r.written) {
         if (which === 'icon') { g.ownBoxart = r.url; g.ownBoxartPath = r.path; } else { g.ownHero = r.url; g.ownHeroPath = r.path; }
       }
@@ -356,16 +361,20 @@
   }
   // what a lookup found goes into GBAdhoc's folders at once (not only when an entry is made),
   // so GBAdhoc shows it with or without entries; empty slots only
-  async function publishFetched(g, res) {
+  async function publishFetched(g, res, dev) {
     const out = { box: false, hero: false };
     if (!prefs.keepArt || scenario.pspDisconnected || !res) return out;
+    // a ROM's art goes only to the storage that ROM is on (a queue passes its own)
+    if (dev && dev !== storage.id && !devices.some(d => d.id === dev)) return out;
     const best = (res.box || []).filter(c => !c.below).sort((a, b) => b.conf - a.conf)[0];
-    if (best && best.path) out.box = !!(await publishArt(g, 'icon', best.path, false)).written;
-    if (res.hero && res.hero.path) out.hero = !!(await publishArt(g, 'bg', res.hero.path, false)).written;
+    if (best && best.path) out.box = !!(await publishArt(g, 'icon', best.path, false, dev)).written;
+    if (res.hero && res.hero.path) out.hero = !!(await publishArt(g, 'bg', res.hero.path, false, dev)).written;
     return out;
   }
   function applyFetch(g, res) {
-    const s = state[g.id]; s.fetched = res;
+    const s = state[g.id];
+    if (!s) return;          // the library was read again meanwhile: nothing to apply it to
+    s.fetched = res;
     const best = res.box.filter(c => !c.below).sort((a, b) => b.conf - a.conf)[0];
     if (best && (s.icon.kind === 'none' || s.icon.kind === 'entry')) s.icon = { kind: 'scraped', region: best.region, conf: best.conf, src: best.src, path: best.path };
     if (res.hero && (s.bg.kind === 'none' || s.bg.kind === 'entry')) s.bg = { kind: 'scraped', src: res.hero.src, path: res.hero.path };
@@ -686,7 +695,7 @@
 
   function savePrefs() { return H.call('store', { key: 'prefs', value: prefs }).catch(() => {}); }
 
-  window.XMB = { scenario, games, state, pictures, customs, FITS, fitName, onComposed: null, onIcon: null, iconScale: 3, iconSig, iconSoon, composeHold, cardPal, storage, prefs, get devices() { return devices; }, freeMB, fmtMB, ENTRY_KB, iconSrc, bgSrc,
+  window.XMB = { scenario, games, state, pictures, customs, FITS, fitName, onComposed: null, onIcon: null, iconScale: 3, iconSig, iconSoon, composeHold, cardPal, storage, prefs, get devices() { return devices; }, get labs() { return labs; }, takeList, freeMB, fmtMB, ENTRY_KB, iconSrc, bgSrc,
     iconHTML, hasIcon, fitLabel, sourceLabel, status, fetchArt, applyFetch, publishArt, sameDevice, makeEntry, removeEntry, repairEntry, scan, refreshDevice,
     pickDevice, setDevice, netStatus, delay, xmbPreview, injectPreviewCSS, savePrefs, where, whereOf, devOf, freeMBOn, folderFor, folderPlanned, categoryOf, composeIcon, composePic, freshState };
 })();

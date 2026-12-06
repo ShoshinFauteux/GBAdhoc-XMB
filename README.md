@@ -355,6 +355,8 @@ desktop/test_app.sh       # Windows: the real app on fake PSPs, offline, cable p
 desktop/tests/online/test_online.sh  # Windows: online hosting, loopback only (relay core NAT model and
                                      # fuzz, UPnP vs a fake router, start/stop x50, two simulated consoles,
                                      # and the real app's Online tab)
+desktop/tests/labcard/test_labcard.sh  # Windows: a Lab console's card is never touched, a ROM in two
+                                     # folders is one game, a queue never moves to another PSP
 desktop/tests/usblink/test_usblink.sh  # Windows: the PSP over USB, loopback only (the real app with a
                                      # simulated PSP on a loopback "cable", a session through its own
                                      # relay, the tray; the driver install as dry runs). Needs
