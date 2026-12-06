@@ -9,7 +9,14 @@
  * {event, data} when something changes (a PSP plugged in or pulled).
  *
  * The Online tab hosts GBAdhoc's online-play relay on a background thread
- * (online.c, shared/relay); the UI polls its status.
+ * (online.c, shared/relay); the UI polls its status.  It also runs GBAdhoc Link
+ * (usblink.c): a PSP in "USB (via PC)" mode plays online through this PC.  The link
+ * runs on its own native threads; its status reaches the page as {event:"usb"}
+ * messages (never its packets).  While it runs, closing or minimising the window
+ * puts the app in the notification area (the tray) so the link survives; Quit there
+ * stops it cleanly.  The PSP's WinUSB driver is installed by usbdrv.c (libwdi):
+ *   GBAdhoc-XMB.exe --usb-driver install|uninstall --dir D --result R [--dry-run]
+ * is the elevated copy that does it (no window).
  *
  *   GBAdhoc-XMB.exe [--fake-psp DIR[,ef0][,go]]... [--ui-dir DIR] [--dev]
  *                   [--open QUERY] [--script FILE.js] [--shot OUT.png]
@@ -24,6 +31,8 @@
 #include "psp.h"
 #include "art.h"
 #include "online.h"
+#include "usblink.h"
+#include "usbdrv.h"
 
 #include <windows.h>
 #include <commdlg.h>
@@ -46,7 +55,8 @@ typedef struct
 extern const ui_res g_ui[];
 extern const int g_nui;
 
-enum { WM_APP_JSON = WM_APP + 1, WM_APP_SHOT };
+enum { WM_APP_JSON = WM_APP + 1, WM_APP_SHOT, WM_APP_USB, WM_APP_TRAY, WM_APP_RESCAN, WM_APP_QUIT };
+enum { ID_TRAY_OPEN = 100, ID_TRAY_STATUS, ID_TRAY_STOPUSB, ID_TRAY_QUIT };
 enum { T_DEVICES = 1, T_POLL, T_SHOT };
 
 static HWND g_hwnd;
@@ -70,6 +80,10 @@ static int g_offscreen;
 static volatile LONG g_writing;
 static sb g_last_devices;
 static wchar_t g_runtime[64];
+/* the notification-area icon: shown while the window is hidden there (a USB link runs) */
+static NOTIFYICONDATAW g_nid;
+static int g_tray, g_in_tray, g_tray_told, g_quitting;
+static UINT g_wm_taskbar;
 
 /* ---- posting JSON to the page ------------------------------------------- */
 
@@ -261,6 +275,22 @@ static DWORD WINAPI job_thread(LPVOID p)
       oc.port = (unsigned)jv_num(j->args, "port", 0);
       online_conflict_json(&oc, &out);
    }
+   else if (!strcmp(j->cmd, "usbDriverPlan"))
+      usbdrv_plan_json(&out);
+   else if (!strcmp(j->cmd, "usbDriver"))
+   {
+      const char *action = jv_str(j->args, "action", "");
+      ok = usbdrv_run(action, jv_bool(j->args, "dryRun", 0), progress, &pc, &out) == 0;
+      if (!ok)
+      {
+         /* the child's own result says why: hand it over as the error */
+         jv *r = jv_parse(out.s);
+         snprintf(code, sizeof(code), "%s", jv_str(r, "code", "error"));
+         snprintf(err, sizeof(err), "%s", jv_str(r, "error", "The driver step failed."));
+         jv_free(r);
+      }
+      PostMessageW(g_hwnd, WM_APP_RESCAN, 0, 0);   /* Windows' device list changed */
+   }
    else if (!strcmp(j->cmd, "netStatus"))
       art_net_status(&out);
    else if (!strcmp(j->cmd, "cacheStats"))
@@ -366,7 +396,7 @@ static void test_result(const jv *args)
    if (g_result[0])
       xw_write_file(g_result, b.s, b.n);
    sb_free(&b);
-   PostMessageW(g_hwnd, WM_CLOSE, 0, 0);
+   PostMessageW(g_hwnd, WM_APP_QUIT, 0, 0);
 }
 
 static void on_message(const char *text)
@@ -488,6 +518,65 @@ static void on_message(const char *text)
    {
       u_log("ui: %s", jv_str(args, "msg", ""));
       reply(id, 1, "true", NULL, NULL);
+   }
+   else if (!strcmp(cmd, "usbStatus"))
+   {
+      sb b;
+      sb_init(&b);
+      usblink_status_json(&b);
+      reply(id, 1, b.s, NULL, NULL);
+      sb_free(&b);
+   }
+   else if (!strcmp(cmd, "usbStart"))
+   {
+      char err[200] = "";
+      if (usblink_start(err, sizeof(err)) == 0)
+      {
+         sb b;
+         sb_init(&b);
+         usblink_status_json(&b);
+         reply(id, 1, b.s, NULL, NULL);
+         sb_free(&b);
+      }
+      else
+         reply(id, 0, NULL, "start", err);
+   }
+   else if (!strcmp(cmd, "usbStop"))
+   {
+      /* on this (the UI) thread, like every start, stop and status of the link: never two
+       * at once, and never a status read of a link being freed.  Blocks ~0.3 s at most. */
+      sb b;
+      usblink_stop();
+      sb_init(&b);
+      usblink_status_json(&b);
+      reply(id, 1, b.s, NULL, NULL);
+      sb_free(&b);
+   }
+   else if (!strcmp(cmd, "usbAuto"))
+   {
+      usblink_set_auto(jv_bool(args, "on", 1));
+      reply(id, 1, "true", NULL, NULL);
+   }
+   else if (!strcmp(cmd, "trayState"))
+   {
+      /* tests: where the window is */
+      sb b;
+      sb_init(&b);
+      sb_add(&b, "{");
+      sb_kv_bool(&b, "inTray", g_in_tray);
+      sb_kv_bool(&b, "icon", g_tray);
+      sb_kv_bool(&b, "told", g_tray_told);
+      sb_kv_bool(&b, "visible", IsWindowVisible(g_hwnd));
+      sb_add(&b, "}");
+      reply(id, 1, b.s, NULL, NULL);
+      sb_free(&b);
+   }
+   else if (!strcmp(cmd, "testClose"))
+   {
+      /* tests: the window's close box, as a person would press it */
+      reply(id, 1, "true", NULL, NULL);
+      if (g_result[0])
+         PostMessageW(g_hwnd, WM_CLOSE, 0, 0);
    }
    else
       start_job(id, cmd, args ? args : NULL);
@@ -860,11 +949,160 @@ static void check_devices(void)
       sb_free(&b);
 }
 
+/* ---- the notification area (tray) --------------------------------------------- */
+
+static void tray_tip(void)
+{
+   char t[128];
+   wchar_t *w;
+   if (!g_tray || g_offscreen)
+      return;
+   usblink_summary(t, sizeof(t));
+   w = u_wide(t);
+   swprintf(g_nid.szTip, ARRAYSIZE(g_nid.szTip), L"GBAdhoc XMB \x00B7 %ls", w ? w : L"");
+   free(w);
+   g_nid.uFlags = NIF_TIP | NIF_SHOWTIP;
+   Shell_NotifyIconW(NIM_MODIFY, &g_nid);
+}
+
+static void tray_add(void)
+{
+   if (g_tray)
+      return;
+   g_tray = 1;
+   if (g_offscreen)
+   {
+      /* tests: never an icon on the person's taskbar */
+      u_log("test (XMB_TEST_OFFSCREEN): the tray icon is not shown");
+      return;
+   }
+   memset(&g_nid, 0, sizeof(g_nid));
+   g_nid.cbSize = sizeof(g_nid);
+   g_nid.hWnd = g_hwnd;
+   g_nid.uID = 1;
+   g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
+   g_nid.uCallbackMessage = WM_APP_TRAY;
+   g_nid.hIcon = (HICON)LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON,
+                                   GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
+   wcscpy(g_nid.szTip, L"GBAdhoc XMB");
+   Shell_NotifyIconW(NIM_ADD, &g_nid);
+   g_nid.uVersion = NOTIFYICON_VERSION_4;
+   Shell_NotifyIconW(NIM_SETVERSION, &g_nid);
+   tray_tip();
+}
+
+static void tray_del(void)
+{
+   if (!g_tray)
+      return;
+   g_tray = 0;
+   if (!g_offscreen)
+      Shell_NotifyIconW(NIM_DELETE, &g_nid);
+}
+
+/* the window leaves the screen; the link (and a hosted room) keep running */
+static void to_tray(void)
+{
+   ShowWindow(g_hwnd, SW_HIDE);
+   g_in_tray = 1;
+   tray_add();
+   u_log("to the tray: the USB link keeps running");
+   if (!g_tray_told && !g_offscreen)
+   {
+      g_nid.uFlags = NIF_INFO;
+      wcscpy(g_nid.szInfoTitle, L"GBAdhoc Link is still running");
+      wcscpy(g_nid.szInfo, L"Your PSP stays online through this PC. GBAdhoc XMB is here in the notification "
+                           L"area: click to open it, right-click to quit.");
+      g_nid.dwInfoFlags = NIIF_USER | NIIF_RESPECT_QUIET_TIME;
+      Shell_NotifyIconW(NIM_MODIFY, &g_nid);
+   }
+   g_tray_told = 1;
+}
+
+static void from_tray(void)
+{
+   g_in_tray = 0;
+   tray_del();
+   ShowWindow(g_hwnd, g_offscreen ? SW_SHOWNOACTIVATE : SW_SHOW);
+   if (!g_offscreen)
+   {
+      if (IsIconic(g_hwnd))
+         ShowWindow(g_hwnd, SW_RESTORE);
+      SetForegroundWindow(g_hwnd);
+   }
+}
+
+/* Quit (the tray's menu, or a test): stop everything cleanly, then go */
+static void quit_app(void)
+{
+   if (online_running() && !g_shot[0] && !g_result[0] && !g_offscreen &&
+       MessageBoxW(g_hwnd, L"GBAdhoc XMB is hosting online play.\n\nQuit anyway? The PSPs using this PC "
+                           L"lose their session, and the router's port mapping is removed.",
+                   L"GBAdhoc XMB", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+      return;
+   g_quitting = 1;
+   DestroyWindow(g_hwnd);
+}
+
+static void tray_menu(void)
+{
+   HMENU m = CreatePopupMenu();
+   POINT pt;
+   char t[128];
+   wchar_t *w;
+   usblink_summary(t, sizeof(t));
+   w = u_wide(t);
+   AppendMenuW(m, MF_STRING, ID_TRAY_OPEN, L"Open GBAdhoc XMB");
+   SetMenuDefaultItem(m, ID_TRAY_OPEN, FALSE);
+   AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+   AppendMenuW(m, MF_STRING | MF_GRAYED, ID_TRAY_STATUS, w ? w : L"");
+   AppendMenuW(m, MF_STRING | (usblink_running() ? 0 : MF_GRAYED), ID_TRAY_STOPUSB, L"Stop the USB link");
+   AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+   AppendMenuW(m, MF_STRING, ID_TRAY_QUIT, L"Quit GBAdhoc XMB");
+   free(w);
+   GetCursorPos(&pt);
+   SetForegroundWindow(g_hwnd);   /* so the menu closes when the person clicks elsewhere */
+   switch (TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, g_hwnd, NULL))
+   {
+   case ID_TRAY_OPEN: from_tray(); break;
+   case ID_TRAY_STOPUSB: usblink_stop(); tray_tip(); break;
+   case ID_TRAY_QUIT: quit_app(); break;
+   default: break;
+   }
+   DestroyMenu(m);
+}
+
+static void send_usb_event(void)
+{
+   sb b;
+   sb_init(&b);
+   sb_add(&b, "{\"event\":\"usb\",\"data\":");
+   usblink_status_json(&b);
+   sb_add(&b, "}");
+   if (g_ready)
+      post_json(b.s);
+   sb_free(&b);
+   tray_tip();
+}
+
 static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
+   if (m == g_wm_taskbar && g_wm_taskbar && g_tray && !g_offscreen)
+   {
+      /* Explorer restarted: the icon is gone with it */
+      g_tray = 0;
+      tray_add();
+      return 0;
+   }
    switch (m)
    {
    case WM_SIZE:
+      /* minimised while a USB link runs: to the tray instead of the taskbar */
+      if (w == SIZE_MINIMIZED && usblink_running() && !g_in_tray && !g_shot[0])
+      {
+         to_tray();
+         return 0;
+      }
       if (g_ctrl)
       {
          RECT rc;
@@ -901,6 +1139,8 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
          KillTimer(h, T_DEVICES);
       if (w == T_DEVICES || w == T_POLL)
          check_devices();
+      if (w == T_DEVICES)
+         usblink_devices_changed();
       if (w == T_SHOT)
       {
          IStream *st = NULL;
@@ -926,7 +1166,48 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
       free(s);
       return 0;
    }
+   case WM_APP_USB:
+      if (usblink_take_news())
+         send_usb_event();
+      return 0;
+   case WM_APP_RESCAN:
+      SetTimer(h, T_DEVICES, 300, NULL);
+      return 0;
+   case WM_APP_TRAY:
+      switch (LOWORD(l))
+      {
+      case NIN_SELECT:
+      case NIN_KEYSELECT:
+      case WM_LBUTTONUP:
+         from_tray();
+         break;
+      case WM_CONTEXTMENU:
+      case WM_RBUTTONUP:
+         tray_menu();
+         break;
+      default:
+         break;
+      }
+      return 0;
+   case WM_APP_QUIT:
+      g_quitting = 1;
+      DestroyWindow(h);
+      return 0;
+   case WM_SHOWWINDOW:
+      /* shown again (a second start of the app brings this one back) */
+      if (w && g_in_tray)
+      {
+         g_in_tray = 0;
+         tray_del();
+      }
+      break;
    case WM_CLOSE:
+      /* a USB link runs: the window goes, the app stays (the tray), the PSP stays online */
+      if (usblink_running() && !g_quitting && !g_shot[0])
+      {
+         to_tray();
+         return 0;
+      }
       if (g_writing > 0 && !g_shot[0] && !g_result[0] && !g_offscreen &&
           MessageBoxW(h, L"GBAdhoc XMB is writing to the PSP.\n\nClose anyway? The entry being "
                          L"written is finished or undone the next time the PSP is connected; "
@@ -941,6 +1222,8 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
       DestroyWindow(h);
       return 0;
    case WM_DESTROY:
+      usblink_stop();       /* joins the link's threads, closes its sockets and the PSP */
+      tray_del();
       online_stop();
       if (g_ctrl)
          ICoreWebView2Controller_Close(g_ctrl);
@@ -983,6 +1266,13 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show)
    (void)prev;
    (void)cmdline;
 
+   /* the PSP driver's elevated (or dry-run) copy: no window, no single-instance check */
+   if (argv && argc > 1 && !wcscmp(argv[1], L"--usb-driver"))
+   {
+      int r = usbdrv_child_main(argc, argv);
+      LocalFree(argv);
+      return r;
+   }
    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
    for (i = 1; argv && i < argc; i++)
    {
@@ -1017,6 +1307,8 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show)
          HWND other = FindWindowW(L"GBAdhocXMB", NULL);
          if (other && !g_offscreen)
          {
+            /* (it may be in the tray, hidden: show it first) */
+            ShowWindow(other, SW_SHOW);
             ShowWindow(other, SW_RESTORE);
             SetForegroundWindow(other);
          }
@@ -1079,6 +1371,8 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdline, int show)
    }
    g_hwnd = CreateWindowExW(g_offscreen ? WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE : 0, L"GBAdhocXMB", L"GBAdhoc XMB",
                             WS_OVERLAPPEDWINDOW, x, y, w, h, NULL, NULL, hi, NULL);
+   usblink_init(g_hwnd, WM_APP_USB);
+   g_wm_taskbar = RegisterWindowMessageW(L"TaskbarCreated");
    dark_titlebar(1);
    ShowWindow(g_hwnd, g_offscreen ? SW_SHOWNOACTIVATE : g_max ? SW_SHOWMAXIMIZED : g_shot[0] || g_result[0] ? SW_SHOWNOACTIVATE : show);
    UpdateWindow(g_hwnd);
