@@ -17,14 +17,16 @@ for mode in light dark; do
     echo $! > "$OUT/live-$mode.pid"
     sleep 4
     "$BIN/relay_client.exe" --server 127.0.0.1:$RP --join --code USBA --bind 127.0.0.1:0 --relay-only \
-        --payloads 1500 --secs 35 > "$OUT/live-$mode-join.txt" 2>&1 ) &
+        --payloads 1500 --secs 35 > "$OUT/live-$mode-join.txt" 2>&1 &
+    echo $! > "$OUT/live-$mode-join.pid"; wait ) &
   CL=$!
   XMB_TEST_OFFSCREEN=1 XMB_NET=offline XMB_APPDATA="$(win "$OUT/appdata-$mode")" XMB_ONLINE_BIND=127.0.0.1 \
     XMB_SHARED_RELAY=off XMB_DIRECTORY=off XMB_FAKE_USB_PORT=$CP \
     timeout 90 "$DESK/dist/GBAdhoc-XMB-fakeusb.exe" --fake-psp "$(win "$OUT/no-psp")" --ui-dir "$(win "$DESK/ui")" \
       --script "$(win "$HERE/e2e_usb.js")" --open "?test=usbshot&port=$RP&note=$(win "$N")&mode=$mode&motion=off" \
       --shot "$(win "$OUT/usb-live-session-$mode.png")" --wait 16000 --size 1280x860
-  [ -f "$OUT/live-$mode.pid" ] && kill "$(cat "$OUT/live-$mode.pid")" 2>/dev/null
+  # stop only what this run started, by PID: the simulated PSP and the joiner
+  for f in "$OUT/live-$mode.pid" "$OUT/live-$mode-join.pid"; do [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null; done
   kill $CL 2>/dev/null; wait $CL 2>/dev/null
   echo "  usb-live-session-$mode.png"
 done

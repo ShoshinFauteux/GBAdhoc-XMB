@@ -82,7 +82,8 @@ app() {   # app CASE TEST [fakepsp options] -- runs the fake-USB app with fakeps
     if [ "$test" = usblink ] || [ "$test" = usbshot ]; then
       sleep 9
       "$BIN/relay_client.exe" --server 127.0.0.1:$RP --join --code USBA --bind 127.0.0.1:0 --relay-only \
-          --payloads 900 --secs 40 > "$OUT/$case-join.txt" 2>&1
+          --payloads 900 --secs 40 > "$OUT/$case-join.txt" 2>&1 &
+      echo $! > "$OUT/$case-join.pid"; wait $!
     fi
     wait $FP ) &
   local CL=$!; PIDS+=("$CL")
@@ -95,7 +96,7 @@ app() {   # app CASE TEST [fakepsp options] -- runs the fake-USB app with fakeps
   # the consoles finish their own sessions (a few seconds at most), then whatever is left goes
   for i in $(seq 1 300); do kill -0 "$CL" 2>/dev/null || break; sleep 0.1; done
   # stop only what this run started, by PID: the simulated PSP, then its subshell
-  [ -f "$OUT/$case-fakepsp.pid" ] && kill "$(cat "$OUT/$case-fakepsp.pid")" 2>/dev/null
+  for f in "$OUT/$case-fakepsp.pid" "$OUT/$case-join.pid"; do [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null; done
   kill "$CL" 2>/dev/null; wait "$CL" 2>/dev/null
 }
 
