@@ -214,3 +214,51 @@ details#on-logbox[open] summary h3::after{content:" ▾"}
 }
 /* the same switch for screenshots and tests (?motion=off) */
 :root[data-motion=off] *,:root[data-motion=off] *::before,:root[data-motion=off] *::after{animation-duration:.01ms!important;animation-delay:0s!important;animation-iteration-count:1!important;transition-duration:.01ms!important;transition-delay:0s!important;scroll-behavior:auto!important}
+
+/* ---- PSP over USB (online.js usbHTML): GBAdhoc Link's section of the Online tab ----
+   The state row reads like the hosting note (a lamp, a title, one sentence); the route
+   PSP — cable — PC — network lights leg by leg; the readout is four quiet figures. */
+.usbsec .uhd{display:flex;align-items:center;gap:10px;padding-right:16px}
+.usbsec .uhd h3{flex:1}
+.usbsec .uhd .pill{font-variant-numeric:tabular-nums;transition:color .28s var(--ease)}
+.ustate{display:flex;align-items:center;gap:16px;padding:12px 18px 15px;border-top:1px solid var(--bd)}
+.ustate .lamp{align-self:flex-start;margin-top:5px}
+.ustate .t{flex:1;min-width:0}
+.ustate .t>b{display:block;font-weight:600;font-size:15px;margin-bottom:4px}
+.ustate .t small.p{display:block;font-size:12.5px;line-height:1.5;color:var(--text-3)}
+.ustate .b{flex:0 0 auto}
+.uhow{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:8px 20px;font-size:12.5px;color:var(--text-2)}
+.uhow li{display:flex;align-items:center;gap:8px}
+.uhow i{font:600 11px/1 var(--mono);font-style:normal;width:20px;height:20px;box-sizing:border-box;border-radius:50%;display:grid;place-items:center;border:1px solid var(--bd-2);color:var(--text-3)}
+.uhow b{font-weight:600;color:var(--text)}
+.uroute{width:150px;height:26px;flex:0 0 auto;color:var(--text-4);overflow:visible}
+.uroute .node *{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;transition:stroke .28s var(--ease)}
+.uroute .leg{fill:none;stroke:var(--bd-2);stroke-width:2;stroke-linecap:round;stroke-dasharray:.5 6;transition:stroke .28s var(--ease)}
+.uroute .leg.on{stroke:var(--ok-line);stroke-dasharray:none}
+.uroute .flow{fill:none;stroke:var(--ok);stroke-width:2.2;stroke-linecap:round;stroke-dasharray:3 11;animation:uflow 1.2s linear infinite}
+.uroute .flow.rev{animation-duration:1.5s}
+.uroute.u-cable .node:first-of-type *,.uroute.u-cable .node:nth-of-type(2) *,.uroute.u-linked .node *{stroke:var(--text-2)}
+@keyframes uflow{to{stroke-dashoffset:-14}}
+.uread{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--bd)}
+.ustat{padding:13px 18px 14px;border-left:1px solid var(--bd);min-width:0}
+.ustat:first-child{border-left:0}
+.ustat small{display:block;font:500 10.5px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--text-4);margin-bottom:10px}
+.ustat b{display:flex;align-items:baseline;gap:5px;font:600 26px/1 var(--font);font-variant-numeric:tabular-nums;letter-spacing:-.01em;color:var(--text);white-space:nowrap;transition:color .28s var(--ease)}
+.ustat b i{font:500 12px/1 var(--mono);font-style:normal;color:var(--text-4)}
+.ustat b.dg{font-size:21px;gap:4px}
+.ustat b.dg i{margin-right:8px}
+.ustat b.dg i:last-child{margin-right:0}
+.ustat .s{display:block;margin-top:8px;font:500 11.5px/1.3 var(--mono);color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.uread.u-cable .ustat b{color:var(--text-3)}
+.usbsec .unote{background:var(--accent-soft)}
+.ulogbox summary{list-style:none;cursor:pointer;border-top:1px solid var(--bd)}
+.ulogbox summary::-webkit-details-marker{display:none}
+.ulogbox summary h3::after{content:" ▸";color:var(--text-4)}
+.ulogbox[open] summary h3::after{content:" ▾"}
+.dev.usb .h i{background:var(--ok)}
+.dlg.wide{width:540px}
+.dlg .bd p{margin:0 0 10px}
+.dlg .ulist{margin:0;padding:0 0 0 18px;display:flex;flex-direction:column;gap:7px}
+.dlg .ulist b{color:var(--text);font-weight:700}
+.dlg .udry{margin:12px 0 0;padding:9px 11px;border-radius:9px;background:var(--info-soft);border:1px solid var(--info-line);font-size:12.5px;color:var(--text)}
+@media (max-width:1180px){.uroute{display:none}}

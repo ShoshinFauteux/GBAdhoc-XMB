@@ -186,7 +186,7 @@
   }
   function statusHTML(st, view) {
     const p = parts(st, view);
-    return `<div id="on-note">${p.note}</div><div id="on-codes">${p.codes}</div><div id="on-rooms">${p.rooms}</div><div id="on-pc">${p.pc}</div>`;
+    return `<div id="on-note">${p.note}</div><div id="on-usb">${(view && view.usbHTML) || ""}</div><div id="on-codes">${p.codes}</div><div id="on-rooms">${p.rooms}</div><div id="on-pc">${p.pc}</div>`;
   }
 
   // The port was busy when Host was pressed (desktop.js asked onlineConflict):
@@ -251,5 +251,111 @@
   // the address the Copy button of the public row copies (kept out of the page until asked)
   function publicAddr(st) { const up = (st && st.upnp) || {}, rel = (st && st.relay) || {}; const pub = rel.state === 'ok' && rel.pub ? rel.pub : up.wan; return pub ? relayAddr(pub, st) : ''; }
 
-  root.ONLINE = { FAQ, describe, shareText, bestCode, publicAddr, html, statusHTML, parts, tiles, logHTML, checkHTML, roomsHTML, codesHTML, conflictHTML, NO_FILES, SHARED };
+  // ---------- PSP over USB: GBAdhoc Link inside the app (usblink.c) ----------
+  // The host pushes {event:"usb", data:us} (once a second while the link runs, and on every
+  // change); `us` is usblink_status_json: {running, auto, state: off|waiting|nodriver|cable|
+  // linked, speed, rttUs, rttBestUs, lan, sockets, upBytes, downBytes, upKBs, downKBs, dgUp,
+  // dgDown, dgFail, bad, pspBuild, why, err, sinceS, linkedS, pid, dev:{link, linkDriver,
+  // linkProblem, storage, other}, log:[{t, text}]}.  `plan` is usbdrv_plan_json (the driver).
+  // usbDescribe says what it means; usbHTML draws the section; usbFields are the live numbers
+  // desktop.js writes in place once a second (the section is redrawn only when usbKey changes).
+  const USB_HOW = ['Start GBAdhoc on the PSP', 'Wireless › Online › Network: <b>USB (via PC)</b>', 'Plug the PSP into this PC'];
+  const isWinusb = (d) => /^winusb$/i.test(d || '');
+  // the PSP is in USB (via PC) mode: Windows lists it (SetupAPI), or the link already has it
+  function usbPresent(us) { return !!(us && ((us.dev && us.dev.link) || (us.running && /^(cable|linked|nodriver)$/.test(us.state)))); }
+  // a working driver: Windows names WinUSB on the device, a package is installed, or the link
+  // has the PSP open right now (which needs one)
+  function usbDriverOk(us, plan) { const dev = (us && us.dev) || {}; return isWinusb(dev.linkDriver) || !!(plan && plan.packages && plan.packages.length) || !!(us && us.running && /^(cable|linked)$/.test(us.state)); }
+  function usbDescribe(us, ctx) {
+    ctx = ctx || {};
+    us = us || {}; const dev = us.dev || {}, st = us.state || 'off', why = us.why || '';
+    if (us.err) return { key: 'err', tone: 'bad', pill: 'Stopped', title: 'GBAdhoc Link could not start', text: us.err + ' Restart GBAdhoc XMB; if it happens again, the log below says more.', act: 'start' };
+    if (st === 'nodriver' && /another program/i.test(why))
+      return { key: 'busy', tone: 'warn', pill: 'In use', title: 'Another program has your PSP', text: 'Windows lets one program at a time use the PSP. Close the other one (the standalone gbadhoc-link.exe, Zadig, PSPLink), and the link takes the PSP by itself.', act: 'stop' };
+    if ((st === 'nodriver' || dev.link) && dev.linkDriver && !isWinusb(dev.linkDriver))
+      return { key: 'otherdrv', tone: 'warn', pill: 'Driver needed', title: `Your PSP has another USB driver (${dev.linkDriver})`, text: 'GBAdhoc Link talks to the PSP through WinUSB. Installing replaces the other driver for this PSP mode only (USB ID 054C:01CF); nothing else changes.', act: 'install' };
+    if (st === 'nodriver' || (dev.link && !dev.linkDriver && !usbDriverOk(us, ctx.plan)))
+      return { key: 'nodriver', tone: 'warn', pill: 'Driver needed', title: 'Your PSP needs its USB driver', text: 'Windows has no driver for the PSP in USB (via PC) mode yet. Install it once, here: one Windows prompt, then about a minute.', act: 'install' };
+    if (us.running && st === 'linked')
+      return { key: 'linked', tone: 'ok', pill: 'In a session', title: 'In a session', text: `Your PSP plays online through this PC's network${us.lan ? ` (${us.lan})` : ''}, the radio out of the path. It reaches the shared relay, a room this PC hosts, or a friend directly, as a PSP on your Wi-Fi would.`, act: 'stop' };
+    if (us.running && st === 'cable')
+      return { key: 'cable', tone: 'info', pill: 'Connected', title: 'PSP connected via USB', text: 'The cable is up. On the PSP, choose Find a match, Create room or Join with code: the session starts here.', act: 'stop' };
+    if (dev.storage && !dev.link)
+      return { key: 'stick', tone: 'info', pill: 'Memory stick mode', title: 'Your PSP is in its memory-stick USB mode', text: "That is the XMB's USB connection, for games and art (the Library). For online play over the cable, leave USB mode, start GBAdhoc and choose Wireless › Online › Network › USB (via PC).", act: us.running ? 'stop' : 'start' };
+    if (us.running || us.auto)
+      return { key: 'waiting', tone: '', pill: 'Waiting', title: 'Waiting for your PSP', text: us.running ? 'GBAdhoc Link is listening on USB. On the PSP:' : 'GBAdhoc Link starts by itself when the PSP is plugged in this way. On the PSP:', act: us.running ? 'stop' : 'start', how: true };
+    return { key: 'off', tone: '', pill: 'Off', title: 'USB link off', text: 'A PSP on a USB cable can play online through this PC instead of its Wi-Fi. Start the link, then on the PSP:', act: 'start', how: true };
+  }
+  const fmtMs = (us) => !us ? '—' : us < 10000 ? (us / 1000).toFixed(1) : String(Math.round(us / 1000));
+  const fmtKB = (v) => !v ? '0' : v < 10 ? v.toFixed(1) : String(Math.round(v));
+  const fmtN = (n) => Math.round(n || 0).toLocaleString('en-US');
+  const fmtBytes = (b) => !b ? 'nothing yet' : b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} kB in all` : `${(b / 1e6).toFixed(1)} MB in all`;
+  // the live numbers, by their data-u name: what desktop.js writes once a second
+  function usbFields(us) {
+    us = us || {};
+    const live = us.running && (us.state === 'linked' || us.state === 'cable');
+    const speed = us.speed === 'high' ? 'high speed' : us.speed === 'full' ? 'full speed' : '';
+    return {
+      rtt: live ? fmtMs(us.rttUs) : '—',
+      rttsub: live && us.rttBestUs ? `best ${fmtMs(us.rttBestUs)} ms${speed ? ' · ' + speed : ''}` : speed || 'PSP ⇄ this PC',
+      up: live ? fmtKB(us.upKBs) : '—', upsub: live ? fmtBytes(us.upBytes) : 'PSP → network',
+      down: live ? fmtKB(us.downKBs) : '—', downsub: live ? fmtBytes(us.downBytes) : 'network → PSP',
+      dgup: live ? fmtN(us.dgUp) : '—', dgdown: live ? fmtN(us.dgDown) : '—',
+      dgsub: live ? `${us.sockets || 0} ${us.sockets === 1 ? 'socket' : 'sockets'}${us.dgFail ? ' · ' + fmtN(us.dgFail) + ' not sent' : ''}${us.bad ? ' · ' + fmtN(us.bad) + ' bad' : ''}` : 'sent · received',
+      since: us.state === 'linked' && us.linkedS ? fmtDur(us.linkedS) : ''
+    };
+  }
+  // The route, drawn: PSP — cable — this PC — network.  Each leg lights as it comes up
+  // (cable: the first; linked: both, with the traffic moving).
+  function routeSVG(d) {
+    const cable = d.key === 'cable' || d.key === 'linked', net = d.key === 'linked';
+    return `<svg class="uroute u-${d.key}" viewBox="0 0 196 34" aria-hidden="true">
+      <g class="node"><rect x="1.5" y="9.5" width="30" height="15" rx="7.5"/><rect x="11" y="13" width="11" height="8" rx="1"/><circle cx="6.5" cy="17" r="1.6"/><circle cx="26.5" cy="17" r="1.6"/></g>
+      <path class="leg ${cable ? 'on' : ''}" d="M35 17H80"/>${cable ? '<path class="flow" d="M35 17H80"/>' : ''}
+      <g class="node"><rect x="84.5" y="6.5" width="27" height="18" rx="2.5"/><path d="M92 28.5h12M98 24.5v4"/></g>
+      <path class="leg ${net ? 'on' : ''}" d="M116 17H158"/>${net ? '<path class="flow rev" d="M116 17H158"/>' : ''}
+      <g class="node"><circle cx="177" cy="17" r="13"/><path d="M164 17h26M177 4c5 4 5 22 0 26M177 4c-5 4-5 22 0 26"/></g></svg>`;
+  }
+  function usbHow() { return `<ol class="uhow">${USB_HOW.map((s, i) => `<li><i>${i + 1}</i><span>${s}</span></li>`).join('')}</ol>`; }
+  // what decides the section's shape (anything else is a number written in place)
+  function usbKey(us, ctx) {
+    const d = usbDescribe(us, ctx), dev = (us && us.dev) || {}, plan = (ctx && ctx.plan) || null;
+    return [d.key, d.title, d.act, !!(us && us.running), !!(us && us.auto), dev.link, dev.storage, usbDriverOk(us, plan), plan ? (plan.packages || []).join() : '?', !!(ctx && ctx.hosting), !!(ctx && ctx.logOpen), !!(ctx && ctx.busy)].join('|');
+  }
+  function usbLogHTML(us) {
+    const log = (us && us.log) || [];
+    if (!log.length) return '<div class="olog empty">Nothing yet.</div>';
+    return `<div class="olog">${log.slice().reverse().map(l => `<div><span class="mono">${esc(l.t)}</span>${esc(l.text)}</div>`).join('')}</div>`;
+  }
+  function usbHTML(us, ctx) {
+    ctx = ctx || {}; us = us || {};
+    const d = usbDescribe(us, ctx), f = usbFields(us), plan = ctx.plan || null, dev = us.dev || {};
+    const live = d.key === 'linked' || d.key === 'cable';
+    const btn = d.act === 'install' ? `<button class="b primary" data-usb="install" ${ctx.busy ? 'disabled' : ''}>Install driver…</button>`
+      : d.act === 'stop' ? `<button class="b" data-usb="stop" ${ctx.busy ? 'disabled' : ''}>Stop</button>`
+      : d.act === 'start' ? `<button class="b ${d.key === 'off' ? 'primary' : ''}" data-usb="start" ${ctx.busy ? 'disabled' : ''}>${d.key === 'off' ? 'Start' : 'Start now'}</button>` : '';
+    const stat = (k, label, unit, sub) => `<div class="ustat"><small>${label}</small><b><span data-u="${k}">${esc(f[k])}</span>${unit ? `<i>${unit}</i>` : ''}</b><span class="s" data-u="${k}sub">${esc(f[k + 'sub'])}</span></div>`;
+    const readout = live ? `<div class="uread u-${d.key}">
+        ${stat('rtt', 'Cable round trip', 'ms')}
+        ${stat('up', 'Up', 'kB/s')}
+        ${stat('down', 'Down', 'kB/s')}
+        <div class="ustat"><small>Datagrams</small><b class="dg"><span data-u="dgup">${esc(f.dgup)}</span><i>↑</i><span data-u="dgdown">${esc(f.dgdown)}</span><i>↓</i></b><span class="s" data-u="dgsub">${esc(f.dgsub)}</span></div></div>` : '';
+    const host = d.key === 'linked' && ctx.hosting ? `<div class="srow unote"><div class="t"><b>This PC also hosts a room</b><small class="p">Your USB PSP joins it like a PSP on this Wi-Fi: with the <b style="display:inline">LAN invite</b> above. Between your PSP and this room, nothing leaves this PC.</small></div></div>` : '';
+    const drvOk = usbDriverOk(us, plan), pk = (plan && plan.packages) || [];
+    const drv = `<div class="srow"><div class="t"><b>Driver</b><small class="p">${drvOk
+        ? `WinUSB, for the PSP in USB (via PC) mode only (USB ID 054C:01CF)${pk.length ? ' · ' + esc(pk.join(', ')) : ''}.`
+        : 'Windows needs it once for the PSP in USB (via PC) mode (USB ID 054C:01CF). Installed here in one click, as Zadig does; the memory-stick mode and other devices keep their drivers.'}</small></div>
+        <span class="pill ${drvOk ? 'ok' : ''}">${drvOk ? 'Installed' : plan ? 'Not installed' : '…'}</span>
+        ${d.act === 'install' ? '' : `<button class="b sm" data-usb="${drvOk ? 'uninstall' : 'install'}" ${ctx.busy ? 'disabled' : ''}>${drvOk ? 'Uninstall…' : 'Install…'}</button>`}</div>`;
+    return `<div class="sec usbsec u-${d.key}" data-key="${esc(usbKey(us, ctx))}">
+      <div class="uhd"><h3>PSP over USB</h3><span class="pill ${d.tone === 'ok' ? 'ok' : d.tone === 'warn' || d.tone === 'bad' ? d.tone : ''}" data-u="pill">${esc(d.pill)}${f.since ? ' · ' + esc(f.since) : ''}</span></div>
+      <div class="ustate"><i class="lamp ${d.tone || 'idle'}"></i><div class="t"><b>${esc(d.title)}</b><small class="p">${esc(d.text)}</small>${d.how ? usbHow() : ''}</div>${routeSVG(d)}${btn}</div>
+      ${readout}${host}${drv}
+      <div class="srow"><div class="t"><b>Start by itself</b><small class="p">When Windows reports the PSP in USB (via PC) mode, the link starts. Only that device is opened; nothing else on USB is touched.</small></div><span class="tog ${us.auto ? 'on' : ''}" data-usb="auto" role="switch" aria-checked="${us.auto ? 'true' : 'false'}"></span></div>
+      <div class="srow"><div class="t"><b>Closing the window</b><small class="p">While the link runs, GBAdhoc XMB stays in the notification area and your PSP stays online. Quit from its icon there to stop.</small></div></div>
+      <details class="ulogbox" ${ctx.logOpen ? 'open' : ''}><summary><h3>Link log</h3></summary><div data-u="log">${usbLogHTML(us)}</div></details></div>`;
+  }
+
+  root.ONLINE = { FAQ, describe, shareText, bestCode, publicAddr, html, statusHTML, parts, tiles, logHTML, checkHTML, roomsHTML, codesHTML, conflictHTML, NO_FILES, SHARED,
+    usbDescribe, usbHTML, usbFields, usbKey, usbLogHTML, usbDriverOk, usbPresent };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -275,4 +275,13 @@
   .otab td small{color:var(--i2)}
   .olog{padding:4px 18px 14px;color:var(--i2)}
   .oacts{margin-top:10px}
+  /* PSP over USB: the same paper and ink as the rest of the Online tab */
+  .ustate{padding:13px 18px 16px}
+  .ustate .t>b{font:700 18px/1.2 var(--serif);margin-bottom:5px}
+  .ustate .t small.p{color:var(--i2)}
+  .ustat small{color:var(--label)}
+  .ustat .s,.uhow{color:var(--i2)}
+  .uhow i{border-color:var(--bd-2);color:var(--i2)}
+  .usbsec .unote{background:var(--deep)}
+  .dlg .ulist{color:var(--i2)}
 }

@@ -118,10 +118,14 @@
   // ---------- rail ----------
   function renderRail() {
     const free = X.freeMB(); const s = X.storage; const used = s.totalMB - free;
-    $('dev').className = 'dev' + (connected() ? '' : ' off');
+    $('dev').className = 'dev' + (connected() || O.usbPresent(usbSt) ? '' : ' off');
     const others = X.devices.filter(d => d.psp || d.install);
     const pick = others.length > 1 ? `<div class="pick">${others.map(d => `<span class="${X.sameDevice(d, s) ? 'on' : ''}" data-dev="${esc(d.id)}" title="${esc((d.product || '') + (d.installTitle ? ' · ' + d.installTitle : ' · no GBAdhoc') + (X.sameDevice(d, s) ? ' · shown now' : ' · click to work on this one'))}">${esc(d.letter || d.id)} ${d.kind === 'ef0' ? 'internal' : 'stick'}</span>`).join('')}</div>` : '';
-    const devHTML = connected()
+    const usbDev = !connected() && O.usbPresent(usbSt);
+    $('dev').classList.toggle('usb', !!usbDev);
+    const devHTML = usbDev
+      ? `<div class="h"><i></i>PSP on USB (via PC)</div><div class="l">${usbSt.state === 'linked' ? 'Online through this PC' : usbSt.state === 'cable' ? 'Connected for online play' : 'Online play mode'}</div><div class="f"><span>Games and art: the XMB's USB mode</span></div>`
+      : connected()
       ? `<div class="h"><i></i>${esc(s.model)} on ${esc(X.where())}</div><div class="l">${esc(s.label)} · ${s.installTitle ? esc(s.installTitle) : 'no GBAdhoc'}</div><div class="meter"><b class="${free * 1024 < X.ENTRY_KB ? 'full' : ''}" style="width:${s.totalMB ? Math.min(100, used / s.totalMB * 100) : 0}%"></b></div><div class="f ${free * 1024 < X.ENTRY_KB ? 'bad' : ''}"><span>${X.fmtMB(free)} free</span><span>${X.fmtMB(s.totalMB)}</span></div>${pick}`
       : `<div class="h"><i></i>${lastDevice ? 'No PSP' : 'No PSP yet'}</div><div class="l">Waiting for a PSP in USB mode…</div>${lastDevice ? `<div class="f"><span>Last seen: ${esc(lastDevice.where)}, ${esc(lastDevice.model)}</span></div>` : ''}`;
     const dev = $('dev');
@@ -145,7 +149,7 @@
       a.classList.toggle('on', a.dataset.v === ui.view);
       const n = a.querySelector('[data-n]'); if (n && n.textContent !== String(counts[n.dataset.n])) n.textContent = counts[n.dataset.n];
     });
-    const on = $('nav-online'), live = on.querySelector('.live'), hosting = !!(onSt && onSt.running);
+    const on = $('nav-online'), live = on.querySelector('.live'), hosting = !!(onSt && onSt.running) || !!(usbSt && usbSt.state === 'linked');
     if (hosting && !live) on.insertAdjacentHTML('beforeend', '<span class="n live">Live</span>'); else if (!hosting && live) live.remove();
   }
   const NAV_ICON = {
@@ -160,7 +164,7 @@
   function go(v) {
     if (v === ui.view) { if (ui.filter !== 'all') { ui.filter = 'all'; render(); } return; }
     ui.view = v; ui.filter = 'all'; transit('page', render);
-    if (v === 'art') refreshNet(); if (v === 'settings') refreshSettings(); if (v === 'online') pollOnline();
+    if (v === 'art') refreshNet(); if (v === 'settings') refreshSettings(); if (v === 'online') { pollOnline(); refreshUsbPlan(); }
   }
 
   // ---------- main ----------
@@ -391,7 +395,7 @@
   function statusbar() {
     const real = X.games.filter(g => !g.orphan); const rec = real.filter(g => g.recognised).length;
     const net = X.scenario.offline ? 'Offline' : X.scenario.rateLimited ? 'GitHub rate limit' + (X.scenario.rateReset ? ' · resets ' + esc(X.scenario.rateReset) : '') : 'libretro-thumbnails · GBAdhoc-heroart reachable';
-    $('statusbar').innerHTML = `${!connected() && !X.games.length ? '<span>No PSP connected</span>' : `<span><b>${real.length}</b> ROMs in ${Math.max(1, X.storage.folders.length)} ${X.storage.folders.length > 1 ? 'folders' : 'folder'} · <b>${rec}</b> recognised · <b>${real.length - rec}</b> not</span><span><b>${X.games.filter(g => g.entry).length}</b> entries in the XMB</span>`}<span class="sp"></span>${onSt && onSt.running ? `<span class="onl"><b>Hosting online</b> · ${onSt.rooms.length} ${onSt.rooms.length === 1 ? 'room' : 'rooms'}</span>` : ''}<span class="net ${X.scenario.offline ? 'bad' : X.scenario.rateLimited ? 'warn' : 'ok'}">${net}</span><span>${connected() ? esc(X.where()) + ' · ' + X.fmtMB(X.freeMB()) + ' free' : 'No PSP'}</span>`;
+    $('statusbar').innerHTML = `${!connected() && !X.games.length ? (O.usbPresent(usbSt) ? '<span>PSP in USB (via PC) mode</span>' : '<span>No PSP connected</span>') : `<span><b>${real.length}</b> ROMs in ${Math.max(1, X.storage.folders.length)} ${X.storage.folders.length > 1 ? 'folders' : 'folder'} · <b>${rec}</b> recognised · <b>${real.length - rec}</b> not</span><span><b>${X.games.filter(g => g.entry).length}</b> entries in the XMB</span>`}<span class="sp"></span>${onSt && onSt.running ? `<span class="onl"><b>Hosting online</b> · ${onSt.rooms.length} ${onSt.rooms.length === 1 ? 'room' : 'rooms'}</span>` : ''}${usbSt && usbSt.running && usbSt.state === 'linked' ? `<span class="onl"><b>PSP online via USB</b>${usbSt.rttUs ? ' · cable ' + O.usbFields(usbSt).rtt + ' ms' : ''}</span>` : ''}<span class="net ${X.scenario.offline ? 'bad' : X.scenario.rateLimited ? 'warn' : 'ok'}">${net}</span><span>${connected() ? esc(X.where()) + ' · ' + X.fmtMB(X.freeMB()) + ' free' : 'No PSP'}</span>`;
   }
 
   // ---------- inspector ----------
@@ -540,7 +544,7 @@
   // ---------- dialogs ----------
   function dialog(opts) {
     const o = document.createElement('div'); o.className = 'ovl';
-    o.innerHTML = `<div class="dlg"><h3>${esc(opts.title)}</h3>${opts.sub ? `<div class="sub">${esc(opts.sub)}</div>` : ''}<div class="bd">${opts.body || ''}</div><div class="btns">${(opts.buttons || []).map((b, i) => `<button class="b ${b.cls || ''}" data-i="${i}">${esc(b.label)}</button>`).join('')}</div></div>`;
+    o.innerHTML = `<div class="dlg ${opts.cls || ''}"><h3>${esc(opts.title)}</h3>${opts.sub ? `<div class="sub">${esc(opts.sub)}</div>` : ''}<div class="bd">${opts.body || ''}</div><div class="btns">${(opts.buttons || []).map((b, i) => `<button class="b ${b.cls || ''}" data-i="${i}">${esc(b.label)}</button>`).join('')}</div></div>`;
     win.appendChild(o);
     o.querySelectorAll('.btns .b').forEach(b => b.addEventListener('click', () => { shut(o); const a = opts.buttons[+b.dataset.i]; a.action && a.action(); }));
     o.addEventListener('click', (e) => { if (e.target === o && opts.dismiss !== false) shut(o); });
@@ -749,6 +753,7 @@
     for (const k of [...inked.keys()]) if (!seen.has(k)) inked.delete(k);
   }
   function renderOnline(m) {
+    onView.usbHTML = O.usbHTML(usbSt, usbCtx());
     m.innerHTML = O.html(onSt, onCheck, onView);
     onLast = O.parts(onSt, onView); inkCodes(m);
     m.querySelector('#on-host').addEventListener('click', () => (onSt && onSt.running ? stopHosting() : startHosting()));
@@ -766,7 +771,7 @@
     const p = O.parts(onSt, onView), was = onLast || {};
     for (const k of ['note', 'codes', 'rooms', 'pc']) {
       if (was[k] === p[k]) continue;
-      const el = $('on-' + k); if (!el) { live.innerHTML = O.statusHTML(onSt, onView); break; }
+      const el = $('on-' + k); if (!el) { onView.usbHTML = O.usbHTML(usbSt, usbCtx()); live.innerHTML = O.statusHTML(onSt, onView); break; }
       // the note keeps its element, so the link light and the tint change state smoothly
       const note = k === 'note' && p.noteData && was.noteData ? el.querySelector('.onote') : null;
       if (note && note.querySelector('.lamp')) {
@@ -783,7 +788,7 @@
     const was = !!(onSt && onSt.running);
     try { onSt = await H.call('onlineStatus'); } catch (e) { return; }
     if (was !== !!onSt.running) { if (ui.view === 'online') transit('fade', render); else render(); return; }
-    if (ui.view === 'online') paintOnline();
+    if (ui.view === 'online') { paintOnline(); paintUsb(); }
     statusbar();
   }
   function onlineLoop() { clearInterval(onTimer); onTimer = setInterval(() => { if (ui.view === 'online' || (onSt && onSt.running)) pollOnline(); }, 1000); }
@@ -823,6 +828,8 @@
     onView.checking = false; render();
   }
   $('main').addEventListener('click', (e) => {
+    const ub = e.target.closest('[data-usb]');
+    if (ub && !ub.disabled) { usbAction(ub.dataset.usb); return; }
     const c = e.target.closest('[data-copy]');
     if (c) { navigator.clipboard.writeText(c.dataset.copy).then(() => toast('Copied ' + (c.dataset.copylabel || c.dataset.copy) + (c.dataset.copylabel ? ': paste it in your chat' : ''), 'ok'), () => toast('Could not copy', 'bad')); return; }
     if (e.target.closest('[data-copypub]')) { const v = O.publicAddr(onSt); if (v) navigator.clipboard.writeText(v).then(() => toast('Copied the public address', 'ok'), () => toast('Could not copy', 'bad')); return; }
@@ -835,6 +842,100 @@
     const sh = e.target.closest('[data-show]');
     if (sh) { const row = sh.closest('.srow'); row.querySelectorAll('.secret').forEach(x => { x.textContent = x.textContent === 'hidden' ? x.dataset.secret : 'hidden'; }); sh.textContent = sh.textContent === 'Show' ? 'Hide' : 'Show'; }
   });
+
+  // ---------- PSP over USB: GBAdhoc Link in the host (usblink.c; online.js draws it) ----------
+  // The host pushes {event:"usb"} (once a second while the link runs, and on each change); the
+  // section is redrawn only when its shape changes (O.usbKey), else its numbers are written in
+  // place. The link's packets never come here: only its status.
+  let usbSt = null, usbPlan = null, usbBusy = false, usbSeenAt = 0;
+  const usbView = { logOpen: false };
+  function usbCtx() { return { plan: usbPlan, hosting: !!(onSt && onSt.running), logOpen: usbView.logOpen, busy: usbBusy }; }
+  function paintUsb() {
+    const slot = $('on-usb'); if (!slot) return;
+    const sec = slot.querySelector('.usbsec'), ctx = usbCtx(), key = O.usbKey(usbSt, ctx);
+    if (!sec || sec.dataset.key !== key) { slot.innerHTML = O.usbHTML(usbSt, ctx); return; }
+    const f = O.usbFields(usbSt), d = O.usbDescribe(usbSt, ctx);
+    sec.querySelectorAll('[data-u]').forEach(el => {
+      const k = el.dataset.u;
+      if (k === 'log') { const h = O.usbLogHTML(usbSt); if (el.dataset.h !== h) { el.innerHTML = h; el.dataset.h = h; } return; }
+      const t = k === 'pill' ? d.pill + (f.since ? ' · ' + f.since : '') : f[k];
+      if (t !== undefined && el.textContent !== t) el.textContent = t;
+    });
+  }
+  async function refreshUsbPlan() {
+    try { usbPlan = await H.call('usbDriverPlan'); } catch (e) { /* keep what we had */ }
+    if (ui.view === 'online') paintUsb();
+  }
+  H.on('usb', (d) => {
+    const was = usbSt; usbSt = d;
+    const pin = O.usbPresent(was), nin = O.usbPresent(d);
+    if (nin && !pin) {
+      // the PSP came in USB (via PC) mode: this is where it is used
+      usbSeenAt = Date.now(); refreshUsbPlan();
+      toast('PSP in USB (via PC) mode', 'ok');
+      if (ui.view !== 'online' && !running && !anyDialog()) go('online');
+    } else if (!nin && pin) refreshUsbPlan();
+    if (d.state === 'linked' && was && was.state !== 'linked') toast('Your PSP is online through this PC', 'ok');
+    if (ui.view === 'online') paintUsb();
+    renderRail(); statusbar();
+  });
+  $('main').addEventListener('toggle', (e) => { if (e.target.classList && e.target.classList.contains('ulogbox')) usbView.logOpen = e.target.open; }, true);
+  async function usbAction(a) {
+    if (a === 'auto') {
+      const on = !(usbSt && usbSt.auto);
+      prefs.usb = Object.assign({}, prefs.usb, { auto: on }); X.savePrefs();
+      await H.call('usbAuto', { on }).catch(() => {});
+      usbSt = await H.call('usbStatus').catch(() => usbSt); paintUsb(); return;
+    }
+    if (a === 'start' || a === 'stop') {
+      usbBusy = true; paintUsb();
+      try { usbSt = await H.call(a === 'start' ? 'usbStart' : 'usbStop'); if (a === 'stop') toast('Stopped the USB link', 'ok'); } catch (e) { toast(e.message, 'bad'); }
+      usbBusy = false; paintUsb(); renderRail(); statusbar(); return;
+    }
+    if (a === 'install' || a === 'uninstall') driverFlow(a);
+  }
+  // The driver, as Zadig installs it (usbdrv.c, libwdi): what it does first, then one
+  // Windows prompt. A test run (XMB_TEST_OFFSCREEN, or a dry-run build) never asks Windows.
+  function driverFlow(action) {
+    const inst = action === 'install', dry = !!(usbPlan && usbPlan.dryRun);
+    const dryNote = dry ? '<p class="udry"><b>Test mode.</b> A dry run: no Windows prompt appears and nothing on this PC changes.</p>' : '';
+    const body = inst
+      ? `<p>Windows needs a driver to talk to the PSP in USB (via PC) mode. GBAdhoc XMB installs Microsoft's own <b>WinUSB</b> for that one device, the way Zadig does.</p>
+        <ul class="ulist"><li><b>One Windows prompt.</b> A driver needs administrator rights to install, once.</li>
+        <li><b>Only the PSP in USB (via PC) mode</b> (USB ID 054C:01CF). Its memory-stick USB mode, your other devices and their drivers stay as they are.</li>
+        <li><b>A certificate made for this driver</b> is added to this PC so Windows trusts it. Its private key is destroyed straight away, so it can sign nothing else.</li>
+        <li><b>Undo it any time</b> with Uninstall, here.</li></ul>${dryNote}`
+      : `<p>Removes what Install added: the PSP's WinUSB driver package, its certificate, and the PSP's entry in Device Manager. USB ID 054C:01CF only; nothing else changes. One Windows prompt.</p>
+        <p>GBAdhoc's USB (via PC) mode needs the driver again to work.</p>${dryNote}`;
+    dialog({ title: inst ? "Install the PSP's USB driver" : "Remove the PSP's USB driver", sub: 'WinUSB · USB ID 054C:01CF', cls: 'wide', body,
+      buttons: [{ label: 'Cancel' }, { label: inst ? (dry ? 'Install (dry run)' : 'Install') : (dry ? 'Uninstall (dry run)' : 'Uninstall'), cls: inst ? 'primary' : 'danger', action: () => runDriver(action) }] });
+  }
+  async function runDriver(action) {
+    const inst = action === 'install';
+    usbBusy = true; paintUsb();
+    const steps = [{ msg: 'Asking Windows for permission…', pending: true }];
+    const d = dialog({ title: inst ? 'Installing the driver' : 'Removing the driver', sub: 'WinUSB · USB ID 054C:01CF', cls: 'wide', body: stepsHTML(steps, true), buttons: [], dismiss: false });
+    let res = null, err = null;
+    try {
+      res = await H.call('usbDriver', { action }, (p) => {
+        if (p.stage === 'uac') steps[0] = { msg: p.msg, pending: true };
+        if (p.stage === 'working') { steps[0] = { msg: steps[0].msg.replace('…', ''), pending: false }; steps.push({ msg: p.msg, pending: true }); }
+        d.set(stepsHTML(steps, true));
+      });
+    } catch (e) { err = e; }
+    usbBusy = false;
+    if (res && res.ok) {
+      const done = (res.steps || []).map(m => ({ msg: m }));
+      d.title(res.dryRun ? 'Dry run finished' : inst ? 'Driver installed' : 'Driver removed');
+      d.set(`${res.dryRun ? `<p>Nothing was ${inst ? 'installed' : 'removed'}. The steps a real ${inst ? 'install' : 'removal'} takes, up to Windows' prompt:</p>` : inst ? '<p>If your PSP is plugged in and on USB (via PC), it connects in a moment.</p>' : ''}${stepsHTML(done, false)}`);
+    } else {
+      const cancelled = err && err.code === 'cancelled';
+      d.title(cancelled ? 'Nothing was changed' : inst ? 'The driver was not installed' : 'The driver was not removed');
+      d.set(`<p>${esc(err ? err.message : 'The driver step failed.')}</p>${cancelled ? '' : '<p>The app log (Settings) has the details.</p>'}`);
+    }
+    d.setButtons([{ label: 'OK', cls: 'primary' }]);
+    await refreshUsbPlan(); paintUsb();
+  }
 
   // ---------- scan ----------
   // One scan at a time: a scan asked for while one runs (a PSP arriving as the app starts)
@@ -881,6 +982,7 @@
     if (had && same) { X.pickDevice(list); X.setDevice(same); render(); return; }
     // nothing connected before: a PSP arrived
     const d = X.pickDevice(list);
+    if (d && ui.view === 'online' && usbSeenAt && !O.usbPresent(usbSt) && !(onSt && onSt.running)) go('lib');
     if (d) {
       toast(`${d.go ? 'PSP Go' : 'PSP'} connected on ${d.letter || 'the test folder'}`, 'ok');
       await scan();
@@ -941,6 +1043,9 @@
     if (st.queue && st.queue.ids && st.queue.ids.length) { queueState = st.queue; queueState.paused = true; }
     $('ver').textContent = 'GBAdhoc XMB ' + hello.version;
     onPrefs(); onlineLoop(); pollOnline().then(() => { if (onView.autoHost && !(onSt && onSt.running)) startHosting(); });
+    // GBAdhoc Link starts by itself when the PSP shows up in USB (via PC) mode (default on)
+    H.call('usbAuto', { on: !(prefs.usb && prefs.usb.auto === false) }).then(() => H.call('usbStatus')).then(s => { usbSt = s; if (O.usbPresent(s)) usbSeenAt = Date.now(); render(); }).catch(() => {});
+    refreshUsbPlan();
     setTheme(prefs.theme || (hello.dark ? 'dark' : 'light'));
     X.netStatus().then(n => { netInfo = n; render(); });
     await scan();
@@ -958,7 +1063,7 @@
     const g = X.games.find(x => want && (X.state[x.id].title + ' ' + x.file).toLowerCase().includes(want)) || X.games[0];
     if (demo[1] === 'light') setTheme('light');
     if (demo[1] === 'settings') { ui.view = 'settings'; refreshSettings(); }
-    if (demo[1] === 'online') { ui.view = 'online'; pollOnline(); }
+    if (demo[1] === 'online' || demo[1] === 'usb') { ui.view = 'online'; pollOnline(); }
     if (demo[1] === 'art') { ui.view = 'art'; refreshNet(); }
     if (demo[1] === 'xmb') ui.view = 'xmb';
     if (demo[1] === 'attn') ui.view = 'attn';
@@ -971,6 +1076,7 @@
     if (demo[1] === 'queue') runQueue(X.games.filter(x => x.recognised && !x.entry && !x.orphan), 'make', 0, false);
   }
 
-  window.DESK = { ui, render, go, openGame, moveCursor, transit, setTheme, get lib() { return lib; }, startHosting, stopHosting, netCheck, pollOnline, get online() { return onSt; }, get onlineCheck() { return onCheck; }, onView, scan, runQueue, resumeQueue, makeFlow, fetchFlow, pickerSheet, get running() { return running; }, get queueState() { return queueState; } };
+  window.DESK = { ui, render, go, openGame, moveCursor, transit, setTheme, get lib() { return lib; }, startHosting, stopHosting, netCheck, pollOnline, get online() { return onSt; },
+    get usb() { return usbSt; }, set usb(v) { usbSt = v; paintUsb(); renderRail(); statusbar(); }, get usbPlan() { return usbPlan; }, set usbPlan(v) { usbPlan = v; paintUsb(); }, usbAction, refreshUsbPlan, paintUsb, get onlineCheck() { return onCheck; }, onView, scan, runQueue, resumeQueue, makeFlow, fetchFlow, pickerSheet, get running() { return running; }, get queueState() { return queueState; } };
   start().catch(e => { ui.scanning = false; toast(e.message, 'bad'); render(); });
 })();
