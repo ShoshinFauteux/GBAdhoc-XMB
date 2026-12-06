@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+- **Windows app: a PSP online over USB (experimental).** GBAdhoc Link, the PC end of GBAdhoc's
+  USB connection mode (*USB (via PC)* in GBAdhoc's Online › Network), is built into the app:
+  the PSP's online datagrams come over the cable and leave through this PC's network. The Online
+  tab's new **PSP over USB** section says *Waiting for your PSP*, *PSP connected via USB* or *In a
+  session*, with the cable's round trip, kB/s each way and the datagram counts, and says plainly
+  what is wrong: the driver missing, another driver on the PSP, the PSP in its memory-stick USB
+  mode, another program holding it. The link runs on its own threads; it starts by itself when
+  the PSP appears in that mode (Windows' device list, read only: no other USB device is touched).
+  The core is vendored unchanged from GBAdhoc (`desktop/third_party/gbadhoc-link`).
+- **Windows app: the PSP's USB driver in one click.** *Install driver…* puts Microsoft's WinUSB on
+  the PSP in USB (via PC) mode (054C:01CF) only, with libwdi as Zadig does: an explanation first,
+  then one Windows prompt. *Uninstall* removes the driver, its certificate and the device's entry.
+- **Windows app: the two USB modes told apart.** A PSP in USB (via PC) mode takes the app to the
+  Online tab and shows in the side bar as such; back in its memory-stick mode, to the Library.
+- **Windows app: the notification area.** While the USB link runs, closing or minimising the
+  window keeps the app (and the PSP's session, and a hosted room) running in the notification
+  area; *Quit* there stops the link cleanly.
+- Licences: libusb (LGPL-2.1) and libwdi (LGPL-3.0) are statically linked; the Windows exe as a
+  whole is distributed under the GPL, version 3 or later. NOTICE, THIRD_PARTY.md, LICENSES/.
+
 ## 1.0.1 (2026-12-03)
 
 - **PSP app: Woodblock Night draws its cards dark.** The title card and *Box + title* were

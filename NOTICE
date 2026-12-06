@@ -10,16 +10,22 @@ This program is distributed in the hope that it will be useful, but WITHOUT ANY
 WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
 PARTICULAR PURPOSE.
 
-The Windows app's online relay (shared/relay/) comes from GBAdhoc, by the same author,
+The Windows app's online relay (shared/relay/) and GBAdhoc Link, its PSP-over-USB
+connection (desktop/third_party/gbadhoc-link/), come from GBAdhoc, by the same author,
 under the same licence (GPL-2.0-or-later).
 
 It includes or links third-party software under other licences: stb_image and
 stb_image_write (public domain or MIT), Inter, Shippori Mincho and JetBrains
 Mono (SIL OFL 1.1),
 Microsoft's WebView2 header (BSD-style), Mbed TLS (Apache-2.0 or
-GPL-2.0-or-later), zlib (zlib licence), PSPSDK and newlib (BSD-style), and the
-psp-cfw-sdk import stubs (GPL-3.0).  Details and licence texts: THIRD_PARTY.md
-and the LICENSES folder.
+GPL-2.0-or-later), zlib (zlib licence), PSPSDK and newlib (BSD-style), the
+psp-cfw-sdk import stubs (GPL-3.0), libusb (LGPL-2.1-or-later) and libwdi
+(LGPL-3.0-or-later), both statically linked into the Windows app (its complete
+source, theirs included, is public, so they can be changed and relinked; with
+libwdi inside, the Windows executable as a whole is distributed under the GPL,
+version 3 or later), and Microsoft's WinUSB co-installers from the WDK 8.0
+redistributable components (Microsoft's distributable code, unmodified).
+Details and licence texts: THIRD_PARTY.md and the LICENSES folder.
 
 GBAdhoc XMB contains no games, BIOS files or game artwork.  "PlayStation",
 "PSP" and "XMB" are trademarks of Sony Interactive Entertainment; "Game Boy"

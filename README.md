@@ -140,6 +140,21 @@ session, and the second follows it.
 
 Something not working? See the [FAQ and troubleshooting](#faq-and-troubleshooting) at the end.
 
+### Play online over USB
+
+> **Experimental, and new:** needs a GBAdhoc build with **USB (via PC)**, which is not in 5.0.0;
+> not yet tested on a real PSP.
+
+A PSP plugged into this PC can play online **through the PC's network instead of its own Wi-Fi**:
+on the PSP, GBAdhoc › Wireless › Online › Network › **USB (via PC)**. The Windows app has GBAdhoc
+Link built in: its Online tab shows **Waiting for your PSP**, **PSP connected via USB**, then
+**In a session**, with the cable's round trip, the traffic each way and the datagram counts. The
+first time, Windows needs a driver for the PSP in this mode: **Install driver…** puts Microsoft's
+WinUSB on that one device, as Zadig does, after one Windows prompt (and Uninstall takes it off
+again). Close the window and the app keeps the PSP online from the notification area; quit it
+there. Everything else works as on Wi-Fi: the shared relay, a friend's room, or a room this PC
+hosts (join it with the LAN invite). Details: [docs/USB-LINK.md](docs/USB-LINK.md).
+
 ## Features
 
 ### PSP app
@@ -197,6 +212,9 @@ Something not working? See the [FAQ and troubleshooting](#faq-and-troubleshootin
 - **Hosts GBAdhoc online play** (experimental): the Online tab runs GBAdhoc's relay on this
   PC, opens its ports with UPnP while you host, and shows the rooms, the players and their
   ping. See [Play online](#play-online-host-from-your-pc).
+- **A PSP online over USB** (experimental): GBAdhoc Link built in, for GBAdhoc's USB (via PC)
+  mode, with a live readout, the WinUSB driver in one click, and the notification area while
+  it runs. See [Play online over USB](#play-online-over-usb).
 - **Light on the network.** Lists and art are cached in `%LOCALAPPDATA%\GBAdhoc XMB`, GitHub is
   asked a few times a week, and when GitHub rate-limits, thumbnails.libretro.com is used
   instead.
@@ -302,6 +320,9 @@ ROMs, saves and GBAdhoc are never touched.
   still work, with no server at all.
 - **Online hosting is experimental**, like GBAdhoc's online play. Reports are welcome, with the
   Online tab's log; see the [FAQ](#faq-and-troubleshooting) for common problems.
+- **Online over USB has not yet run on a real PSP**, and the driver install has been tested only
+  up to Windows' prompt. The driver's catalog is signed with a certificate the app makes on your
+  PC (as Zadig does), not by Microsoft.
 - **A ROM hack's match confidence is fixed** rather than measured, so a hack's score does not
   yet say how close it is to its base game.
 
@@ -313,7 +334,10 @@ app, `%LOCALAPPDATA%\GBAdhoc XMB\log.txt`.
 ## Building from source
 
 Docker supplies both toolchains: `pspdev/pspdev` for the PSP, and a small Debian image with
-mingw-w64 for Windows (`desktop/Dockerfile`, built on first use).
+mingw-w64 for Windows (`desktop/Dockerfile`, built on first use). The Windows build also
+downloads Microsoft's WDK 8.0 redistributable once (the WinUSB co-installers the driver install
+embeds, as Zadig does) and checks its SHA-256; libusb and libwdi are built from
+`desktop/third_party/`.
 
 ```bash
 ./build.sh            # the launcher, the PSP app and the Windows app
@@ -332,6 +356,10 @@ desktop/test_app.sh       # Windows: the real app on fake PSPs, offline, cable p
 desktop/tests/online/test_online.sh  # Windows: online hosting, loopback only (relay core NAT model and
                                      # fuzz, UPnP vs a fake router, start/stop x50, two simulated consoles,
                                      # and the real app's Online tab)
+desktop/tests/usblink/test_usblink.sh  # Windows: the PSP over USB, loopback only (the real app with a
+                                     # simulated PSP on a loopback "cable", a session through its own
+                                     # relay, the tray; the driver install as dry runs). Needs
+                                     # desktop/build.sh fakeusb
 psp/tools/run_ppsspp.sh   # Linux/WSL: the PSP app in PPSSPP, driven by a key script
 psp/tools/test_categories.sh    # Linux/WSL: the PSP app in PPSSPP with Categories Lite folders
 launcher/tests/test_launch.sh   # Linux/WSL: the launcher in PPSSPP: where it finds GBAdhoc
@@ -346,7 +374,7 @@ The test folders hold placeholder ROMs only: correct headers and names, no game.
 |---|---|
 | `launcher/` | The per-game launcher every entry carries |
 | `psp/` | The PSP app. `psp/gen/` holds generated headers (fonts, art, the name list, the launcher), committed; `psp/tools/` regenerates them |
-| `desktop/` | The Windows app: the C host, the WebView2 bridge and the UI in `desktop/ui/` |
+| `desktop/` | The Windows app: the C host, the WebView2 bridge and the UI in `desktop/ui/`; `desktop/third_party/` holds GBAdhoc Link, libusb and libwdi ([PSP over USB](docs/USB-LINK.md)) |
 | `shared/` | The entry writer and the No-Intro matcher both apps build; `shared/relay/`, GBAdhoc's online relay core ([provenance and licence](shared/relay/README.md)) |
 | `tools/` | The command-line maker, the entry checker and the core test |
 | `docs/` | [The entry contract](docs/XMB-LAUNCH.md) and [the shared core](docs/SHARED-CORE.md) |
@@ -362,7 +390,8 @@ The test folders hold placeholder ROMs only: correct headers and names, no game.
 - **No-Intro**, whose naming every lookup is built on.
 - **Mbed TLS**, for https:// on the PSP; **stb_image** by Sean Barrett, for decoding and encoding
   art; **Inter** by Rasmus Andersson, **JetBrains Mono** and **Shippori Mincho** by FONTDASU,
-  the typefaces (all SIL OFL 1.1); **PSPSDK / pspdev**
+  the typefaces (all SIL OFL 1.1); **libusb**, and **libwdi** by Pete Batard (the library behind
+  Zadig), for the PSP over USB and its driver; **PSPSDK / pspdev**
   and **psp-cfw-sdk**, the PSP toolchain.
 - **ShoshinFauteux**, project lead.
 
@@ -370,7 +399,9 @@ Full third-party notices: [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## Licence
 
-GPL-2.0-or-later, the same as GBAdhoc. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+GPL-2.0-or-later, the same as GBAdhoc. See [LICENSE](LICENSE) and [NOTICE](NOTICE). The Windows
+exe links libusb (LGPL-2.1) and libwdi (LGPL-3.0) statically, so as a whole it is distributed
+under the GPL, version 3 or later; see [THIRD_PARTY.md](THIRD_PARTY.md).
 
 GBAdhoc XMB contains no games, BIOS files or game artwork. PSP and XMB are trademarks of Sony
 Interactive Entertainment, and Game Boy is a trademark of Nintendo; this project is not
@@ -491,6 +522,14 @@ address and port.
 Yes. The room lasts while the app is open and hosting, and the app keeps the PC from sleeping
 meanwhile. Settings › *Host when GBAdhoc XMB starts* (off by default) opens the room as soon as
 the app opens.
+
+#### What does the USB driver install change on my PC?
+
+Only the driver of the PSP in USB (via PC) mode, USB ID 054C:01CF: Windows' own WinUSB is bound to
+it. The memory-stick USB mode and your other devices keep their drivers. To let Windows trust the
+driver file, the app adds a certificate it makes for this driver to the PC; its private key is
+destroyed straight away, so it can sign nothing else. **Uninstall** in the Online tab removes the
+driver, the certificate and the PSP's entry in Device Manager.
 
 #### Is it safe to open a port?
 
