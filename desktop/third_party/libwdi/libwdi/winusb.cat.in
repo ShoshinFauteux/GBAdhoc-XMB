@@ -1,5 +1,4 @@
 # List of the binaries referenced by the WinUSB inf
 # These are used to generate and self-sign a .cat file
-
-WdfCoInstaller#WDF_VERSION#.dll
-winusbcoinstaller2.dll
+# Modified for GBAdhoc XMB: none (Windows 8 and later have WinUSB built in; the .inf copies
+# no files, so the catalog covers the .inf alone)

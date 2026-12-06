@@ -87,6 +87,7 @@
     await wait(() => D.usb && D.usbPlan && document.querySelector('.usbsec .ustate'), 10000);
     check('the plan is a dry run in a test', D.usbPlan.dryRun === true, D.usbPlan);
     check('WinUSB is inside this build (libwdi)', D.usbPlan.supported === true, D.usbPlan);
+    check('this PC is Windows 8 or later', D.usbPlan.windowsOk === true, D.usbPlan);
     await H.call('usbStart');
     await H.call('testNote', { file: q.get('note') });
     await wait(() => D.usb && D.usb.state === 'nodriver', 20000).catch(() => null);

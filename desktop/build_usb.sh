@@ -3,10 +3,10 @@
 # the static libraries for GBAdhoc Link, the PSP-over-USB connection (usblink.c), and for
 # its one-click driver install (usbdrv.c):
 #   build/usb/libusb-1.0.a      libusb 1.0.27 (third_party/libusb), Windows backends only
-#   build/usb/libwdi.a          libwdi 1.5.1 (third_party/libwdi), WinUSB only, with its
-#                               installer_x64.exe and the WDK 8.0 co-installers embedded
+#   build/usb/libwdi.a          libwdi 1.5.1 (third_party/libwdi), WinUSB for Windows 8 and
+#                               later (WINUSB_INBOX: no co-installers), its installer_x64.exe
+#                               embedded
 #   build/usb/gbadhoc_link.a    the core, vendored from GBAdhoc (third_party/gbadhoc-link)
-# Needs build/wdk-redist.msi (build.sh downloads it and checks its SHA-256).
 set -e
 CC=x86_64-w64-mingw32-gcc
 AR=x86_64-w64-mingw32-ar
@@ -26,11 +26,8 @@ for f in glh_link glh_core glh_usb; do
   $CC -std=gnu11 -O2 -Wall -Wextra -I$L -c $G/$f.c -o $O/glh/$f.o
 done
 rm -f $O/gbadhoc_link.a; $AR rcs $O/gbadhoc_link.a $O/glh/*.o
-# ---- libwdi: the WDK redistributable, the installer, the embedder, the library
+# ---- libwdi: the installer, the embedder (installer + templates), the library
 W=$O/wdi
-if [ ! -f /wdk/.done ]; then
-  rm -rf /wdk; mkdir -p /wdk; (cd /wdk && msiextract /g/desktop/build/wdk-redist.msi >/dev/null); touch /wdk/.done
-fi
 rm -rf $W/src; mkdir -p $W/src; cp third_party/libwdi/libwdi/* $W/src/; cp third_party/libwdi/config.h $W/src/
 WF="-std=gnu11 -O2 -w -DWINVER=0x0601 -D_WIN32_WINNT=0x0601 -D_WIN32_IE=0x0700 -DCOBJMACROS -D_WIN64 -m64"
 $CC $WF -I$W/src -o $W/src/installer_x64.exe $W/src/installer.c -lsetupapi -lnewdev -lole32 -static

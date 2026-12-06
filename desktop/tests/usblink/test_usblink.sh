@@ -65,6 +65,12 @@ for s in r['steps']: print('    '+s)
 if sys.argv[2]=='install':
     inf=open(sys.argv[3]+'/gbadhoc_link_psp.inf','rb').read().decode('utf-16')
     ok = ok and 'VID_054C&PID_01CF' in inf and 'WINUSB' in inf.upper() and 'PID_01C8' not in inf
+    # Windows 8+ WinUSB: Windows' own winusb.inf, no co-installer named, none extracted
+    import glob
+    nocoi = 'COINSTALLER' not in inf.upper() and 'NTamd64.6.2' in inf and 'WINUSB.NT.Services' in inf
+    nocoi = nocoi and not glob.glob(sys.argv[3]+'/**/*.dll', recursive=True)
+    print('  %s no co-installers: Windows 8+ WinUSB only (NTamd64.6.2), no .dll extracted' % ('ok  ' if nocoi else 'FAIL'))
+    ok = ok and nocoi and any(s.startswith('Windows ') and 'part of Windows' in s for s in r['steps'])
     ok = ok and any('stopping before wdi_install_driver' in s for s in r['steps'])
     import os; ok = ok and not os.path.exists(sys.argv[3]+'/gbadhoc_link_psp.cat')
 print('  %s %s dry run' % ('ok  ' if ok and sys.argv[4]=='0' else 'FAIL', sys.argv[2]))

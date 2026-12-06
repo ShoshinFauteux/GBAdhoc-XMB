@@ -23,7 +23,7 @@
 #error both 32 and 64 bit support have been disabled - check your config.h
 #endif
 
-#if !defined(WDK_DIR) && !defined(LIBUSB0_DIR) && !defined(USER_DIR) && !defined(LIBUSBK_DIR)
+#if !defined(WDK_DIR) && !defined(LIBUSB0_DIR) && !defined(USER_DIR) && !defined(LIBUSBK_DIR) && !defined(WINUSB_INBOX)
 #error at least one of WDK_DIR, LIBUSB0_DIR, LIBUSBK_DIR or USER_DIR must be defined - check your config.h
 #endif
 

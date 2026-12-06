@@ -900,7 +900,7 @@
     const inst = action === 'install', dry = !!(usbPlan && usbPlan.dryRun);
     const dryNote = dry ? '<p class="udry"><b>Test mode.</b> A dry run: no Windows prompt appears and nothing on this PC changes.</p>' : '';
     const body = inst
-      ? `<p>Windows needs a driver to talk to the PSP in USB (via PC) mode. GBAdhoc XMB installs Microsoft's own <b>WinUSB</b> for that one device, the way Zadig does.</p>
+      ? `<p>Windows needs a driver to talk to the PSP in USB (via PC) mode. GBAdhoc XMB installs Microsoft's own <b>WinUSB</b> for that one device, the way Zadig does. WinUSB is part of Windows 8, 10 and 11, so nothing else is downloaded or copied; Windows 7 and older are not supported.</p>
         <ul class="ulist"><li><b>One Windows prompt.</b> A driver needs administrator rights to install, once.</li>
         <li><b>Only the PSP in USB (via PC) mode</b> (USB ID 054C:01CF). Its memory-stick USB mode, your other devices and their drivers stay as they are.</li>
         <li><b>A certificate made for this driver</b> is added to this PC so Windows trusts it. Its private key is destroyed straight away, so it can sign nothing else.</li>

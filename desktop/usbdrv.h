@@ -2,7 +2,9 @@
  * with libwdi (third_party/libwdi, LGPL-3.0) inside the app.  docs/USB-LINK.md.
  *
  * Windows has no driver for a vendor-class USB device, so the PSP in USB (via PC) mode
- * (054C:01CF) needs Microsoft's WinUSB bound to it, once.  The install touches ONLY that
+ * (054C:01CF) needs Microsoft's WinUSB bound to it, once.  Windows 8 and later only: the
+ * .inf includes Windows' own winusb.inf and ships no Microsoft files (libwdi built with
+ * WINUSB_INBOX, its WinUSB template rewritten: third_party/libwdi/README.md).  The install touches ONLY that
  * hardware ID: the PSP's memory-stick mode (01C8) and every other device keep their
  * drivers.
  *
@@ -44,6 +46,9 @@ void usbdrv_plan_json(sb *out);
 int usbdrv_run(const char *action, int dry, usbdrv_prog cb, void *ctx, sb *out);
 /* the elevated (or dry-run) copy: wWinMain hands it argv when argv[1] is --usb-driver */
 int usbdrv_child_main(int argc, wchar_t **argv);
+/* Windows 8 or later (USB (via PC) mode's driver needs it; Windows 7 and older are not
+ * supported) */
+int usbdrv_windows_ok(void);
 /* the dry-run switch for this process (tests) */
 int usbdrv_forced_dry(void);
 

@@ -14,13 +14,16 @@
 - **Windows app: the PSP's USB driver in one click.** *Install driver…* puts Microsoft's WinUSB on
   the PSP in USB (via PC) mode (054C:01CF) only, with libwdi as Zadig does: an explanation first,
   then one Windows prompt. *Uninstall* removes the driver, its certificate and the device's entry.
+  WinUSB as Windows 8 and later have it: no Microsoft files in the app, and **Windows 7 and older
+  are not supported** for USB mode (the app says so).
 - **Windows app: the two USB modes told apart.** A PSP in USB (via PC) mode takes the app to the
   Online tab and shows in the side bar as such; back in its memory-stick mode, to the Library.
 - **Windows app: the notification area.** While the USB link runs, closing or minimising the
   window keeps the app (and the PSP's session, and a hosted room) running in the notification
   area; *Quit* there stops the link cleanly.
-- Licences: libusb (LGPL-2.1) and libwdi (LGPL-3.0) are statically linked; the Windows exe as a
-  whole is distributed under the GPL, version 3 or later. NOTICE, THIRD_PARTY.md, LICENSES/.
+- Licences: libusb (LGPL-2.1) and libwdi (LGPL-3.0, its WinUSB templates modified for Windows 8+)
+  are statically linked; the Windows exe as a whole is distributed under the GPL, version 3 or
+  later. NOTICE, THIRD_PARTY.md, LICENSES/.
 
 ## 1.0.1 (2026-12-03)
 

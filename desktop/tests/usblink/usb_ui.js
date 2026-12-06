@@ -28,7 +28,7 @@ const FIX = {
     upKBs: 3.1, downKBs: 2.9, dgUp: 1820, dgDown: 1794, pspBuild: '5ec636d', linkedS: 754, dev: { link: 1, linkDriver: 'WinUSB' }, log: LOG }),
   err: U({ running: false, state: 'off', err: 'GBAdhoc Link could not start (USB library or threads).' })
 };
-const PLAN_NONE = { supported: true, dryRun: false, device: { present: false, driver: '', problem: 0 }, packages: [], certs: 0, hardwareId: 'USB\\VID_054C&PID_01CF' };
+const PLAN_NONE = { supported: true, windowsOk: true, dryRun: false, device: { present: false, driver: '', problem: 0 }, packages: [], certs: 0, hardwareId: 'USB\\VID_054C&PID_01CF' };
 const PLAN_OK = Object.assign({}, PLAN_NONE, { packages: ['oem42.inf'], certs: 2 });
 module.exports = { FIX, PLAN_NONE, PLAN_OK };
 
@@ -96,6 +96,12 @@ if (require.main === module) {
   check('present: listed by Windows', O.usbPresent(FIX.nodriver));
   check('present: on the cable though not (yet) listed', O.usbPresent(Object.assign({}, FIX.cable, { dev: { link: 0 } })));
   check('not present: waiting, or the memory-stick mode', !O.usbPresent(FIX.waiting) && !O.usbPresent(FIX.stick) && !O.usbPresent(null));
+  // Windows 7 and older: USB mode is not supported, said plainly, no install offered
+  const PLAN_OLD = Object.assign({}, PLAN_NONE, { windowsOk: false });
+  const dOld = O.usbDescribe(FIX.nodriver, { plan: PLAN_OLD }), hOld = O.usbHTML(FIX.nodriver, { plan: PLAN_OLD });
+  check('old Windows: needs Windows 8 or later', dOld.key === 'oldwin' && /Windows 8 or later/.test(dOld.title) && /Windows 7 and older/.test(dOld.text), dOld);
+  check('old Windows: no install button anywhere', !/data-usb="install"/.test(hOld));
+  check('Windows 8+: the driver row says so', /Windows 8 or later/.test(O.usbHTML(FIX.waiting, { plan: PLAN_NONE })));
   check('driver: a link holding the PSP has one, whatever the plan says', O.usbDriverOk(Object.assign({}, FIX.linked, { dev: { link: 0, linkDriver: '' } }), PLAN_NONE));
   check('driver: none while only waiting with no package', !O.usbDriverOk(FIX.waiting, PLAN_NONE));
   // the section sits in the Online tab's live part

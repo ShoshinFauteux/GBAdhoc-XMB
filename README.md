@@ -142,8 +142,9 @@ Something not working? See the [FAQ and troubleshooting](#faq-and-troubleshootin
 
 ### Play online over USB
 
-> **Experimental, and new:** needs a GBAdhoc build with **USB (via PC)**, which is not in 5.0.0;
-> not yet tested on a real PSP.
+> **Experimental, and new:** needs a GBAdhoc build with **USB (via PC)**, which is not in 5.0.0,
+> and Windows 8, 10 or 11 (Windows 7 and older are not supported for USB); not yet tested on a
+> real PSP.
 
 A PSP plugged into this PC can play online **through the PC's network instead of its own Wi-Fi**:
 on the PSP, GBAdhoc › Wireless › Online › Network › **USB (via PC)**. The Windows app has GBAdhoc
@@ -334,10 +335,8 @@ app, `%LOCALAPPDATA%\GBAdhoc XMB\log.txt`.
 ## Building from source
 
 Docker supplies both toolchains: `pspdev/pspdev` for the PSP, and a small Debian image with
-mingw-w64 for Windows (`desktop/Dockerfile`, built on first use). The Windows build also
-downloads Microsoft's WDK 8.0 redistributable once (the WinUSB co-installers the driver install
-embeds, as Zadig does) and checks its SHA-256; libusb and libwdi are built from
-`desktop/third_party/`.
+mingw-w64 for Windows (`desktop/Dockerfile`, built on first use). libusb and libwdi (the
+PSP's USB driver install) are built from `desktop/third_party/`.
 
 ```bash
 ./build.sh            # the launcher, the PSP app and the Windows app
@@ -526,7 +525,7 @@ the app opens.
 #### What does the USB driver install change on my PC?
 
 Only the driver of the PSP in USB (via PC) mode, USB ID 054C:01CF: Windows' own WinUSB is bound to
-it. The memory-stick USB mode and your other devices keep their drivers. To let Windows trust the
+it (Windows 8 or later; nothing is downloaded or copied). The memory-stick USB mode and your other devices keep their drivers. To let Windows trust the
 driver file, the app adds a certificate it makes for this driver to the PC; its private key is
 destroyed straight away, so it can sign nothing else. **Uninstall** in the Online tab removes the
 driver, the certificate and the PSP's entry in Device Manager.

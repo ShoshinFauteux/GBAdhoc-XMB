@@ -16,7 +16,7 @@ work by other people, each under its own licence.
 | **GBR1 relay core** and its test client and tests, from [GBAdhoc](https://github.com/ShoshinFauteux/GBAdhoc) (`cb6eb47f`), by the same author | `shared/relay/` (see its `README.md`) | GPL-2.0-or-later, as this repository | Windows app: the Online tab's relay; tests |
 | **GBAdhoc Link**, the PC end of GBAdhoc's USB connection mode, from GBAdhoc (branch `claude/usb-link`, the commit in `VENDORED`), by the same author | `desktop/third_party/gbadhoc-link/` (see its `README.md`) | GPL-2.0-or-later, as this repository | Windows app: the Online tab's PSP over USB; the PSP side of the cable only in tests |
 | **libusb** 1.0.27, the libusb authors (`AUTHORS`), Windows backends | `desktop/third_party/libusb/` (see its `README.md`) | **LGPL-2.1-or-later** (`desktop/third_party/libusb/COPYING`, also `LICENSES/LGPL-2.1.txt`) | Windows app: talking to the PSP through WinUSB; statically linked (relinking: below) |
-| **libwdi** 1.5.1, Pete Batard and the libwdi authors (`AUTHORS`), WinUSB only | `desktop/third_party/libwdi/` (see its `README.md`) | **LGPL-3.0-or-later** (`COPYING-LGPL` with `COPYING`; also `LICENSES/LGPL-3.0.txt`, `LICENSES/GPL-3.0.txt`) | Windows app: the one-click WinUSB install for the PSP in USB (via PC) mode, as in Zadig; statically linked |
+| **libwdi** 1.5.1, Pete Batard and the libwdi authors (`AUTHORS`), WinUSB only, **modified** for Windows 8 and later without the WDK co-installers (its WinUSB templates and two lines; listed in its `README.md`) | `desktop/third_party/libwdi/` (see its `README.md`) | **LGPL-3.0-or-later** (`COPYING-LGPL` with `COPYING`; also `LICENSES/LGPL-3.0.txt`, `LICENSES/GPL-3.0.txt`) | Windows app: the one-click WinUSB install for the PSP in USB (via PC) mode, as in Zadig; statically linked |
 | **Root CA certificates**: ISRG Root X1 and X2, USERTrust ECC and RSA, DigiCert Global Root G2 | `psp/net_ca.h` | Public certificates, redistributed as in every CA bundle | PSP app: checking the TLS servers it fetches from |
 
 ## Linked from the toolchain
@@ -32,11 +32,8 @@ repository, but they are in the PSP EBOOTs.
 | **newlib** | BSD-style and similar, per file | PSP app and launcher |
 | **psp-cfw-sdk** (`libpspsystemctrl_user`, the custom firmware's import stubs) | GPL-3.0 | launcher: starting GBAdhoc through the firmware |
 
-The Windows build links the mingw-w64 runtime and Windows system libraries, and these:
-
-| Component | Licence | Used by |
-|---|---|---|
-| **Microsoft WDK 8.0 redistributable components**: `WdfCoInstaller01011.dll` and `winusbcoinstaller2.dll` (x64), unmodified; downloaded by `desktop/build.sh` from Microsoft and checked by SHA-256, not in this repository | Microsoft's "Distributable Code" under the WDK 8.0 licence (`redist/wdf/License.rtf` in that package), not the GPL | Windows app: embedded, as in Zadig, and written beside the PSP's WinUSB `.inf` when the driver is installed (libwdi's WinUSB `.inf` names them) |
+The Windows build links only the mingw-w64 runtime and Windows system libraries. The PSP's USB
+driver is Windows' own WinUSB (Windows 8 and later); no Microsoft file is in the app.
 
 ### Static linking of libusb and libwdi
 

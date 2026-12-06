@@ -26,6 +26,32 @@
 #define DEV_GUID "{7B8C9E31-41D6-4C2A-9F0E-054C01CF0001}"
 #define WAIT_MS (180u * 1000u)
 
+/* Windows 8 (6.2) or later: WinUSB and KMDF are part of Windows there, which the driver
+ * (libwdi built with WINUSB_INBOX: no WDK co-installers) relies on.  RtlGetVersion, which
+ * the app manifest's supported-OS list does not bend. */
+typedef LONG (WINAPI *rtl_get_version_fn)(OSVERSIONINFOW *);
+static int win_version(DWORD *maj, DWORD *min, DWORD *build)
+{
+   OSVERSIONINFOW v;
+   rtl_get_version_fn f = (rtl_get_version_fn)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
+   memset(&v, 0, sizeof(v));
+   v.dwOSVersionInfoSize = sizeof(v);
+   if (!f || f(&v) != 0)
+      return -1;
+   *maj = v.dwMajorVersion;
+   *min = v.dwMinorVersion;
+   *build = v.dwBuildNumber;
+   return 0;
+}
+
+int usbdrv_windows_ok(void)
+{
+   DWORD maj = 0, min = 0, build = 0;
+   if (win_version(&maj, &min, &build) != 0)
+      return 1;   /* unknown: let Windows decide (the .inf itself says NTamd64.6.2) */
+   return maj > 6 || (maj == 6 && min >= 2);
+}
+
 int usbdrv_forced_dry(void)
 {
    char v[8];
@@ -124,6 +150,7 @@ void usbdrv_plan_json(sb *b)
    usb_scan(&s, LINK_PID);
    sb_add(b, "{");
    sb_kv_bool(b, "supported", wdi_is_driver_supported(WDI_WINUSB, NULL));
+   sb_kv_bool(b, "windowsOk", usbdrv_windows_ok());
    sb_kv_bool(b, "dryRun", usbdrv_forced_dry());
    sb_key(b, "device");
    sb_add(b, "{");
@@ -384,7 +411,18 @@ static int child_install(child *c, const char *dir, int dry, const char **code, 
       snprintf(err, ecap, "This build has no WinUSB installer inside.");
       return -1;
    }
-   c_step(c, "libwdi %s: WinUSB is supported", "1.5.1");
+   {
+      DWORD maj = 0, min = 0, build = 0;
+      if (!usbdrv_windows_ok())
+      {
+         *code = "oldwindows";
+         snprintf(err, ecap, "USB (via PC) needs Windows 8 or later. Windows 7 and older are not supported.");
+         return -1;
+      }
+      win_version(&maj, &min, &build);
+      c_step(c, "Windows %lu.%lu.%lu: WinUSB is part of Windows (8 or later)", maj, min, build);
+   }
+   c_step(c, "libwdi %s: WinUSB for Windows 8 and later, no co-installers", "1.5.1");
    memset(&mine, 0, sizeof(mine));
    mine.vid = PSP_VID;
    mine.pid = LINK_PID;

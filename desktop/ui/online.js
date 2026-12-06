@@ -269,6 +269,9 @@
   function usbDescribe(us, ctx) {
     ctx = ctx || {};
     us = us || {}; const dev = us.dev || {}, st = us.state || 'off', why = us.why || '';
+    // the driver is WinUSB as Windows 8 and later have it: older Windows cannot use USB mode
+    if (ctx.plan && ctx.plan.windowsOk === false)
+      return { key: 'oldwin', tone: 'bad', pill: 'Windows 8+', title: 'USB (via PC) needs Windows 8 or later', text: 'Windows 7 and older are not supported for the PSP over USB. Play online on the PSP\'s Wi-Fi instead, or use a PC with Windows 8, 10 or 11.', act: '' };
     if (us.err) return { key: 'err', tone: 'bad', pill: 'Stopped', title: 'GBAdhoc Link could not start', text: us.err + ' Restart GBAdhoc XMB; if it happens again, the log below says more.', act: 'start' };
     if (st === 'nodriver' && /another program/i.test(why))
       return { key: 'busy', tone: 'warn', pill: 'In use', title: 'Another program has your PSP', text: 'Windows lets one program at a time use the PSP. Close the other one (the standalone gbadhoc-link.exe, Zadig, PSPLink), and the link takes the PSP by itself.', act: 'stop' };
@@ -344,9 +347,9 @@
     const drvOk = usbDriverOk(us, plan), pk = (plan && plan.packages) || [];
     const drv = `<div class="srow"><div class="t"><b>Driver</b><small class="p">${drvOk
         ? `WinUSB, for the PSP in USB (via PC) mode only (USB ID 054C:01CF)${pk.length ? ' · ' + esc(pk.join(', ')) : ''}.`
-        : 'Windows needs it once for the PSP in USB (via PC) mode (USB ID 054C:01CF). Installed here in one click, as Zadig does; the memory-stick mode and other devices keep their drivers.'}</small></div>
+        : 'Windows needs it once for the PSP in USB (via PC) mode (USB ID 054C:01CF). Installed here in one click, as Zadig does; the memory-stick mode and other devices keep their drivers. Windows 8 or later.'}</small></div>
         <span class="pill ${drvOk ? 'ok' : ''}">${drvOk ? 'Installed' : plan ? 'Not installed' : '…'}</span>
-        ${d.act === 'install' ? '' : `<button class="b sm" data-usb="${drvOk ? 'uninstall' : 'install'}" ${ctx.busy ? 'disabled' : ''}>${drvOk ? 'Uninstall…' : 'Install…'}</button>`}</div>`;
+        ${d.act === 'install' || d.key === 'oldwin' ? '' : `<button class="b sm" data-usb="${drvOk ? 'uninstall' : 'install'}" ${ctx.busy ? 'disabled' : ''}>${drvOk ? 'Uninstall…' : 'Install…'}</button>`}</div>`;
     return `<div class="sec usbsec u-${d.key}" data-key="${esc(usbKey(us, ctx))}">
       <div class="uhd"><h3>PSP over USB</h3><span class="pill ${d.tone === 'ok' ? 'ok' : d.tone === 'warn' || d.tone === 'bad' ? d.tone : ''}" data-u="pill">${esc(d.pill)}${f.since ? ' · ' + esc(f.since) : ''}</span></div>
       <div class="ustate"><i class="lamp ${d.tone || 'idle'}"></i><div class="t"><b>${esc(d.title)}</b><small class="p">${esc(d.text)}</small>${d.how ? usbHow() : ''}</div>${routeSVG(d)}${btn}</div>

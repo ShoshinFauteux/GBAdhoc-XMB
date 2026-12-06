@@ -9,8 +9,8 @@
 #   GBAdhoc's GBR1 relay core and relay_dirclient.c (the directory registration).
 #   The Online tab's USB link (usblink.c) links GBAdhoc Link (third_party/gbadhoc-link)
 #   and libusb (third_party/libusb); its driver install (usbdrv.c) links libwdi
-#   (third_party/libwdi) with Microsoft's WDK 8.0 WinUSB co-installers inside, which
-#   are downloaded once into desktop/build/ and checked against WDK_SHA256 below.
+#   (third_party/libwdi, built for Windows 8 and later: WinUSB as Windows has it, no
+#   Microsoft files inside).
 #   (build_usb.sh builds those three; docs/USB-LINK.md.)
 #   ./build.sh fakeusb             also desktop/dist/GBAdhoc-XMB-fakeusb.exe: the same app
 #                                  whose "USB" is a loopback TCP cable to a simulated PSP
@@ -29,16 +29,6 @@ IMG=gbadhoc-xmb-mingw2
 docker image inspect $IMG >/dev/null 2>&1 || \
   docker build -q -t $IMG -f "$CTX/Dockerfile" "$CTX" >/dev/null
 mkdir -p "$HERE/dist" "$HERE/build"
-# Microsoft's WDK 8.0 redistributable components (WdfCoInstaller01011.dll and
-# winusbcoinstaller2.dll, which libwdi's WinUSB .inf names), as libwdi's own CI fetches it
-WDK_URL="https://go.microsoft.com/fwlink/p/?LinkID=253170"
-WDK_SHA256=29314207814ce9d5d73695f7e9239539cf37c79e750b9d5ea5a5ef5487a583d6
-MSI="$HERE/build/wdk-redist.msi"
-if [ ! -f "$MSI" ] || [ "$(sha256sum "$MSI" | cut -c1-64)" != "$WDK_SHA256" ]; then
-  echo "downloading the WDK 8.0 redistributable (31 MB, once)"
-  curl -sSfL -o "$MSI" "$WDK_URL"
-  [ "$(sha256sum "$MSI" | cut -c1-64)" = "$WDK_SHA256" ] || { echo "FAIL: wdk-redist.msi has another SHA-256"; rm -f "$MSI"; exit 1; }
-fi
 FAKE=0; [ "${1:-}" = fakeusb ] && FAKE=1
 docker run --rm -e FAKE=$FAKE -v "$MNT":/g -w /g/desktop $IMG sh -c '
   set -e
