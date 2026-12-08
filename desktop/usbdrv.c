@@ -83,15 +83,22 @@ static int find_packages(char names[][32], int cap)
       wchar_t full[MAX_PATH + 64];
       HANDLE f;
       DWORD got = 0;
-      static unsigned char buf[64 * 1024];
+      unsigned char *buf;
       char text[64 * 1024];
       swprintf(full, MAX_PATH + 64, L"%ls\\INF\\%ls", dir, fd.cFileName);
       f = CreateFileW(full, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
       if (f == INVALID_HANDLE_VALUE)
          continue;
-      ReadFile(f, buf, sizeof(buf) - 2, &got, NULL);
+      /* (usbDriverPlan runs on job threads, two at once when the PSP arrives: no static buffer) */
+      buf = (unsigned char *)malloc(64 * 1024);
+      if (!buf)
+      {
+         CloseHandle(f);
+         continue;
+      }
+      ReadFile(f, buf, 64 * 1024 - 2, &got, NULL);
       CloseHandle(f);
-      buf[got] = buf[got + 1 < sizeof(buf) ? got + 1 : got] = 0;
+      buf[got] = buf[got + 1] = 0;
       if (got >= 2 && buf[0] == 0xFF && buf[1] == 0xFE)
       {
          int k = WideCharToMultiByte(CP_UTF8, 0, (const wchar_t *)(buf + 2), (int)(got - 2) / 2, text,
@@ -103,6 +110,7 @@ static int find_packages(char names[][32], int cap)
          memcpy(text, buf, got < sizeof(text) ? got : sizeof(text) - 1);
          text[got < sizeof(text) ? got : sizeof(text) - 1] = 0;
       }
+      free(buf);
       CharUpperA(text);
       if (strstr(text, "VID_054C&PID_01CF") && strstr(text, "LIBWDI") && n < cap)
       {

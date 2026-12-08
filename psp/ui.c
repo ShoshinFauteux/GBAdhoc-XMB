@@ -887,7 +887,11 @@ static int game_rows(const game *g, row_t *r)
    if (st == ST_MISSING)
    {
       r[n].k = "Title"; snprintf(r[n].v, 160, "%s", g->title); r[n].wrap = 1; r[n].id = R_TITLE; r[n].dim = 1;
-      snprintf(r[n].why, 200, "Its ROM is not on the %s; remove the entry, or put the ROM back and rescan.", g_st.label); n++;
+      if (g_entries[g->entry].twin >= 0)
+         snprintf(r[n].why, 200, "A second entry for %s, which has one already: remove one of the two.", g_games[g_entries[g->entry].twin].title);
+      else
+         snprintf(r[n].why, 200, "Its ROM is not on the %s; remove the entry, or put the ROM back and rescan.", g_st.label);
+      n++;
       r[n].sep = 1; r[n].id = R_SEP; n++;
       r[n].act = 1; r[n].danger = 1; r[n].id = R_REMOVE; snprintf(r[n].v, 160, "Remove entry from the XMB"); n++;
       return n;
@@ -951,7 +955,11 @@ static void draw_game(view *v)
       cap[0] = 0;
       if (st == ST_MISSING)
       {
-         snprintf(cap, sizeof(cap), "Its ROM is not on the %s any more: %s. Remove the entry, or put the ROM back.", g_st.label, g->rel);
+         if (g_entries[g->entry].twin >= 0)
+            snprintf(cap, sizeof(cap), "Two entries start %s: this one and PSP/GAME/%s. Remove one of them.", g->rel,
+                     g_games[g_entries[g->entry].twin].entry >= 0 ? g_entries[g_games[g_entries[g->entry].twin].entry].folder : "?");
+         else
+            snprintf(cap, sizeof(cap), "Its ROM is not on the %s any more: %s. Remove the entry, or put the ROM back.", g_st.label, g->rel);
          bg = g_th->bad_soft; bd = g_th->bad_line; fg = g_th->bad_text2;
       }
       else if (g->entry >= 0 && g_entries[g->entry].rom_moved)
@@ -2062,7 +2070,7 @@ static const char *REGIONS[3] = { "USA, Europe first", "Europe first", "Japan fi
 static void act_about(int a)
 {
    (void)a;
-   dlg("GBAdhoc XMB 1.0.1", NULL, "Gives each GBA, GB and GBC game its own entry in the XMB's Game column, opening straight into GBAdhoc. An entry is a ~200 KB launcher; ROMs are never copied.\n\nBox art: libretro-thumbnails \xC2\xB7 Hero art: GBAdhoc-heroart");
+   dlg("GBAdhoc XMB 1.0.2", NULL, "Gives each GBA, GB and GBC game its own entry in the XMB's Game column, opening straight into GBAdhoc. An entry is a ~200 KB launcher; ROMs are never copied.\n\nBox art: libretro-thumbnails \xC2\xB7 Hero art: GBAdhoc-heroart");
    add_btn("OK", act_close, 0, 0);
 }
 
@@ -2131,7 +2139,7 @@ static int settings_rows(srow *r)
    if (g_st.found) snprintf(r[SET_GB].small, 160, "%s%s%s", g_st.version, g_st.version[0] ? " \xC2\xB7 " : "", g_st.install);
    else snprintf(r[SET_GB].small, 160, "not found on the %s", g_st.label);
    snprintf(r[SET_ABOUT].v, 64, "About GBAdhoc XMB");
-   snprintf(r[SET_ABOUT].small, 160, "version 1.0.1");
+   snprintf(r[SET_ABOUT].small, 160, "version 1.0.2");
    return NSET;
 }
 

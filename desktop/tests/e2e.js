@@ -141,6 +141,45 @@
     check('every game made after the resume', now.length === todo.length && now.every(g => !!g.entry), now.filter(g => !g.entry).map(g => g.file));
   }
 
+  async function resumescan() {
+    // test_app.sh pulls the fake PSP after the first entry; while it is away "the PSP app"
+    // makes Tetris's entry (folder Tetris), then the PSP is put back.  The page sees it come
+    // back through a devices call of its own, as the drawer's 2 s poll often does first, so
+    // the host sends no event and nothing has rescanned when Resume is pressed
+    const X = window.XMB, D = window.DESK, H = window.HOST;
+    const todo = X.games.filter(g => g.recognised && !g.entry && !g.orphan);
+    check('Tetris is in the queue', todo.some(g => g.file === 'Tetris (World) (Rev 1).gb'));
+    D.runQueue(todo, 'make', 0, false);
+    await wait(() => D.queueState && D.queueState.paused && !D.running, 90000);
+    check('the queue stopped at the unplug', D.queueState.at >= 1 && D.queueState.at < todo.length, D.queueState.at);
+    let back = false;
+    const t0 = Date.now();
+    while (!back && Date.now() - t0 < 90000) {
+      back = (await H.call('devices')).some(d => !d.lab);
+      if (!back) await new Promise(r => setTimeout(r, 100));
+    }
+    check('the PSP is back', back);
+    await D.resumeQueue();
+    await wait(() => !D.running && !D.queueState, 90000);
+    const tet = byFile('Tetris (World) (Rev 1).gb');
+    check("Tetris: the PSP app's entry is its entry, no second one", tet && tet.entry && tet.entry.folder === 'Tetris', tet && tet.entry && tet.entry.folder);
+    check('one row for Tetris', X.games.filter(g => g.file === 'Tetris (World) (Rev 1).gb').length === 1);
+    const ids = new Set(todo.map(g => g.id));
+    check('every game has an entry after the resume', X.games.filter(g => ids.has(g.id)).every(g => !!g.entry), X.games.filter(g => ids.has(g.id) && !g.entry).map(g => g.file));
+  }
+
+  async function twinentry() {
+    // test_app.sh: a second entry for Emerald (Pokemon_Emerald, as the PSP app names it) beside
+    // XMB_Pokemon_Emerald: its ROM is there, so it is a second entry, not a missing ROM
+    const X = window.XMB;
+    const em = X.games.filter(g => g.file === 'Pokemon - Emerald Version (USA, Europe).gba');
+    const o = em.find(g => g.orphan), real = em.find(g => !g.orphan);
+    check('Emerald: its game and one more entry', em.length === 2 && !!o && !!real, em.map(g => !!g.orphan));
+    check('the second entry names the other', !!o && !!real && !!real.entry && o.twin === real.entry.folder, o && o.twin);
+    check("it is called a second entry, not 'ROM missing'", !!o && X.status(o).label === 'Second entry', o && X.status(o).label);
+    out.games = summary();
+  }
+
   // ---- Categories Lite (GitHub issue #1): GBAdhoc and entries in category folders ----
   const param = (k) => decodeURIComponent((new RegExp('[?&]' + k + '=([^&]*)').exec(location.search) || [0, ''])[1]);
   const entryFolder = (f) => { const g = byFile(f); return g && g.entry ? g.entry.folder : null; };
@@ -468,7 +507,7 @@
     check('the queue finished on its own PSP', X.games.filter(g => ids.includes(g.id)).every(g => !!g.entry), X.games.filter(g => ids.includes(g.id) && !g.entry).map(g => g.file));
   }
 
-  const tests = { main, scanonly, makeone, updateone, nopsp, full, exists, unplug, category, gbmoved, collide, gotwo, dedupe, gotwoboth, online, onlinecgnat, onlinenoupnp, publish, twopsp };
+  const tests = { main, scanonly, makeone, updateone, nopsp, full, exists, unplug, resumescan, twinentry, category, gbmoved, collide, gotwo, dedupe, gotwoboth, online, onlinecgnat, onlinenoupnp, publish, twopsp };
   window.addEventListener('DOMContentLoaded', async () => {
     try {
       await wait(() => window.DESK && !window.DESK.ui.scanning && window.HOST, 60000);

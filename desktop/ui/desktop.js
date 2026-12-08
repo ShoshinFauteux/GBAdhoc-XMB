@@ -238,7 +238,7 @@
     const st = X.status(g), s = X.state[g.id];
     const meta = g.orphan ? `${g.system} · entry ${esc(g.entry.folder)}` : `${g.system} · ${esc(g.folder)} · ${g.size >= 1 ? Math.round(g.size * 10) / 10 + ' MB' : Math.max(1, Math.round(g.size * 1024)) + ' KB'}`;
     return `<h3>${esc(s.title)}</h3><div class="f">${meta}</div>
-      <div class="s"><span class="sys">${g.system}</span>${g.orphan ? '<span class="no">ROM not on the stick</span>' : g.recognised ? `${g.save ? '<span class="ok">Save</span>' : '<span>No save</span>'}` : '<span class="no">No No-Intro match</span>'}<span class="badge ${st.tone} k-${st.key}">${esc(st.label)}</span></div>`;
+      <div class="s"><span class="sys">${g.system}</span>${g.orphan ? (g.twin ? `<span class="no">Same ROM as ${esc(g.twin)}</span>` : '<span class="no">ROM not on the stick</span>') : g.recognised ? `${g.save ? '<span class="ok">Save</span>' : '<span>No save</span>'}` : '<span class="no">No No-Intro match</span>'}<span class="badge ${st.tone} k-${st.key}">${esc(st.label)}</span></div>`;
   }
   function mountLibrary(m) {
     m.innerHTML = `<div class="tools"><h1></h1>
@@ -407,7 +407,8 @@
     const s = X.state[g.id];
     host.className = 'insp';
     let note = '';
-    if (g.orphan) note = `<div class="note bad"><b>This entry's ROM is not on the stick.</b> launch.ini points at <b>${esc(g.entry.rom)}</b>, which is gone. Until it is back, the entry opens GBAdhoc's game list instead. Copy the ROM back and rescan, or remove the entry.</div>`;
+    if (g.orphan && g.twin) note = `<div class="note bad"><b>A second entry for this game.</b> It starts <b>${esc(g.entry.rom)}</b>, as <b>PSP/GAME/${esc(g.twin)}</b> does, so the XMB shows the game twice. Remove one of the two.</div>`;
+    else if (g.orphan) note = `<div class="note bad"><b>This entry's ROM is not on the stick.</b> launch.ini points at <b>${esc(g.entry.rom)}</b>, which is gone. Until it is back, the entry opens GBAdhoc's game list instead. Copy the ROM back and rescan, or remove the entry.</div>`;
     else if (g.entry && g.entry.romMoved) note = `<div class="note bad"><b>This entry's ROM moved.</b> launch.ini points at <b>${esc(g.entry.romWas)}</b>, which is gone; the ROM is now in <b>${esc(g.folder)}</b>. Update the entry to rewrite the path. Until then the entry opens GBAdhoc's game list instead.</div>`;
     else if (g.entry && g.entry.gbMoved) note = `<div class="note bad"><b>GBAdhoc moved.</b> launch.ini points at <b>${esc(g.entry.gbWas)}</b>, which is gone; GBAdhoc is now in <b>${esc(X.storage.gbadhoc)}</b>. Update the entry to rewrite the path. Entries made by this version find GBAdhoc by its folder name until then; older ones do not start.</div>`;
     else if (!g.recognised) note = `<div class="note warn"><b>Not recognised.</b> "${esc(g.file)}" did not match a No-Intro title, so box art and hero art cannot be looked up. Give it a title and use your own picture, or rename the ROM and rescan.</div>`;
@@ -622,8 +623,16 @@
     if (!d) { toast('Still no PSP on USB. Check the cable and that the PSP is in USB mode.', 'warn'); return; }
     if (!queueHere()) { toast('That queue belongs to another PSP. Connect the PSP it was started on.', 'warn'); render(); return; }
     X.scenario.pspDisconnected = false;
+    // the PSP was away: what is on it now (the PSP app may have made some of these entries,
+    // a write the unplug cut short is finished by the scan), not what the page knew before,
+    // or a game made meanwhile would get a second entry
+    try { await X.scan(null); } catch (e) { toast(e.message || 'Could not read the PSP', 'bad'); render(); return; }
+    if (!queueHere()) { toast('That queue belongs to another PSP. Connect the PSP it was started on.', 'warn'); render(); return; }
     const list = queueState.ids.map(id => X.games.find(g => g.id === id)).filter(Boolean);
-    const at = list.findIndex(g => g.id === queueState.ids[queueState.at]);
+    // from the game it stopped at (or the next one still on the PSP), never from the start again
+    const left = new Set(queueState.ids.slice(queueState.at));
+    const at = list.findIndex(g => left.has(g.id));
+    if (at < 0) { queueState = null; saveQueue(); render(); toast('Nothing of that queue is left on this PSP', 'ok'); return; }
     runQueue(list, queueState.mode, Math.max(0, at), queueState.chosen);
   }
   async function runQueue(list, mode, startAt, chosenOnly) {
@@ -732,7 +741,7 @@
         <div class="srow"><div class="t"><b>GBAdhoc</b><small>${connected() ? esc(X.where()) + '/' + esc(X.storage.gbadhoc) + (X.storage.installTitle ? ' · ' + esc(X.storage.installTitle) : '') : 'No PSP connected'}</small></div><span class="pill ${connected() && !X.scenario.noInstall ? 'ok' : 'bad'}">${connected() ? (X.scenario.noInstall ? 'Not found' : 'Found') : 'No PSP'}</span></div>
         <div class="srow"><div class="t"><b>Launcher</b><small class="p">Every entry gets the same 130 KB launcher; updating GBAdhoc updates every entry</small></div><span class="pill">1.0 · built in</span></div>
         <div class="srow"><div class="t"><b>Written straight through to the stick</b><small class="p">Every file is flushed as it is written and checked after, and an entry only appears in PSP/GAME once it is whole, so pulling the cable never leaves half an entry</small></div><span class="pill ok">Always</span></div></div>
-      <div class="sec"><h3>About</h3><div class="srow"><div class="t"><b>GBAdhoc XMB ${esc(hello ? hello.version : '1.0.1')}</b><small class="p">A sibling of GBAdhoc. Box art: libretro-thumbnails (Named_Boxarts). Hero art: GBAdhoc-heroart. No-Intro names: libretro-database. The PSP picture: a render of the "Sony PSP" 3D model by Ilya Ostrovsky (sketchfab.com/strov), CC BY 4.0. WebView2 ${esc(hello ? hello.runtime : '')}.</small></div></div></div></div>`;
+      <div class="sec"><h3>About</h3><div class="srow"><div class="t"><b>GBAdhoc XMB ${esc(hello ? hello.version : '1.0.2')}</b><small class="p">A sibling of GBAdhoc. Box art: libretro-thumbnails (Named_Boxarts). Hero art: GBAdhoc-heroart. No-Intro names: libretro-database. The PSP picture: a render of the "Sony PSP" 3D model by Ilya Ostrovsky (sketchfab.com/strov), CC BY 4.0. WebView2 ${esc(hello ? hello.runtime : '')}.</small></div></div></div></div>`;
     m.querySelectorAll('.tog[data-p]').forEach(t => t.addEventListener('click', () => { prefs[t.dataset.p] = !prefs[t.dataset.p]; X.savePrefs(); render(); }));
     m.querySelector('#region').addEventListener('change', e => { prefs.region = e.target.value; X.savePrefs(); });
     m.querySelectorAll('[data-rm]').forEach(b => b.addEventListener('click', () => { prefs.folders = prefs.folders.filter(f => f !== b.dataset.rm); X.savePrefs(); toast('Folder removed; rescan to update the library', 'ok'); render(); }));
@@ -932,6 +941,8 @@
   async function runDriver(action) {
     const inst = action === 'install';
     usbBusy = true; paintUsb();
+    // removing the driver takes away the device the link has open: stop it first, cleanly
+    if (!inst && usbSt && usbSt.running) { try { usbSt = await H.call('usbStop'); } catch (e) { /* the removal says what went wrong */ } }
     const steps = [{ msg: 'Asking Windows for permission…', pending: true }];
     const d = dialog({ title: inst ? 'Installing the driver' : 'Removing the driver', sub: 'WinUSB · USB ID 054C:01CF', cls: 'wide', body: stepsHTML(steps, true), buttons: [], dismiss: false });
     let res = null, err = null;

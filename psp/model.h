@@ -111,6 +111,8 @@ typedef struct
    int rom_moved;
    int gb_moved;             /* launch.ini's gbadhoc is gone: GBAdhoc moved */
    int has_icon, has_pic;
+   int twin;                 /* game -1 only: its ROM is there, but that game is another
+                              * entry's (two entries start one ROM); that game, else -1 */
 } entry_t;
 
 typedef struct

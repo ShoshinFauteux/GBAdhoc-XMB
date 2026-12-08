@@ -30,6 +30,7 @@ static struct
    glh_link *l;
    unsigned short pid;
    int auto_on;
+   int held;                 /* stopped by the person: no auto start until the PSP is unplugged */
    usb_seen seen;
    /* the last status the link reported, and the rates made from it */
    glh_link_status st;
@@ -70,7 +71,16 @@ static void add_log(const char *line)
 
 static void on_log(void *user, const char *line)
 {
+   char fixed[300];
+   const char *see = strstr(line, " (see INSTALL.txt)");
    (void)user;
+   /* the standalone gbadhoc-link's INSTALL.txt is not part of this app: its Install button is */
+   if (see)
+   {
+      snprintf(fixed, sizeof(fixed), "%.*s (Install driver, in the Online tab)%s", (int)(see - line), line,
+               see + strlen(" (see INSTALL.txt)"));
+      line = fixed;
+   }
    add_log(line);
    u_log("usb: %s", line);
    notify();
@@ -131,6 +141,7 @@ int usblink_start(char *err, size_t cap)
    glh_link_cfg cfg;
    if (U.l)
       return 0;
+   U.held = 0;
    memset(&cfg, 0, sizeof(cfg));
    cfg.vid = PSP_VID;
    cfg.pid = U.pid;
@@ -167,6 +178,7 @@ void usblink_stop(void)
    if (!l)
       return;
    U.l = NULL;
+   U.held = 1;                  /* "Stop" stays stopped while the PSP stays plugged in */
    glh_link_stop(l);            /* joins the core's threads: no callback runs after this */
    EnterCriticalSection(&U.cs);
    U.have_st = 0;
@@ -197,7 +209,9 @@ void usblink_devices_changed(void)
       U.seen = s;
       notify();
    }
-   if (U.auto_on && s.link && !U.l)
+   if (!s.link)
+      U.held = 0;                /* unplugged (or out of that mode): it starts by itself next time */
+   if (U.auto_on && s.link && !U.l && !U.held)
    {
       char e[200];
       add_log("The PSP is in USB (via PC) mode: starting GBAdhoc Link");
@@ -306,6 +320,7 @@ void usblink_status_json(sb *b)
    sb_add(b, "{");
    sb_kv_bool(b, "running", running);
    sb_kv_bool(b, "auto", U.auto_on);
+   sb_kv_bool(b, "held", U.held && !running);
    sb_kv_str(b, "state", state_name(running, st.state));
    sb_kv_str(b, "speed", !running || st.state < GLH_LINK_CABLE ? "" : st.speed >= 3 ? "high" : st.speed == 2 ? "full" : "low");
    sb_kv_num(b, "rttUs", st.usb_rtt_us);

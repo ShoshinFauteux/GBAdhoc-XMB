@@ -13,7 +13,7 @@ const base = { running: true, auto: true, state: 'waiting', speed: '', rttUs: 0,
   upBytes: 0, downBytes: 0, upKBs: 0, downKBs: 0, dgUp: 0, dgDown: 0, dgFail: 0, bad: 0, pspBuild: '', why: '', err: '',
   sinceS: 12, linkedS: 0, pid: '054C:01CF', dev: { link: 0, linkDriver: '', linkProblem: 0, storage: 0, other: 0 }, log: [] };
 const U = (o) => JSON.parse(JSON.stringify(Object.assign({}, base, o, { dev: Object.assign({}, base.dev, o.dev || {}) })));
-const LOG = [{ t: '21:40:02', text: 'GBAdhoc Link 1.0, PSP USB id 054C:01CF, this PC\'s network address 192.168.1.20' },
+const LOG = [{ t: '21:40:02', text: 'GBAdhoc Link 1.0, PSP USB id 054C:01CF, this PC\'s network address 192.0.2.20' },
   { t: '21:40:09', text: 'PSP connected (high speed)' }, { t: '21:40:11', text: 'PSP session 5ec636d (proto 1)' }];
 const FIX = {
   off: U({ running: false, auto: false, state: 'off', sinceS: 0 }),
@@ -23,10 +23,14 @@ const FIX = {
   nodriver: U({ state: 'nodriver', why: 'no WinUSB driver for the PSP yet (see INSTALL.txt)', dev: { link: 1, linkDriver: '', linkProblem: 28 } }),
   otherdrv: U({ state: 'nodriver', why: 'cannot open the PSP: LIBUSB_ERROR_NOT_SUPPORTED', dev: { link: 1, linkDriver: 'libusb0' } }),
   busy: U({ state: 'nodriver', why: 'the PSP is in use by another program: LIBUSB_ERROR_BUSY', dev: { link: 1, linkDriver: 'WinUSB' } }),
-  cable: U({ state: 'cable', speed: 'high', lan: '192.168.1.20', upBytes: 1880, downBytes: 960, dev: { link: 1, linkDriver: 'WinUSB' }, log: LOG.slice(0, 2) }),
-  linked: U({ state: 'linked', speed: 'high', rttUs: 640, rttBestUs: 410, lan: '192.168.1.20', sockets: 2, upBytes: 1268000, downBytes: 1190500,
+  cable: U({ state: 'cable', speed: 'high', lan: '192.0.2.20', upBytes: 1880, downBytes: 960, dev: { link: 1, linkDriver: 'WinUSB' }, log: LOG.slice(0, 2) }),
+  linked: U({ state: 'linked', speed: 'high', rttUs: 640, rttBestUs: 410, lan: '192.0.2.20', sockets: 2, upBytes: 1268000, downBytes: 1190500,
     upKBs: 3.1, downKBs: 2.9, dgUp: 1820, dgDown: 1794, pspBuild: '5ec636d', linkedS: 754, dev: { link: 1, linkDriver: 'WinUSB' }, log: LOG }),
-  err: U({ running: false, state: 'off', err: 'GBAdhoc Link could not start (USB library or threads).' })
+  err: U({ running: false, state: 'off', err: 'GBAdhoc Link could not start (USB library or threads).' }),
+  // stopped by the person with the PSP still plugged in: it stays stopped (no auto start)
+  held: U({ running: false, auto: true, held: true, state: 'off', sinceS: 0, dev: { link: 1, linkDriver: 'WinUSB' } }),
+  // WinUSB on the PSP, yet the link cannot open it: no "Install driver" (it is installed)
+  cantopen: U({ state: 'nodriver', why: 'cannot open the PSP: LIBUSB_ERROR_ACCESS', dev: { link: 1, linkDriver: 'WinUSB' } })
 };
 const PLAN_NONE = { supported: true, windowsOk: true, dryRun: false, device: { present: false, driver: '', problem: 0 }, packages: [], certs: 0, hardwareId: 'USB\\VID_054C&PID_01CF' };
 const PLAN_OK = Object.assign({}, PLAN_NONE, { packages: ['oem42.inf'], certs: 2 });
@@ -49,7 +53,9 @@ if (require.main === module) {
     ['busy', PLAN_OK, 'busy', /Another program has your PSP/, 'stop', false],
     ['cable', PLAN_OK, 'cable', /^PSP connected via USB$/, 'stop', true],
     ['linked', PLAN_OK, 'linked', /^In a session$/, 'stop', true],
-    ['err', PLAN_OK, 'err', /could not start/, 'start', false]];
+    ['err', PLAN_OK, 'err', /could not start/, 'start', false],
+    ['held', PLAN_OK, 'held', /^USB link stopped$/, 'start', false],
+    ['cantopen', PLAN_OK, 'cantopen', /cannot open your PSP/, 'stop', false]];
   for (const [name, plan, key, title, act, readout] of cases) {
     const us = FIX[name], d = O.usbDescribe(us, { plan });
     check(`${name}: state ${key}`, d.key === key, d.key);

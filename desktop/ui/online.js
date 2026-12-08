@@ -253,7 +253,7 @@
 
   // ---------- PSP over USB: GBAdhoc Link inside the app (usblink.c) ----------
   // The host pushes {event:"usb", data:us} (once a second while the link runs, and on every
-  // change); `us` is usblink_status_json: {running, auto, state: off|waiting|nodriver|cable|
+  // change); `us` is usblink_status_json: {running, auto, held, state: off|waiting|nodriver|cable|
   // linked, speed, rttUs, rttBestUs, lan, sockets, upBytes, downBytes, upKBs, downKBs, dgUp,
   // dgDown, dgFail, bad, pspBuild, why, err, sinceS, linkedS, pid, dev:{link, linkDriver,
   // linkProblem, storage, other}, log:[{t, text}]}.  `plan` is usbdrv_plan_json (the driver).
@@ -277,6 +277,8 @@
       return { key: 'busy', tone: 'warn', pill: 'In use', title: 'Another program has your PSP', text: 'Windows lets one program at a time use the PSP. Close the other one (the standalone gbadhoc-link.exe, Zadig, PSPLink), and the link takes the PSP by itself.', act: 'stop' };
     if ((st === 'nodriver' || dev.link) && dev.linkDriver && !isWinusb(dev.linkDriver))
       return { key: 'otherdrv', tone: 'warn', pill: 'Driver needed', title: `Your PSP has another USB driver (${dev.linkDriver})`, text: 'GBAdhoc Link talks to the PSP through WinUSB. Installing replaces the other driver for this PSP mode only (USB ID 054C:01CF); nothing else changes.', act: 'install' };
+    if (st === 'nodriver' && isWinusb(dev.linkDriver))
+      return { key: 'cantopen', tone: 'warn', pill: 'Cannot open', title: 'GBAdhoc Link cannot open your PSP', text: `The driver is there (WinUSB), but the PSP did not answer as GBAdhoc's USB (via PC) mode does${why ? ` (${why})` : ''}. Unplug the PSP and plug it in again; if a program such as PSPLink or Zadig is open, close it. A GBAdhoc without USB (via PC) cannot use this.`, act: 'stop' };
     if (st === 'nodriver' || (dev.link && !dev.linkDriver && !usbDriverOk(us, ctx.plan)))
       return { key: 'nodriver', tone: 'warn', pill: 'Driver needed', title: 'Your PSP needs its USB driver', text: 'Windows has no driver for the PSP in USB (via PC) mode yet. Install it once, here: one Windows prompt, then about a minute.', act: 'install' };
     if (us.running && st === 'linked')
@@ -285,6 +287,8 @@
       return { key: 'cable', tone: 'info', pill: 'Connected', title: 'PSP connected via USB', text: 'The cable is up. On the PSP, choose Find a match, Create room or Join with code: the session starts here.', act: 'stop' };
     if (dev.storage && !dev.link)
       return { key: 'stick', tone: 'info', pill: 'Memory stick mode', title: 'Your PSP is in its memory-stick USB mode', text: "That is the XMB's USB connection, for games and art (the Library). For online play over the cable, leave USB mode, start GBAdhoc and choose Wireless › Online › Network › USB (via PC).", act: us.running ? 'stop' : 'start' };
+    if (us.held && dev.link)
+      return { key: 'held', tone: '', pill: 'Stopped', title: 'USB link stopped', text: 'You stopped it. Start it again here; it starts by itself again the next time the PSP is plugged in this way.', act: 'start' };
     if (us.running || us.auto)
       return { key: 'waiting', tone: '', pill: 'Waiting', title: 'Waiting for your PSP', text: us.running ? 'GBAdhoc Link is listening on USB. On the PSP:' : 'GBAdhoc Link starts by itself when the PSP is plugged in this way. On the PSP:', act: us.running ? 'stop' : 'start', how: true };
     return { key: 'off', tone: '', pill: 'Off', title: 'USB link off', text: 'A PSP on a USB cable can play online through this PC instead of its Wi-Fi. Start the link, then on the PSP:', act: 'start', how: true };

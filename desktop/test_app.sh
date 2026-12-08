@@ -13,6 +13,9 @@
 #   eboot      unplugged after EBOOT.PBP: nothing reaches PSP/GAME; next scan clears it
 #   move       unplugged after the write, before the move: next scan finishes it
 #   move-update  the same while updating an entry: the next scan finishes the swap
+#   resumescan unplugged during a queue, the PSP app makes one of its games meanwhile: Resume
+#              reads the PSP again first, so that game gets no second entry
+#   twin       two entries start one ROM: the second is called that, not "ROM missing"
 #   full       0 MB free: refused, banner, buttons off
 #   exists     another program owns the folder name: never replaced, the entry takes _2
 #   nopsp      no PSP: the waiting screen
@@ -139,6 +142,33 @@ wait $pid
 [ -f "$OUT/unplug.json" ] && result "$OUT/unplug.json"
 echo '{"romMissing": ["XMB_Mario_Kart_Super_Circuit"], "folders": ["XMB_Kirby_The_Amazing_Mirror", "XMB_Golden_Sun", "XMB_Pokemon_Crystal", "XMB_Tetris"]}' > "$OUT/unplug-expect.json"
 cardcheck "$OUT/unplug-expect.json"
+
+echo "== resumescan: unplugged during a queue; meanwhile the PSP app makes Tetris's entry; back, Resume"
+fresh resumescan
+( XMB_SLOW=1200 app resumescan resumescan ) &
+pid=$!
+for i in $(seq 1 300); do   # first new entry written -> pull it
+  [ "$(ls -d "$CARD"/PSP/GAME/XMB_* 2>/dev/null | wc -l)" -ge 3 ] && break
+  sleep 0.1
+done
+mv "$CARD/PSP" "$CARD/PSP.unplugged"
+# the PSP app, on the PSP itself, makes Tetris's entry under its own folder name (Tetris)
+SCR="$OUT/resumescan-psp"; rm -rf "$SCR"; mkdir -p "$SCR/PSP/GAME"
+"$HERE/dist/xmbwrap.exe" --root "$SCR" --rom "GB/Tetris (World) (Rev 1).gb" --gbadhoc PSP/GAME/GBAdhoc \
+   --title "Tetris" --folder Tetris --no-art >/dev/null && mv "$SCR/PSP/GAME/Tetris" "$CARD/PSP.unplugged/GAME/" \
+   || { echo "FAIL: the PSP app's Tetris entry"; rc=1; }
+sleep 6; mv "$CARD/PSP.unplugged" "$CARD/PSP"
+wait $pid
+[ -f "$OUT/resumescan.json" ] && result "$OUT/resumescan.json"
+echo '{"romMissing": ["XMB_Mario_Kart_Super_Circuit"], "folders": ["Tetris", "XMB_Golden_Sun", "XMB_Pokemon_Crystal"],
+ "absent": ["XMB_Tetris"], "Tetris": {"rom": "GB/Tetris (World) (Rev 1).gb"}}' > "$OUT/resumescan-expect.json"
+cardcheck "$OUT/resumescan-expect.json"
+
+echo "== twin: a second entry for Emerald (made by the other app): called one, not a missing ROM"
+fresh twin
+"$HERE/dist/xmbwrap.exe" --rom-file "$CARD/PSP/GAME/GBAdhoc/roms/Pokemon - Emerald Version (USA, Europe).gba" \
+   --title "Pokemon Emerald" --folder Pokemon_Emerald --no-art >/dev/null
+app twin twinentry && result "$OUT/twin.json"
 
 echo "== full: no space"
 fresh full

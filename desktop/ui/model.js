@@ -171,6 +171,7 @@
   }
 
   function status(g) {
+    if (g.orphan && g.twin) return { key: 'missing', label: 'Second entry', tone: 'bad' };
     if (g.orphan) return { key: 'missing', label: 'ROM missing', tone: 'bad' };
     if (!g.recognised && !g.entry) return { key: 'unknown', label: 'Not recognised', tone: 'warn' };
     if (g.entry && g.entry.romMoved) return { key: 'moved', label: 'ROM moved', tone: 'bad' };
@@ -293,7 +294,10 @@
       state[g.id] = freshState(g, prevState[g.id]);
     }
     for (const e of res.orphans || []) {
-      const g = { id: 'o_' + e.folder, orphan: true, path: '', file: e.rom.split('/').pop(), stem: e.rom.replace(/^.*\//, '').replace(/\.[^.]+$/, ''),
+      // its ROM is there and another entry has that game: a second entry for one game
+      // (made by both apps, or copied by hand), not a missing ROM
+      const twin = e.romOk ? games.find(x => x.entry && x.path && x.path.toLowerCase() === (e.romAbs || '').toLowerCase()) : null;
+      const g = { id: 'o_' + (e.dev || '') + ':' + e.folder, orphan: true, twin: twin ? twin.entry.folder : '', path: '', file: e.rom.split('/').pop(), stem: e.rom.replace(/^.*\//, '').replace(/\.[^.]+$/, ''),
         folder: e.folder, system: /\.gbc$/i.test(e.rom) ? 'GBC' : /\.gb$/i.test(e.rom) ? 'GB' : 'GBA', size: 0, launchRom: e.rom,
         nointro: '', title: null, shortTitle: e.title, recognised: false, confidence: 0, save: false, entry: entryOf(e, true) };
       games.push(g);

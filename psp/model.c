@@ -70,6 +70,8 @@ const char *game_status_label(const game *g)
    int st = game_status(g);
    if (st == ST_MOVED && !g_entries[g->entry].rom_moved)
       return "GBAdhoc moved";
+   if (st == ST_MISSING && g_entries[g->entry].twin >= 0)
+      return "Second entry";
    return status_label(st);
 }
 
@@ -760,6 +762,111 @@ static int game_cmp(const void *a, const void *b)
    return strcasecmp(x->title, y->title);
 }
 
+/* ---- the same ROM twice ----
+ * The same file in two folders walked (roms/Tetris.gb beside roms/GB/Tetris.gb, a copy
+ * left where an older layout had it) is one game, not two rows with one title, each
+ * of which "Make all" gave an entry: same name, same size, same CRC-32, as the
+ * Windows app has it (desktop/psp.c psp_scan).  The copy kept is the one an XMB entry
+ * starts, else the one in GBAdhoc's own folder for its system (roms/GBA, roms/GB,
+ * roms/GBC), else the first. */
+static int crc_file(const char *path, unsigned long *out)
+{
+   SceUID fd = sceIoOpen(path, PSP_O_RDONLY, 0);
+   unsigned char *buf;
+   unsigned long c = 0;
+   int n;
+   if (fd < 0)
+      return -1;
+   buf = (unsigned char *)malloc(64 * 1024);
+   if (!buf)
+   {
+      sceIoClose(fd);
+      return -1;
+   }
+   while ((n = sceIoRead(fd, buf, 64 * 1024)) > 0)
+      c = xw_crc32(c, buf, (size_t)n);
+   free(buf);
+   sceIoClose(fd);
+   if (n < 0)
+      return -1;
+   *out = c;
+   return 0;
+}
+
+static void drop_copies(void)
+{
+   static short dup_of[MAX_GAMES];
+   static signed char have[MAX_GAMES];   /* 0 not read, 1 crc[] holds it, 2 unreadable */
+   static unsigned long crc[MAX_GAMES];
+   int i, k, n = g_ngames, any = 0;
+   for (i = 0; i < n; i++)
+   {
+      dup_of[i] = -1;
+      have[i] = 0;
+   }
+   for (i = 0; i < n; i++)
+   {
+      if (dup_of[i] >= 0)
+         continue;
+      for (k = i + 1; k < n; k++)
+      {
+         if (dup_of[k] >= 0 || g_games[k].size != g_games[i].size || !ieq_str(g_games[k].file, g_games[i].file))
+            continue;
+         if (!have[i]) have[i] = crc_file(g_games[i].path, &crc[i]) == 0 ? 1 : 2;
+         if (!have[k]) have[k] = crc_file(g_games[k].path, &crc[k]) == 0 ? 1 : 2;
+         if (have[i] == 1 && have[k] == 1 && crc[i] == crc[k])
+         {
+            dup_of[k] = (short)i;
+            any = 1;
+         }
+      }
+   }
+   if (!any)
+      return;
+   model_scan_entries();      /* which copy an entry starts */
+   g_ngames = n;              /* (its "ROM not on the card" rows: made again after this) */
+   for (i = 0; i < n; i++)
+   {
+      int best = -1, bs = -1;
+      if (dup_of[i] >= 0)
+         continue;
+      for (k = i; k < n; k++)
+      {
+         const game *g = &g_games[k];
+         const char *sys = g->sys == SYS_GBA ? "GBA" : g->sys == SYS_GBC ? "GBC" : "GB";
+         char want[16];
+         int sc = 0;
+         if (k != i && dup_of[k] != i)
+            continue;
+         if (g->entry >= 0 && !g_entries[g->entry].rom_moved)
+            sc += 4;
+         snprintf(want, sizeof(want), "roms/%s", sys);
+         if (ieq_str(g->folder, want))
+            sc += 2;
+         if (sc > bs)
+         {
+            bs = sc;
+            best = k;
+         }
+      }
+      for (k = i; k < n; k++)
+         if (k == i || dup_of[k] == i)
+            dup_of[k] = (short)(k == best ? -1 : best);
+   }
+   for (i = 0; i < n; i++)
+      if (dup_of[i] >= 0)
+         LOG("scan: %s is a copy of %s: listed once", g_games[i].path, g_games[dup_of[i]].path);
+   for (i = 0, k = 0; i < n; i++)
+   {
+      if (dup_of[i] >= 0)
+         continue;
+      if (k != i)
+         g_games[k] = g_games[i];
+      k++;
+   }
+   g_ngames = k;
+}
+
 void model_scan(scan_progress p)
 {
    char roms[PATHCAP];
@@ -800,6 +907,7 @@ void model_scan(scan_progress p)
       }
    }
    qsort(g_games, (size_t)g_ngames, sizeof(game), game_cmp);
+   drop_copies();
    model_scan_entries();
    model_scan_custom();
    for (i = 0; i < g_ngames; i++)
@@ -886,6 +994,7 @@ static int entry_cand(const char *dev, const char *rel, const char *dir, int dep
          en->made = stat_unix(&st.sce_st_mtime);
    }
    en->game = -1;
+   en->twin = -1;
    /* GBAdhoc moved since the entry was made (into a category, out of one):
     * this version's launcher still finds it, an older one does not.  Update
     * rewrites launch.ini. */
@@ -980,17 +1089,19 @@ static int not_plain(const char *s)
 void model_scan_entries(void)
 {
    static const char *devs[] = { "ms0:", "ef0:" };
-   int d, i;
+   int d, i, nreal;
    g_nentries = 0;
    /* the "ROM not on the card" stand-ins are rebuilt below */
    while (g_ngames > 0 && strcmp(g_games[g_ngames - 1].folder, "not found") == 0)
       g_ngames--;
+   nreal = g_ngames;
    for (i = 0; i < g_ngames; i++)
       g_games[i].entry = -1;
    for (d = 0; d < 2; d++)
       walk_game_dirs(devs[d], entry_cand, NULL);
-   /* tie each entry to its game: the same path, else the same file name
-    * somewhere else (the ROM moved) */
+   /* tie each entry to its game: the same path -- every entry first, so an
+    * entry whose ROM is there always gets its game --, then for the rest the
+    * same file name somewhere else (the ROM moved) */
    for (i = 0; i < g_nentries; i++)
    {
       entry_t *en = &g_entries[i];
@@ -1016,10 +1127,21 @@ void model_scan_entries(void)
                if (g_games[j].entry < 0 && ieq_str(g_games[j].path, as))
                {
                   en->game = j;
-                  snprintf(full, sizeof(full), "%s", as);
                   break;
                }
       }
+      if (en->game >= 0)
+         g_games[en->game].entry = i;
+   }
+   for (i = 0; i < g_nentries; i++)
+   {
+      entry_t *en = &g_entries[i];
+      char full[PATHCAP];
+      int j;
+      if (strchr(en->rom, ':'))
+         snprintf(full, sizeof(full), "%s", en->rom);
+      else
+         snprintf(full, sizeof(full), "%s/roms/%s", g_st.install, en->rom);
       if (en->game < 0)
          for (j = 0; j < g_ngames; j++)
             if (g_games[j].entry < 0 && ieq_str(base_name(g_games[j].path), base_name(full)) && !file_exists(full))
@@ -1049,6 +1171,12 @@ void model_scan_entries(void)
          g->entry = i;
          names_match(g->stem, g->sys, g_prefs.region, &g->m);
          en->game = -1;
+         /* its ROM is there and another entry has that game: a second entry
+          * for one game, not a missing ROM */
+         en->twin = -1;
+         for (j = 0; j < nreal; j++)
+            if (ieq_str(g_games[j].path, full))
+               en->twin = j;
          g_ngames++;
       }
    }
