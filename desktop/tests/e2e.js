@@ -51,7 +51,9 @@
     check('two made before it', X.games.filter(g => g.entry).length === 4, X.games.filter(g => g.entry).length);
     D.resumeQueue();
     await wait(() => !D.running && !D.queueState, 60000);
-    check('all six made after resume', todo.every(g => !!g.entry), todo.filter(g => !g.entry).map(g => g.file));
+    // (Resume reads the PSP again: the games are new objects, found by their ids)
+    const after = todo.map(t => X.games.find(g => g.id === t.id));
+    check('all six made after resume', after.every(g => g && !!g.entry), todo.filter((t, i) => !after[i] || !after[i].entry).map(g => g.file));
     // fix the moved ROM's entry
     const mk = byFile('Mario Kart - Super Circuit (USA).gba');
     const ok = await X.repairEntry(mk);
