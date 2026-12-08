@@ -23,6 +23,19 @@
  *   only), the driver package(s) whose .inf names USB\VID_054C&PID_01CF and comes from
  *   libwdi (SetupUninstallOEMInf), and the certificate(s) with this app's subject.
  *
+ * Not plugged in: libwdi stages the package (SetupCopyOEMInf) and this copy flags any device
+ *   node Windows remembers for 01CF (a PSP plugged in before, with no driver) for reinstall
+ *   (CONFIGFLAG_REINSTALL, as Microsoft documents for pre-installed drivers), so the PSP gets
+ *   WinUSB the next time it is plugged in.
+ * The Windows installer (installer/GBAdhoc-XMB.iss) runs the same copy, already elevated:
+ *     GBAdhoc-XMB.exe --usb-driver install --if-missing --dir D --result R
+ *       --if-missing: does nothing when WinUSB is already there (the PSP plugged in with
+ *       WinUSB, or not plugged in and a libwdi package for 01CF is in the driver store)
+ *     GBAdhoc-XMB.exe --usb-driver uninstall --only-ours [--result R]
+ *       --only-ours: removes only packages this app made (they name "GBAdhoc"), never one
+ *       Zadig or another tool installed for the same ID
+ *   exit code 0 = done (or nothing to do), 1 = failed (the reason is in R).
+ *
  * Dry run (the tests, and XMB_USB_DRIVER_DRYRUN=1; ALWAYS under XMB_TEST_OFFSCREEN=1):
  *   everything up to the UAC call, then the same child NOT elevated with --dry-run:
  *   install: libwdi's WinUSB support, the device list, the .inf written into D with no

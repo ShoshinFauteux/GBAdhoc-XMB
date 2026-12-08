@@ -8,6 +8,8 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <setupapi.h>
+#include <cfgmgr32.h>
+#include <regstr.h>
 #include <wincrypt.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -66,7 +68,7 @@ int usbdrv_forced_dry(void)
 
 /* oemNN.inf files in %WINDIR%\INF that are libwdi's package for the PSP's hardware ID
  * (libwdi writes its .inf as UTF-16 with a BOM; the INF folder keeps it as it was). */
-static int find_packages(char names[][32], int cap)
+static int find_packages(char names[][32], int cap, int ours_only)
 {
    wchar_t dir[MAX_PATH], pat[MAX_PATH + 16];
    WIN32_FIND_DATAW fd;
@@ -112,7 +114,9 @@ static int find_packages(char names[][32], int cap)
       }
       free(buf);
       CharUpperA(text);
-      if (strstr(text, "VID_054C&PID_01CF") && strstr(text, "LIBWDI") && n < cap)
+      /* ours_only: the package this app makes names its vendor and device ("GBAdhoc") */
+      if (strstr(text, "VID_054C&PID_01CF") && strstr(text, "LIBWDI") && n < cap &&
+          (!ours_only || strstr(text, "GBADHOC")))
       {
          char *u = u_utf8(fd.cFileName);
          snprintf(names[n++], 32, "%s", u ? u : "");
@@ -154,7 +158,7 @@ void usbdrv_plan_json(sb *b)
 {
    usb_seen s;
    char pk[16][32];
-   int np = find_packages(pk, 16), i;
+   int np = find_packages(pk, 16, 0), i;
    usb_scan(&s, LINK_PID);
    sb_add(b, "{");
    sb_kv_bool(b, "supported", wdi_is_driver_supported(WDI_WINUSB, NULL));
@@ -427,14 +431,61 @@ static int file_has(const char *path, const char *needle_upper)
    return hit;
 }
 
-static int child_install(child *c, const char *dir, int dry, const char **code, char *err, size_t ecap)
+/* Device nodes Windows remembers for the PSP in this mode while it is not plugged in (a PSP
+ * plugged in before with no driver: problem 28).  Staging a package does not touch them, and
+ * Windows would not look for a driver again when the PSP comes back; flagged with
+ * CONFIGFLAG_REINSTALL, it does.  (libwdi's installer has the same step, check_removed, but
+ * only reaches it when the staging itself reported nothing.)  dry: count only. */
+static int flag_phantoms(child *c, int dry)
+{
+   HDEVINFO set = SetupDiGetClassDevsW(NULL, L"USB", NULL, DIGCF_ALLCLASSES);
+   SP_DEVINFO_DATA d;
+   DWORD i;
+   int n = 0;
+   if (set == INVALID_HANDLE_VALUE)
+      return 0;
+   d.cbSize = sizeof(d);
+   for (i = 0; SetupDiEnumDeviceInfo(set, i, &d); i++)
+   {
+      wchar_t ids[1024];
+      char *u;
+      ULONG st = 0, pb = 0;
+      DWORD flags = 0;
+      memset(ids, 0, sizeof(ids));
+      if (!SetupDiGetDeviceRegistryPropertyW(set, &d, SPDRP_HARDWAREID, NULL, (BYTE *)ids, sizeof(ids) - 4, NULL))
+         continue;
+      u = u_utf8(ids);
+      if (!u || !u_istarts(u, HWID) || CM_Get_DevNode_Status(&st, &pb, d.DevInst, 0) != CR_NO_SUCH_DEVNODE)
+      {
+         free(u);
+         continue;   /* another device, or plugged in (UpdateDriverForPlugAndPlayDevices had it) */
+      }
+      if (dry)
+         c_step(c, "Would flag the remembered device node %s to get the driver when plugged in", u);
+      else if (SetupDiGetDeviceRegistryPropertyW(set, &d, SPDRP_CONFIGFLAGS, NULL, (BYTE *)&flags, sizeof(flags), NULL) &&
+               (flags |= CONFIGFLAG_REINSTALL,
+                SetupDiSetDeviceRegistryPropertyW(set, &d, SPDRP_CONFIGFLAGS, (BYTE *)&flags, sizeof(flags))))
+      {
+         c_step(c, "Flagged the remembered device node %s to get the driver when plugged in", u);
+         n++;
+      }
+      else
+         c_step(c, "Could not flag the remembered device node %s (error %lu)", u, GetLastError());
+      free(u);
+   }
+   SetupDiDestroyDeviceInfoList(set);
+   return n;
+}
+
+static int child_install(child *c, const char *dir, int dry, int if_missing, const char **code, char *err,
+                         size_t ecap)
 {
    struct wdi_device_info *list = NULL, *d, mine, *dev = &mine;
    struct wdi_options_create_list lo;
    struct wdi_options_prepare_driver po;
    struct wdi_options_install_driver io;
    char inf[1200], path[1100];
-   int r;
+   int r, plugged;
    if (!wdi_is_driver_supported(WDI_WINUSB, NULL))
    {
       *code = "unsupported";
@@ -476,6 +527,25 @@ static int child_install(child *c, const char *dir, int dry, const char **code, 
    }
    else
       c_step(c, "The PSP is not plugged in: the driver is staged for when it is");
+   if (if_missing)
+   {
+      char pk[16][32];
+      int have = dev != &mine ? (dev->driver && !_stricmp(dev->driver, "WinUSB"))
+                              : find_packages(pk, 16, 0) > 0;
+      if (have)
+      {
+         if (dev != &mine)
+            c_step(c, "WinUSB is already the PSP's driver: nothing to do");
+         else
+         {
+            c_step(c, "A WinUSB package for %s is already in the driver store: nothing to do", HWID);
+            flag_phantoms(c, dry);
+         }
+         if (list)
+            wdi_destroy_list(list);
+         return 0;
+      }
+   }
    c_drain(c);
    memset(&po, 0, sizeof(po));
    po.driver_type = WDI_WINUSB;
@@ -518,6 +588,8 @@ static int child_install(child *c, const char *dir, int dry, const char **code, 
    c_step(c, "Checked: the .inf binds WinUSB to %s only", HWID);
    if (dry)
    {
+      if (dev == &mine)
+         flag_phantoms(c, 1);
       c_step(c, "DRY RUN: stopping before wdi_install_driver (installer_x64.exe: "
                 "UpdateDriverForPlugAndPlayDevices, or SetupCopyOEMInf without the PSP)");
       if (list)
@@ -528,25 +600,32 @@ static int child_install(child *c, const char *dir, int dry, const char **code, 
    io.pending_install_timeout = 120000;
    r = wdi_install_driver(dev, path, INF_NAME, &io);
    c_drain(c);
+   plugged = dev != &mine;
    if (list)
-      wdi_destroy_list(list);
+      wdi_destroy_list(list);   /* (dev may point into it: only `plugged` from here on) */
    if (r != WDI_SUCCESS)
    {
       *code = r == WDI_ERROR_USER_CANCEL ? "cancelled" : "install";
       snprintf(err, ecap, "Windows did not install the driver: %s", wdi_strerror(r));
       return -1;
    }
-   c_step(c, "Installed WinUSB for %s", HWID);
+   if (!plugged)
+   {
+      c_step(c, "Staged WinUSB for %s in the driver store: Windows binds it when the PSP is plugged in", HWID);
+      flag_phantoms(c, 0);
+   }
+   else
+      c_step(c, "Installed WinUSB for %s", HWID);
    return 0;
 }
 
-static int child_uninstall(child *c, int dry, const char **code, char *err, size_t ecap)
+static int child_uninstall(child *c, int dry, int only_ours, const char **code, char *err, size_t ecap)
 {
    HDEVINFO set;
    SP_DEVINFO_DATA d;
    DWORD i;
    char pk[16][32];
-   int np = find_packages(pk, 16), k, nc, removed = 0, bad = 0;
+   int np = find_packages(pk, 16, only_ours), k, nc, removed = 0, bad = 0;
    (void)code;
    (void)err;
    (void)ecap;
@@ -601,6 +680,13 @@ static int child_uninstall(child *c, int dry, const char **code, char *err, size
    }
    if (!np)
       c_step(c, "No GBAdhoc Link driver package is installed");
+   if (only_ours)
+   {
+      int all = find_packages(pk, 16, 0);
+      if (all > np)
+         c_step(c, "Left %d driver package%s for 054C:01CF that another tool (Zadig?) installed", all - np,
+                all - np == 1 ? "" : "s");
+   }
    nc = certs(0);
    if (nc)
    {
@@ -633,7 +719,7 @@ static int child_uninstall(child *c, int dry, const char **code, char *err, size
 int usbdrv_child_main(int argc, wchar_t **argv)
 {
    char action[16] = "", dir[1100] = "", result[1200] = "";
-   int dry = 0, i, r;
+   int dry = 0, if_missing = 0, only_ours = 0, i, r;
    const char *code = NULL;
    char err[300] = "";
    child c;
@@ -644,6 +730,8 @@ int usbdrv_child_main(int argc, wchar_t **argv)
       else if (!wcscmp(argv[i], L"--dir") && v) { snprintf(dir, sizeof(dir), "%s", v); i++; }
       else if (!wcscmp(argv[i], L"--result") && v) { snprintf(result, sizeof(result), "%s", v); i++; }
       else if (!wcscmp(argv[i], L"--dry-run")) dry = 1;
+      else if (!wcscmp(argv[i], L"--if-missing")) if_missing = 1;
+      else if (!wcscmp(argv[i], L"--only-ours")) only_ours = 1;
       free(v);
    }
    /* a test environment can never make this copy change the system */
@@ -662,11 +750,19 @@ int usbdrv_child_main(int argc, wchar_t **argv)
    }
    if (!dry && !IsUserAnAdmin())
       return c_finish(&c, result, action, dry, 0, "noadmin", "The driver step needs administrator rights.");
-   u_mkdirs(dir);
-   if (!strcmp(action, "install"))
-      r = child_install(&c, dir, dry, &code, err, sizeof(err));
+   if (!strcmp(action, "install") && !dir[0])
+   {
+      r = -1;
+      code = "bad";
+      snprintf(err, sizeof(err), "Install needs --dir (the folder for the driver's files).");
+   }
+   else if (!strcmp(action, "install"))
+   {
+      u_mkdirs(dir);
+      r = child_install(&c, dir, dry, if_missing, &code, err, sizeof(err));
+   }
    else if (!strcmp(action, "uninstall"))
-      r = child_uninstall(&c, dry, &code, err, sizeof(err));
+      r = child_uninstall(&c, dry, only_ours, &code, err, sizeof(err));
    else
    {
       r = -1;

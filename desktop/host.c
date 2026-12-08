@@ -16,7 +16,8 @@
  * puts the app in the notification area (the tray) so the link survives; Quit there
  * stops it cleanly.  The PSP's WinUSB driver is installed by usbdrv.c (libwdi):
  *   GBAdhoc-XMB.exe --usb-driver install|uninstall --dir D --result R [--dry-run]
- * is the elevated copy that does it (no window).
+ * is the elevated copy that does it (no window); the installer runs the same copy with
+ * --if-missing / --only-ours (usbdrv.h).
  *
  *   GBAdhoc-XMB.exe [--fake-psp DIR[,ef0][,go]]... [--ui-dir DIR] [--dev]
  *                   [--open QUERY] [--script FILE.js] [--shot OUT.png]
@@ -43,7 +44,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define XMB_VERSION "1.0.2"
+#define XMB_VERSION "1.0.3"
 #define HOST L"https://xmb.gbadhoc/"
 
 typedef struct
@@ -56,6 +57,11 @@ extern const ui_res g_ui[];
 extern const int g_nui;
 
 enum { WM_APP_JSON = WM_APP + 1, WM_APP_SHOT, WM_APP_USB, WM_APP_TRAY, WM_APP_RESCAN, WM_APP_QUIT };
+/* WM_APP_QUIT posted to the window of class "GBAdhocXMB" quits the app at once (the link and a
+ * hosted room stop cleanly; an entry being written is finished or undone at the next scan).
+ * The Windows installer (installer/GBAdhoc-XMB.iss) posts it by number to close a running copy
+ * before it replaces or removes the exe, so its value is fixed. */
+_Static_assert(WM_APP_QUIT == WM_APP + 6, "installer/GBAdhoc-XMB.iss posts WM_APP + 6 to quit the app");
 enum { ID_TRAY_OPEN = 100, ID_TRAY_STATUS, ID_TRAY_STOPUSB, ID_TRAY_QUIT };
 enum { T_DEVICES = 1, T_POLL, T_SHOT };
 
