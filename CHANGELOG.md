@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.0.3 (unreleased)
+
+**A Windows installer, which also sets up the USB driver for playing online over USB.**
+
+- **Windows: `GBAdhoc-XMB-Setup-1.0.3.exe`, the installer (recommended).** One Windows prompt;
+  the app in Program Files, a Start menu shortcut, a desktop shortcut if you want one, and
+  GBAdhoc XMB in Settings › Apps (publisher GBAdhoc). The portable zip stays: the same exe,
+  nothing installed.
+  - **The USB driver at install time** (ticked by default, Windows 8 or later): the installer
+    runs the app's own driver step (the same code as *Install driver…*), so WinUSB for the PSP in
+    *USB (via PC)* mode is ready before you ever plug it in. With the PSP unplugged, the driver
+    waits in Windows' driver store and binds the first time it is plugged in. A driver that is
+    already there is left alone. If it cannot be installed, setup says why and the app's button
+    still works.
+  - **Updates in place**: a newer installer installs over this one in the same folder and keeps
+    your choices. A running GBAdhoc XMB is closed first, after asking.
+  - **Uninstall** removes the app and its shortcuts, then asks whether to remove the USB driver
+    this app installed (only its own package and certificate; one Zadig installed is left) and
+    the app's settings and downloads in `%LOCALAPPDATA%\GBAdhoc XMB`. Entries, ROMs and saves
+    on the PSP are never touched.
+- **Windows app, the USB driver:** installed with the PSP unplugged, it now also reaches a PSP
+  that was plugged in before without a driver (Windows had remembered it as "no driver").
+- **PSP app:** unchanged (the 1.0.2 EBOOT; it still shows version 1.0.2).
+- Docs: the README's Install section offers the installer first and the zip as the portable
+  choice; its features no longer say "nothing to install".
+
 ## 1.0.2 (2026-12-08)
 
 **GBAdhoc Link in the Windows app: a PSP online over USB (experimental; the PSP side comes with

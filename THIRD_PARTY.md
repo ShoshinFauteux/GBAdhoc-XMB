@@ -35,6 +35,11 @@ repository, but they are in the PSP EBOOTs.
 The Windows build links only the mingw-w64 runtime and Windows system libraries. The PSP's USB
 driver is Windows' own WinUSB (Windows 8 and later); no Microsoft file is in the app.
 
+The Windows installer, `GBAdhoc-XMB-Setup-<version>.exe`, is made with **Inno Setup** 6
+(Jordan Russell and Martijn Laan, jrsoftware.org; its own licence, which allows distributing the
+installers it makes). Its setup and uninstall programs are Inno Setup's; what it installs is the
+exe and the licence files above (`installer/`).
+
 ### Static linking of libusb and libwdi
 
 Both are linked into `GBAdhoc-XMB.exe` so the app stays one file with nothing to install. The

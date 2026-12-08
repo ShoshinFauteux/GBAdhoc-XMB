@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--2.0--or--later-6f6a80?labelColor=3a3555" alt="Licence: GPL-2.0-or-later"></a>
-  <a href="https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases/latest"><img src="https://img.shields.io/badge/release-1.0.2-0b7d77?labelColor=3a3555" alt="Release: 1.0.2"></a>
+  <a href="https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases/latest"><img src="https://img.shields.io/badge/release-1.0.3-0b7d77?labelColor=3a3555" alt="Release: 1.0.3"></a>
   <img src="https://img.shields.io/badge/PSP-1000%20%C2%B7%202000%20%C2%B7%203000%20%C2%B7%20Go-6f6a80?labelColor=3a3555" alt="PSP-1000, 2000, 3000 and Go">
   <img src="https://img.shields.io/badge/Windows-10%20%C2%B7%2011-6f6a80?labelColor=3a3555" alt="Windows 10 and 11">
 </p>
@@ -150,9 +150,9 @@ A PSP plugged into this PC can play online **through the PC's network instead of
 on the PSP, GBAdhoc › Wireless › Online › Network › **USB (via PC)**. The Windows app has GBAdhoc
 Link built in: its Online tab shows **Waiting for your PSP**, **PSP connected via USB**, then
 **In a session**, with the cable's round trip, the traffic each way and the datagram counts. The
-first time, Windows needs a driver for the PSP in this mode: **Install driver…** puts Microsoft's
-WinUSB on that one device, as Zadig does, after one Windows prompt (and Uninstall takes it off
-again). Close the window and the app keeps the PSP online from the notification area; quit it
+first time, Windows needs a driver for the PSP in this mode: the installer sets it up (ticked by
+default, PSP plugged in or not), or **Install driver…** in the app puts Microsoft's WinUSB on that
+one device, as Zadig does, after one Windows prompt (and Uninstall takes it off again). Close the window and the app keeps the PSP online from the notification area; quit it
 there. Everything else works as on Wi-Fi: the shared relay, a friend's room, or a room this PC
 hosts (join it with the LAN invite). Details: [docs/USB-LINK.md](docs/USB-LINK.md).
 
@@ -192,8 +192,9 @@ hosts (join it with the LAN invite). Details: [docs/USB-LINK.md](docs/USB-LINK.m
 
 ### Windows app
 
-- **One exe, nothing to install.** The UI is inside it, shown by the WebView2 runtime that
-  Windows 10 and 11 include. It wears Woodblock, as the PSP app does: Light and Dark at the
+- **An installer, or one portable exe.** The installer puts the app in Program Files with a
+  Start menu shortcut and can set up the USB driver; the zip is the same exe with nothing to
+  install. The UI is inside the exe, shown by the WebView2 runtime that Windows 10 and 11 include. It wears Woodblock, as the PSP app does: Light and Dark at the
   foot of the side bar are its paper and its night. It moves without hard cuts: sections,
   a game's panel and dialogs fade and slide in, and the library scrolls at 60 frames a second
   with hundreds of games.
@@ -272,7 +273,7 @@ folder such as `PSP/GAME/CAT_Emulators/GBAdhoc` if you use Categories Lite, with
 
 ### PSP app
 
-1. Download `GBAdhoc-XMB-1.0.2-psp.zip` from the
+1. Download `GBAdhoc-XMB-1.0.3-psp.zip` from the
    [latest release](https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases/latest) and unzip it to the
    **root** of your Memory Stick or your PSP Go's internal storage. It lands in
    `PSP/GAME/GBAdhocXMB`; you can move that folder into a category folder.
@@ -283,15 +284,35 @@ folder such as `PSP/GAME/CAT_Emulators/GBAdhoc` if you use Categories Lite, with
 
 ### Windows app
 
-1. Download `GBAdhoc-XMB-1.0.2-windows.zip` from the
-   [latest release](https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases/latest) and unzip it anywhere.
-2. Connect the PSP in USB mode (on a Go, Settings › USB Connection) and run
-   `GBAdhoc-XMB.exe`. It finds the PSP and scans it.
-3. Click a game for its entry, or use *Make all entries*. When the app says *Done*, leave USB
+The [latest release](https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases/latest) has the
+Windows app two ways. Both are the same app; pick one.
+
+- **`GBAdhoc-XMB-Setup-1.0.3.exe`, the installer (recommended).** One Windows prompt, then:
+  - GBAdhoc XMB in `Program Files\GBAdhoc XMB`, with a Start menu shortcut and, if you tick
+    it, a desktop shortcut. It is listed in Settings › Apps, where you remove it.
+  - **The USB driver for [playing online over USB](#play-online-over-usb)** (ticked by default,
+    Windows 8 or later): Windows' own WinUSB for the PSP in *USB (via PC)* mode only, set up
+    whether or not the PSP is plugged in, so it just works the first time you plug it in. If
+    the driver is already there, it is left as it is.
+  - Running it again, or a newer installer, updates the app in place and keeps your choices.
+    A running GBAdhoc XMB is closed first, after asking.
+  - Uninstalling removes the app and its shortcuts, and asks whether to remove the USB driver
+    it installed (and its certificate) and your settings and downloads in
+    `%LOCALAPPDATA%\GBAdhoc XMB`. Your PSP's entries, ROMs and saves are never touched.
+- **`GBAdhoc-XMB-1.0.3-windows.zip`, portable.** One exe, nothing installed: unzip it anywhere and
+  run `GBAdhoc-XMB.exe`. For USB play, the Online tab's **Install driver…** sets up the driver
+  when you need it. To remove it, delete the folder (and `%LOCALAPPDATA%\GBAdhoc XMB` if you
+  want your settings gone).
+
+Then:
+
+1. Connect the PSP in USB mode (on a Go, Settings › USB Connection) and start GBAdhoc XMB. It
+   finds the PSP and scans it.
+2. Click a game for its entry, or use *Make all entries*. When the app says *Done*, leave USB
    mode. The entries are in the Game column.
 
-The exe is not signed yet, so Windows SmartScreen may say *Windows protected your PC*. Click
-**More info**, then **Run anyway**.
+Neither the installer nor the exe is signed yet, so Windows SmartScreen may say *Windows
+protected your PC*. Click **More info**, then **Run anyway**.
 
 To undo everything, use *Remove entry* in either app, or delete the entry folders in `PSP/GAME`
 and its category folders (each one holds a `launch.ini`; the Windows app names them
@@ -311,8 +332,8 @@ ROMs, saves and GBAdhoc are never touched.
 
 ## Known issues
 
-- **The Windows exe is unsigned**, so SmartScreen warns about it the first time: click
-  **More info**, then **Run anyway**.
+- **The Windows installer and exe are unsigned**, so SmartScreen warns about them the first
+  time: click **More info**, then **Run anyway**.
 - **Wi-Fi on the PSP needs a 2.4 GHz network.**
 - **Making a new Wi-Fi connection from inside the PSP app** is new and has been tested only in
   PPSSPP so far. Connections saved in the XMB's Network Settings work as before. Reports from a
@@ -321,8 +342,9 @@ ROMs, saves and GBAdhoc are never touched.
   still work, with no server at all.
 - **Online hosting is experimental**, like GBAdhoc's online play. Reports are welcome, with the
   Online tab's log; see the [FAQ](#faq-and-troubleshooting) for common problems.
-- **Online over USB has not yet run on a real PSP**, and the driver install has been tested only
-  up to Windows' prompt. The driver's catalog is signed with a certificate the app makes on your
+- **Online over USB has not yet run on a real PSP**, and the driver install, from the app or from
+  the installer, has not yet run on a real PC (it is tested as a dry run, and the installer in a
+  test environment without a real driver store). The driver's catalog is signed with a certificate the app makes on your
   PC (as Zadig does), not by Microsoft.
 - **A ROM hack's match confidence is fixed** rather than measured, so a hack's score does not
   yet say how close it is to its base game.
@@ -342,6 +364,8 @@ PSP's USB driver install) are built from `desktop/third_party/`.
 ./build.sh            # the launcher, the PSP app and the Windows app
 ./build.sh psp        # launcher/EBOOT.PBP and psp/EBOOT.PBP
 ./build.sh desktop    # launcher/EBOOT.PBP and desktop/dist/GBAdhoc-XMB.exe
+installer/build.sh    # after ./build.sh desktop: GBAdhoc-XMB-Setup-<version>.exe (Inno Setup 6,
+                      # Windows only; installer/GBAdhoc-XMB.iss)
 ```
 
 It runs from Git Bash on Windows or from Linux and WSL. Each part also builds on its own; the
@@ -361,6 +385,9 @@ desktop/tests/usblink/test_usblink.sh  # Windows: the PSP over USB, loopback onl
                                      # simulated PSP on a loopback "cable", a session through its own
                                      # relay, the tray; the driver install as dry runs). Needs
                                      # desktop/build.sh fakeusb
+installer/tests/test_installer.sh    # Windows: the installer under Wine in a throwaway container
+                                     # (install, upgrade, closing a running app, uninstall). Needs
+                                     # installer/build.sh
 psp/tools/run_ppsspp.sh   # Linux/WSL: the PSP app in PPSSPP, driven by a key script
 psp/tools/test_categories.sh    # Linux/WSL: the PSP app in PPSSPP with Categories Lite folders
 psp/tools/test_dupes.sh   # Linux/WSL: the PSP app in PPSSPP: one game, one entry (a ROM in two
@@ -532,7 +559,9 @@ Only the driver of the PSP in USB (via PC) mode, USB ID 054C:01CF: Windows' own 
 it (Windows 8 or later; nothing is downloaded or copied). The memory-stick USB mode and your other devices keep their drivers. To let Windows trust the
 driver file, the app adds a certificate it makes for this driver to the PC; its private key is
 destroyed straight away, so it can sign nothing else. **Uninstall** in the Online tab removes the
-driver, the certificate and the PSP's entry in Device Manager.
+driver, the certificate and the PSP's entry in Device Manager. The installer installs the same
+driver the same way (with the PSP unplugged, Windows keeps it ready for the first time it is
+plugged in), and uninstalling the app offers to remove it.
 
 #### Is it safe to open a port?
 

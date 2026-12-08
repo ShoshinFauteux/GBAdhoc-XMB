@@ -120,6 +120,40 @@ names `VID_054C&PID_01CF` (`SetupUninstallOEMInf`, forced), and the certificates
 subject from Root and Trusted Publisher. The Driver row shows what is installed (read-only:
 `usbDriverPlan`).
 
+**With the PSP unplugged** (`wdi_install_driver` without a device): libwdi's
+`UpdateDriverForPlugAndPlayDevices` answers "no such device", and it stages the signed package
+in the driver store with `SetupCopyOEMInf`. Windows then binds it the first time the PSP is
+plugged in, with no prompt (the certificate is already trusted). A PSP plugged in earlier with
+no driver leaves a device node Windows remembers as "no driver" (problem 28); staging alone
+does not touch it, so the app flags such nodes with `CONFIGFLAG_REINSTALL` (`flag_phantoms`,
+Microsoft's documented way for pre-installed drivers), and Windows looks for a driver again
+when that PSP comes back.
+
+### The installer
+
+`installer/GBAdhoc-XMB.iss` (Inno Setup 6, built by `installer/build.sh`) has a task, ticked by
+default on Windows 8 or later: *Install the USB driver for playing online over USB*. Setup is
+already elevated (its one UAC prompt), so it runs the installed exe's own driver step directly,
+hidden, with no second prompt: the same code as the app's button.
+
+    GBAdhoc-XMB.exe --usb-driver install --if-missing --dir {tmp}\usbdrv --result {tmp}\usbdrv-result.json
+
+- `--if-missing`: nothing is changed when WinUSB is already there (the PSP plugged in with
+  WinUSB as its driver, or unplugged with a libwdi package for 054C:01CF in the driver store), so
+  an upgrade or a reinstall does not make a second certificate and package.
+- The result JSON goes into setup's log (`%TEMP%\Setup Log <date> #NNN.txt`). If the step fails,
+  setup says why and finishes: the app works without the driver, and its **Install driver…**
+  button (shown whenever the PSP is plugged in without WinUSB) tries again.
+- **Uninstall** first runs `--usb-driver uninstall --only-ours --dry-run` (read only). If that
+  finds the package or certificate, it asks, then runs `--usb-driver uninstall --only-ours`:
+  the PSP's device nodes, the driver packages **this app made** (their `.inf` names
+  "GBAdhoc"; a package Zadig or another tool installed for 054C:01CF is left, and the steps say
+  so), and the certificate with the app's subject. A silent uninstall removes them.
+- A running GBAdhoc XMB is closed before setup or uninstall touches the exe or the driver: setup
+  sees the app's single-instance mutex (`Local\GBAdhocXMB.Desktop`), asks, then posts
+  `WM_APP + 6` (`WM_APP_QUIT`, pinned in `host.c`) to the window of class `GBAdhocXMB` and waits
+  up to 20 s. If the app is still running, setup stops and says so.
+
 **Dry run.** With `XMB_USB_DRIVER_DRYRUN=1`, and **always** under `XMB_TEST_OFFSCREEN=1` (every
 automated test), the app never calls `ShellExecuteEx("runas")`: it logs the exact command it would
 run, then runs the same copy **unelevated** with `--dry-run`. Install then checks the Windows
@@ -186,6 +220,8 @@ the same fixtures. `desktop/test_app.sh` and `tests/online/test_online.sh` run a
   pending: GBAdhoc's `usblink-test2` build, and WinUSB for 054C:01CF on the PC). The app embeds the
   same core, so the Go test proves both; a core fix after it is a re-vendor
   (`desktop/third_party/gbadhoc-link/vendor.sh`).
-- **The driver install** itself (and its uninstall) on a real PC: designed and dry-run tested up
-  to the UAC call only.
+- **The driver install** itself (and its uninstall) on a real PC, from the app or from the
+  installer, with the PSP plugged in or not: designed and dry-run tested up to the UAC call
+  only. The installer's own logic (files, shortcuts, upgrade, closing a running app, uninstall)
+  was tested under Wine in a throwaway container, where there is no real driver store.
 - The tray icon is never shown in tests (off-screen rule); its menu was not exercised by a person.
