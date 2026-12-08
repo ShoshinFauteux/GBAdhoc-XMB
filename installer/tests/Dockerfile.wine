@@ -1,0 +1,6 @@
+# Throwaway Wine for testing the GBAdhoc XMB installer (never a real Windows): installer/tests/test_installer.sh
+FROM debian:bookworm-slim
+RUN dpkg --add-architecture i386 && apt-get update && apt-get install -y --no-install-recommends \
+      wine wine64 wine32:i386 xvfb xauth ca-certificates procps \
+    && rm -rf /var/lib/apt/lists/*
+ENV WINEDEBUG=-all WINEARCH=win64 WINEPREFIX=/root/.wine
