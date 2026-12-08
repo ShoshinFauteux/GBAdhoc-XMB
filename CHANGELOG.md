@@ -1,10 +1,32 @@
 # Changelog
 
-## Unreleased
+## 1.0.2 (2026-12-08)
 
+**GBAdhoc Link in the Windows app: a PSP online over USB (experimental; the PSP side comes with
+GBAdhoc 5.1.0, coming soon). And one game, one XMB entry.**
+
+- **Both apps: no second entry for a game.** Cases that gave a game two XMB entries, or two rows:
+  - **PSP app: a ROM in two folders is listed once**, as the Windows app now does (the same file,
+    e.g. `roms/Tetris.gb` beside `roms/GB/Tetris.gb`: same name, size and CRC-32). *Make all*
+    gave each copy its own entry.
+  - **Windows app: Resume after the PSP was away reads it again first.** A queue stopped by an
+    unplug resumed on what the page knew before; a game made meanwhile (in the PSP app, say) got
+    a second entry. Resume also goes on from where it stopped, never from the start again.
+  - **PSP app: an entry whose ROM is there always gets its game.** With a stale entry for the same
+    file name (its ROM moved away) listed first, the game took the stale one ("ROM moved") and
+    its real entry showed as "ROM missing".
+  - **Both apps: a second entry for one game is called that.** Two entries that start the same
+    ROM (made by both apps, or copied by hand) showed one of them as "ROM missing" though the ROM
+    is there; it now says *Second entry*, names the other, and offers Remove.
+- **Windows app, PSP over USB:** *Stop* stays stopped while the PSP stays plugged in (any device
+  change used to start the link again); *Uninstall* stops the link before it removes the driver;
+  a PSP that has WinUSB and still cannot be opened no longer offers *Install driver* (it says why
+  instead); the driver check no longer shares one buffer between two threads; the link log no
+  longer points at an INSTALL.txt the app does not have.
 - **Windows app: a PSP online over USB (experimental).** GBAdhoc Link, the PC end of GBAdhoc's
-  USB connection mode (*USB (via PC)* in GBAdhoc's Online › Network), is built into the app:
-  the PSP's online datagrams come over the cable and leave through this PC's network. The Online
+  USB connection mode (*USB (via PC)* in GBAdhoc's Online › Network, coming with GBAdhoc 5.1.0),
+  is built into the app: the PSP's online datagrams come over the cable and leave through this
+  PC's network. The Online
   tab's new **PSP over USB** section says *Waiting for your PSP*, *PSP connected via USB* or *In a
   session*, with the cable's round trip, kB/s each way and the datagram counts, and says plainly
   what is wrong: the driver missing, another driver on the PSP, the PSP in its memory-stick USB

@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--2.0--or--later-6f6a80?labelColor=3a3555" alt="Licence: GPL-2.0-or-later"></a>
-  <a href="https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases/latest"><img src="https://img.shields.io/badge/release-1.0.1-0b7d77?labelColor=3a3555" alt="Release: 1.0.1"></a>
+  <a href="https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases/latest"><img src="https://img.shields.io/badge/release-1.0.2-0b7d77?labelColor=3a3555" alt="Release: 1.0.2"></a>
   <img src="https://img.shields.io/badge/PSP-1000%20%C2%B7%202000%20%C2%B7%203000%20%C2%B7%20Go-6f6a80?labelColor=3a3555" alt="PSP-1000, 2000, 3000 and Go">
   <img src="https://img.shields.io/badge/Windows-10%20%C2%B7%2011-6f6a80?labelColor=3a3555" alt="Windows 10 and 11">
 </p>
@@ -142,9 +142,9 @@ Something not working? See the [FAQ and troubleshooting](#faq-and-troubleshootin
 
 ### Play online over USB
 
-> **Experimental, and new:** needs a GBAdhoc build with **USB (via PC)**, which is not in 5.0.0,
-> and Windows 8, 10 or 11 (Windows 7 and older are not supported for USB); not yet tested on a
-> real PSP.
+> **Experimental, and new:** the PSP side, **USB (via PC)**, comes with **GBAdhoc 5.1.0 (coming
+> soon)**; everything else in this app works with GBAdhoc 5.0.0. Needs Windows 8, 10 or 11
+> (Windows 7 and older are not supported for USB); not yet tested on a real PSP.
 
 A PSP plugged into this PC can play online **through the PC's network instead of its own Wi-Fi**:
 on the PSP, GBAdhoc › Wireless › Online › Network › **USB (via PC)**. The Windows app has GBAdhoc
@@ -214,7 +214,7 @@ hosts (join it with the LAN invite). Details: [docs/USB-LINK.md](docs/USB-LINK.m
   PC, opens its ports with UPnP while you host, and shows the rooms, the players and their
   ping. See [Play online](#play-online-host-from-your-pc).
 - **A PSP online over USB** (experimental): GBAdhoc Link built in, for GBAdhoc's USB (via PC)
-  mode, with a live readout, the WinUSB driver in one click, and the notification area while
+  mode (GBAdhoc 5.1.0, coming soon), with a live readout, the WinUSB driver in one click, and the notification area while
   it runs. See [Play online over USB](#play-online-over-usb).
 - **Light on the network.** Lists and art are cached in `%LOCALAPPDATA%\GBAdhoc XMB`, GitHub is
   asked a few times a week, and when GitHub rate-limits, thumbnails.libretro.com is used
@@ -272,7 +272,7 @@ folder such as `PSP/GAME/CAT_Emulators/GBAdhoc` if you use Categories Lite, with
 
 ### PSP app
 
-1. Download `GBAdhoc-XMB-1.0.1-psp.zip` from the
+1. Download `GBAdhoc-XMB-1.0.2-psp.zip` from the
    [latest release](https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases/latest) and unzip it to the
    **root** of your Memory Stick or your PSP Go's internal storage. It lands in
    `PSP/GAME/GBAdhocXMB`; you can move that folder into a category folder.
@@ -283,7 +283,7 @@ folder such as `PSP/GAME/CAT_Emulators/GBAdhoc` if you use Categories Lite, with
 
 ### Windows app
 
-1. Download `GBAdhoc-XMB-1.0.1-windows.zip` from the
+1. Download `GBAdhoc-XMB-1.0.2-windows.zip` from the
    [latest release](https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases/latest) and unzip it anywhere.
 2. Connect the PSP in USB mode (on a Go, Settings › USB Connection) and run
    `GBAdhoc-XMB.exe`. It finds the PSP and scans it.
@@ -363,6 +363,8 @@ desktop/tests/usblink/test_usblink.sh  # Windows: the PSP over USB, loopback onl
                                      # desktop/build.sh fakeusb
 psp/tools/run_ppsspp.sh   # Linux/WSL: the PSP app in PPSSPP, driven by a key script
 psp/tools/test_categories.sh    # Linux/WSL: the PSP app in PPSSPP with Categories Lite folders
+psp/tools/test_dupes.sh   # Linux/WSL: the PSP app in PPSSPP: one game, one entry (a ROM in two
+                                     # folders, a stale entry, two entries for one ROM)
 launcher/tests/test_launch.sh   # Linux/WSL: the launcher in PPSSPP: where it finds GBAdhoc
 launcher/tests/test_real_gbadhoc.sh <GBAdhoc zip>   # Linux/WSL: a real GBAdhoc started from a category
 python tools/test_themes.py                  # the Woodblock tokens, in both apps

@@ -35,6 +35,7 @@ follow it.
 | another driver is bound (libusb0 from an old Zadig run) | the device's service is not WinUSB | "Your PSP has another USB driver (libusb0)" + **Install driver…** (replaces it, this device only) |
 | the PSP is in its **memory-stick USB mode** | Windows lists 054C:01C8 (or 02D2), not 01CF | "Your PSP is in its memory-stick USB mode": that is the XMB's mode for games and art; how to get to USB (via PC) |
 | another program holds the PSP | libusb: busy | "Another program has your PSP" (the standalone gbadhoc-link.exe, Zadig, PSPLink) |
+| WinUSB is on the PSP, and it still cannot be opened | the device's service is WinUSB, libusb cannot open it | "GBAdhoc Link cannot open your PSP" + the reason; no Install offered (the driver is there) |
 | the link cannot start | `glh_link_start` failed | "GBAdhoc Link could not start" |
 
 On the PSP side GBAdhoc says its own errors ("Plug the PSP into a PC running GBAdhoc Link", "GBAdhoc
@@ -72,7 +73,9 @@ memory stick (the player left GBAdhoc and turned on USB mode), the app goes to t
   with **Start**. Until then libusb is not even initialised, so the app never enumerates or opens
   other USB devices (a PSP in its memory-stick mode, a Lab console, a keyboard). Once started it
   runs until **Stop** or Quit: GBAdhoc keeps the PSP's sockets 30 s across a pulled cable, so a
-  replug continues the session. *Start by itself* (on by default) is in the section.
+  replug continues the session. *Start by itself* (on by default) is in the section. **Stop**
+  stays stopped while the PSP stays plugged in ("USB link stopped", with **Start**); unplugged,
+  it starts by itself again the next time. **Uninstall** stops the link first.
 - **Tray.** While the link runs, closing or minimising the window puts the app in the
   notification area (a one-time balloon says so); the link, and a room the app hosts, keep
   running. Click the icon to open the window; right-click: the link's state, **Stop the USB
