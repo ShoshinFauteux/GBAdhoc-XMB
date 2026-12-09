@@ -11,6 +11,11 @@
  *     arguments (--session-after-ms: plugged in but no online session, no HELLO, that long
  *     first: the PSP sitting in its Online menu); then stays plugged in --hold-ms (default 0),
  *     says BYE and unplugs.
+ *   --check-server: after the session, the server check a PSP makes of its configured server
+ *     (GLW_LOCALQ, un_server_pick), answered by the app's core from Windows' UDP table: the
+ *     app's own relay (relay_client's --server port) is "this PC, busy", a loopback port nothing
+ *     holds "this PC, free" (which falls back to "localhost" at the relay's port), 192.0.2.1
+ *     (RFC 5737) "not this PC".  Prints "fakepsp: server check ... PASS" or FAIL.
  * Exit: relay_client's code (0 = its session passed). */
 #include "../../third_party/gbadhoc-link/psp/usbnet/usbnet_core.h"
 
@@ -226,12 +231,43 @@ int fp_usleep(unsigned us)
    return 0;
 }
 
+static const char *const k_ans[] = { "unknown", "not", "busy", "free" };
+
+static void server_check(uint16_t relay_port)
+{
+   const uint32_t lo = htonl(INADDR_LOOPBACK);
+   struct sockaddr_in a;
+   int al = sizeof(a), busy, fr, nt, pick;
+   uint32_t ip = lo;
+   uint16_t freep, port;
+   SOCKET s = socket(AF_INET, SOCK_DGRAM, 0);
+   memset(&a, 0, sizeof(a));
+   a.sin_family = AF_INET;
+   a.sin_addr.s_addr = lo;
+   bind(s, (struct sockaddr *)&a, sizeof(a));
+   getsockname(s, (struct sockaddr *)&a, &al);
+   freep = ntohs(a.sin_port);
+   closesocket(s);
+   busy = un_localq(&F_core, lo, relay_port, 2000);
+   fr = un_localq(&F_core, lo, freep, 2000);
+   nt = un_localq(&F_core, inet_addr("192.0.2.1"), 40000, 2000);
+   port = freep;
+   pick = un_server_pick(&F_core, &ip, &port, "localhost", relay_port, 2000, 5000);
+   printf("fakepsp: server check caps=%u relay=%s free=%s 192.0.2.1=%s pick=%d -> %u: %s\n",
+          (unsigned)F_core.helper_caps, k_ans[busy & 3], k_ans[fr & 3], k_ans[nt & 3], pick,
+          (unsigned)port,
+          busy == GLW_LOCAL_BUSY && fr == GLW_LOCAL_FREE && nt == GLW_LOCAL_NOT && pick == 1 &&
+          ip == lo && port == relay_port ? "PASS" : "FAIL");
+   fflush(stdout);
+}
+
 int main(int argc, char **argv)
 {
    WSADATA w;
    struct sockaddr_in a;
    un_hooks h;
-   int port = 0, hold = 0, plug_after = 0, session_after = 0, i, rc;
+   int port = 0, hold = 0, plug_after = 0, session_after = 0, check = 0, i, j, rc;
+   uint16_t relay_port = 0;
    u_long nb = 1;
    uint64_t t0;
    for (i = 1; i < argc && strcmp(argv[i], "--"); i++)
@@ -240,7 +276,11 @@ int main(int argc, char **argv)
       else if (!strcmp(argv[i], "--hold-ms") && i + 1 < argc) hold = atoi(argv[++i]);
       else if (!strcmp(argv[i], "--plug-after-ms") && i + 1 < argc) plug_after = atoi(argv[++i]);
       else if (!strcmp(argv[i], "--session-after-ms") && i + 1 < argc) session_after = atoi(argv[++i]);
+      else if (!strcmp(argv[i], "--check-server")) check = 1;
    }
+   for (j = i; j + 1 < argc; j++)
+      if (!strcmp(argv[j], "--server") && strchr(argv[j + 1], ':'))
+         relay_port = (uint16_t)atoi(strchr(argv[j + 1], ':') + 1);
    if (!port || i >= argc)
    {
       fprintf(stderr, "usage: fakepsp --cable PORT [--hold-ms N] [--plug-after-ms N] -- relay_client args\n");
@@ -277,6 +317,8 @@ int main(int argc, char **argv)
    printf("fakepsp: session over (relay_client %d); usb rtt %u us, tx %u records, rx %u batches\n", rc,
           un_rtt_us(&F_core), F_core.tx_rec, F_core.rx_batch);
    fflush(stdout);
+   if (check && relay_port)
+      server_check(relay_port);
    t0 = now_us();
    while (now_us() - t0 < (uint64_t)hold * 1000u)
    {

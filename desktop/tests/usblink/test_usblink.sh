@@ -9,7 +9,10 @@
 #   4. the real app end to end (GBAdhoc-XMB-fakeusb.exe: the same app, its USB a loopback cable):
 #      waiting -> PSP connected via USB -> In a session, the readout, a netdrv session through
 #      the app's OWN relay on 127.0.0.1 against a plain console, then the window closed (the tray;
-#      the session goes on), then Quit: the link stops cleanly and the process ends
+#      the session goes on), then Quit: the link stops cleanly and the process ends; and the
+#      server check a PSP makes of its configured server, answered by the app's core from
+#      Windows' UDP table (the app's relay: busy; a free loopback port: free, so the PSP uses
+#      its fallback, and the app's log says so; 192.0.2.1: not this PC)
 #   5. the PSP without a driver: the plain error, then Install and Uninstall from the UI, as dry
 #      runs (XMB_TEST_OFFSCREEN=1 makes every driver step a dry run: Windows is never asked)
 # Never the players' relay (:27420) or gateway (:27422); every socket is 127.0.0.1; every
@@ -108,7 +111,7 @@ app() {   # app CASE TEST [fakepsp options] -- runs the fake-USB app with fakeps
 }
 
 step "4. the app end to end: link, session through its own relay, tray, quit"
-MODE= SHOT= app e2e usblink --session-after-ms 3500 --hold-ms 2000
+MODE= SHOT= app e2e usblink --session-after-ms 3500 --hold-ms 2000 --check-server
 [ -f "$OUT/e2e.json" ] || { echo "FAIL: the app gave no result"; rc=1; }
 [ -f "$OUT/e2e.json" ] && { $PY -I "$(win "$DESK/tests/result.py")" "$(win "$OUT/e2e.json")" || rc=1; }
 echo "  app exit $APP_RC (0 = it quit by itself after the tray: the link stopped, the window went)"
@@ -119,6 +122,9 @@ echo "  simulated PSP: $(grep -E 'RESULT|session over' "$OUT/e2e-fakepsp.txt" | 
 echo "  plain console: $(grep RESULT "$OUT/e2e-join.txt" 2>/dev/null)"
 grep -q "RESULT ok=1" "$OUT/e2e-join.txt" && echo "  ok   the console on plain UDP: its session passed" || { echo "  FAIL the console on plain UDP ($OUT/e2e-join.txt)"; rc=1; }
 grep -q "RESULT ok=1" "$OUT/e2e-fakepsp.txt" && echo "  ok   the PSP over USB: its session passed" || { echo "  FAIL the PSP over USB ($OUT/e2e-fakepsp.txt)"; rc=1; }
+echo "  $(grep 'server check' "$OUT/e2e-fakepsp.txt")"
+grep -q "server check .*: PASS" "$OUT/e2e-fakepsp.txt" && echo "  ok   the server check: busy, free (fallback), not this PC" || { echo "  FAIL the server check ($OUT/e2e-fakepsp.txt)"; rc=1; }
+grep -q "points at this PC (127.0.0.1:.*nothing is hosting there" "$OUT/appdata-e2e/log.txt" && echo "  ok   the log says the PSP's setting points at a free port here" || { echo "  FAIL no server-check line in the log"; rc=1; }
 
 step "5. no driver: the error, then Install / Uninstall from the UI as dry runs"
 MODE=nodriver SHOT= app nodrv usbnodriver --session-after-ms 60000

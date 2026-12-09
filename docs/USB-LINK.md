@@ -206,7 +206,11 @@ Linux and macOS need no driver; GBAdhoc XMB is Windows-only.
    USB → In a session; the round trip, kB/s and datagram counts on the page; the room on the
    app's relay with both players; then the window closed: the app is in the tray, the session
    goes on to its end; then Quit: the link stops (the log says so) and the process exits. Both
-   consoles' sessions pass (got 900, bad 0, lost 0).
+   consoles' sessions pass (got 900, bad 0, lost 0). After its session the simulated PSP makes
+   the check a PSP makes of its configured server (GBAdhoc `docs/USB-LINK.md`, "A server
+   setting that points at the PC"), which the core answers from Windows' UDP table: the app's
+   own relay is "this PC, busy", a loopback port nothing holds is "this PC, free" (the PSP then
+   uses its fallback, and the app's log says why), 192.0.2.1 is "not this PC".
 4. **No driver**: the plain error, then Install and Uninstall clicked in the UI, as dry runs.
 
 The test build binds the core's sockets to 127.0.0.1 (`loopback_only.h`, force-included); the
