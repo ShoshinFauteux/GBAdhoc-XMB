@@ -1,6 +1,22 @@
 # Changelog
 
-## 1.0.3 (unreleased)
+## 1.0.4 (2026-12-10)
+
+**Online over USB, ready for GBAdhoc 5.0.2 beta 1: its PSP side is out, and both now run on a real
+PSP Go.**
+
+- **Windows app, online over USB: a PSP whose server setting names this PC still finds rooms.** A
+  PSP that once played through this PC's own relay keeps its address as its server. Over USB, the
+  PSP now asks this app about that address: if nothing is hosting on it, the PSP uses the public
+  server instead of showing *No room list*, and the Online tab's log says so in one line. When
+  this PC really is hosting, nothing changes. Needs GBAdhoc 5.0.2 beta 1 or later on the PSP;
+  older apps and PSP builds still link with each other as before.
+- **Tested on hardware:** a PSP Go online over USB through this app: Find a match, a trade, and
+  hosting from Open rooms with Link Cable and with Wireless Adapter.
+- **PSP app:** unchanged (the 1.0.2 EBOOT; it still shows version 1.0.2).
+- Docs: the README and the installer's README name GBAdhoc 5.0.2 beta 1 as the PSP side.
+
+## 1.0.3 (2026-12-08)
 
 **A Windows installer, which also sets up the USB driver for playing online over USB.**
 

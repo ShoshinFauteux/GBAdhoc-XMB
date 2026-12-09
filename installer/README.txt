@@ -45,8 +45,8 @@ Trouble connecting? See the FAQ:
 https://github.com/ShoshinFauteux/GBAdhoc-XMB#faq-and-troubleshooting
 
 Play online over USB (experimental)
-The PSP side, USB (via PC), comes with GBAdhoc 5.1.0 (coming soon); it is
-not in 5.0.0. Not yet tested on a real PSP. Needs Windows 8 or later.
+The PSP side, USB (via PC), is in GBAdhoc 5.0.2 beta 1 and later; it is
+not in 5.0.0. Tested on a PSP Go so far. Needs Windows 8 or later.
 1. On the PSP, in GBAdhoc: Wireless > Online > Network > USB (via PC), and
    plug the PSP into this PC.
 2. Open the Online tab: its PSP over USB section says what to do. If the

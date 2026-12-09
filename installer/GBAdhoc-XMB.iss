@@ -1,6 +1,6 @@
 ; GBAdhoc-XMB.iss -- the Windows installer for GBAdhoc XMB (Inno Setup 6.3 or later).
 ; Built by installer/build.sh, which stages the files and passes the version:
-;   iscc /DAppVer=1.0.3 /DStage=<dir> /O<outdir> installer/GBAdhoc-XMB.iss
+;   iscc /DAppVer=1.0.4 /DStage=<dir> /O<outdir> installer/GBAdhoc-XMB.iss
 ;   -> GBAdhoc-XMB-Setup-<AppVer>.exe
 ;
 ; What it does (docs/USB-LINK.md, "The installer"):

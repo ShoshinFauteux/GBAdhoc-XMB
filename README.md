@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--2.0--or--later-6f6a80?labelColor=3a3555" alt="Licence: GPL-2.0-or-later"></a>
-  <a href="https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases/latest"><img src="https://img.shields.io/badge/release-1.0.3-0b7d77?labelColor=3a3555" alt="Release: 1.0.3"></a>
+  <a href="https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases/latest"><img src="https://img.shields.io/badge/release-1.0.4-0b7d77?labelColor=3a3555" alt="Release: 1.0.4"></a>
   <img src="https://img.shields.io/badge/PSP-1000%20%C2%B7%202000%20%C2%B7%203000%20%C2%B7%20Go-6f6a80?labelColor=3a3555" alt="PSP-1000, 2000, 3000 and Go">
   <img src="https://img.shields.io/badge/Windows-10%20%C2%B7%2011-6f6a80?labelColor=3a3555" alt="Windows 10 and 11">
 </p>
@@ -142,9 +142,9 @@ Something not working? See the [FAQ and troubleshooting](#faq-and-troubleshootin
 
 ### Play online over USB
 
-> **Experimental, and new:** the PSP side, **USB (via PC)**, comes with **GBAdhoc 5.1.0 (coming
-> soon)**; everything else in this app works with GBAdhoc 5.0.0. Needs Windows 8, 10 or 11
-> (Windows 7 and older are not supported for USB); not yet tested on a real PSP.
+> **New:** the PSP side, **USB (via PC)**, is in **GBAdhoc 5.0.2 beta 1** and later; everything
+> else in this app works with GBAdhoc 5.0.0. Needs Windows 8, 10 or 11 (Windows 7 and older are
+> not supported for USB). Tested on a PSP Go so far.
 
 A PSP plugged into this PC can play online **through the PC's network instead of its own Wi-Fi**:
 on the PSP, GBAdhoc › Wireless › Online › Network › **USB (via PC)**. The Windows app has GBAdhoc
@@ -215,7 +215,7 @@ hosts (join it with the LAN invite). Details: [docs/USB-LINK.md](docs/USB-LINK.m
   PC, opens its ports with UPnP while you host, and shows the rooms, the players and their
   ping. See [Play online](#play-online-host-from-your-pc).
 - **A PSP online over USB** (experimental): GBAdhoc Link built in, for GBAdhoc's USB (via PC)
-  mode (GBAdhoc 5.1.0, coming soon), with a live readout, the WinUSB driver in one click, and the notification area while
+  mode (GBAdhoc 5.0.2 beta 1 or later), with a live readout, the WinUSB driver in one click, and the notification area while
   it runs. See [Play online over USB](#play-online-over-usb).
 - **Light on the network.** Lists and art are cached in `%LOCALAPPDATA%\GBAdhoc XMB`, GitHub is
   asked a few times a week, and when GitHub rate-limits, thumbnails.libretro.com is used
@@ -273,7 +273,7 @@ folder such as `PSP/GAME/CAT_Emulators/GBAdhoc` if you use Categories Lite, with
 
 ### PSP app
 
-1. Download `GBAdhoc-XMB-1.0.3-psp.zip` from the
+1. Download `GBAdhoc-XMB-1.0.4-psp.zip` from the
    [latest release](https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases/latest) and unzip it to the
    **root** of your Memory Stick or your PSP Go's internal storage. It lands in
    `PSP/GAME/GBAdhocXMB`; you can move that folder into a category folder.
@@ -287,7 +287,7 @@ folder such as `PSP/GAME/CAT_Emulators/GBAdhoc` if you use Categories Lite, with
 The [latest release](https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases/latest) has the
 Windows app two ways. Both are the same app; pick one.
 
-- **`GBAdhoc-XMB-Setup-1.0.3.exe`, the installer (recommended).** One Windows prompt, then:
+- **`GBAdhoc-XMB-Setup-1.0.4.exe`, the installer (recommended).** One Windows prompt, then:
   - GBAdhoc XMB in `Program Files\GBAdhoc XMB`, with a Start menu shortcut and, if you tick
     it, a desktop shortcut. It is listed in Settings › Apps, where you remove it.
   - **The USB driver for [playing online over USB](#play-online-over-usb)** (ticked by default,
@@ -299,7 +299,7 @@ Windows app two ways. Both are the same app; pick one.
   - Uninstalling removes the app and its shortcuts, and asks whether to remove the USB driver
     it installed (and its certificate) and your settings and downloads in
     `%LOCALAPPDATA%\GBAdhoc XMB`. Your PSP's entries, ROMs and saves are never touched.
-- **`GBAdhoc-XMB-1.0.3-windows.zip`, portable.** One exe, nothing installed: unzip it anywhere and
+- **`GBAdhoc-XMB-1.0.4-windows.zip`, portable.** One exe, nothing installed: unzip it anywhere and
   run `GBAdhoc-XMB.exe`. For USB play, the Online tab's **Install driver…** sets up the driver
   when you need it. To remove it, delete the folder (and `%LOCALAPPDATA%\GBAdhoc XMB` if you
   want your settings gone).
@@ -342,9 +342,9 @@ ROMs, saves and GBAdhoc are never touched.
   still work, with no server at all.
 - **Online hosting is experimental**, like GBAdhoc's online play. Reports are welcome, with the
   Online tab's log; see the [FAQ](#faq-and-troubleshooting) for common problems.
-- **Online over USB has not yet run on a real PSP**, and the driver install, from the app or from
-  the installer, has not yet run on a real PC (it is tested as a dry run, and the installer in a
-  test environment without a real driver store). The driver's catalog is signed with a certificate the app makes on your
+- **Online over USB has been tested on one PSP Go and one PC so far.** A fresh driver install, from
+  the app or from the installer, has not yet run on a real PC (that PC already had the driver; it
+  is tested as a dry run, and the installer in a test environment without a real driver store). The driver's catalog is signed with a certificate the app makes on your
   PC (as Zadig does), not by Microsoft.
 - **A ROM hack's match confidence is fixed** rather than measured, so a hack's score does not
   yet say how close it is to its base game.
