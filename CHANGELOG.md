@@ -1,20 +1,25 @@
 # Changelog
 
-## 1.0.4 (2026-12-10)
+## 1.0.4 (2026-12-13)
 
-**Online over USB, ready for GBAdhoc 5.0.2 beta 1: its PSP side is out, and both now run on a real
-PSP Go.**
+**Online over USB, ready for GBAdhoc 5.1.0: its PSP side is out, and both now run on real
+PSPs.**
 
 - **Windows app, online over USB: a PSP whose server setting names this PC still finds rooms.** A
   PSP that once played through this PC's own relay keeps its address as its server. Over USB, the
   PSP now asks this app about that address: if nothing is hosting on it, the PSP uses the public
   server instead of showing *No room list*, and the Online tab's log says so in one line. When
-  this PC really is hosting, nothing changes. Needs GBAdhoc 5.0.2 beta 1 or later on the PSP;
+  this PC really is hosting, nothing changes. Needs GBAdhoc 5.1.0 or later on the PSP;
   older apps and PSP builds still link with each other as before.
 - **Tested on hardware:** a PSP Go online over USB through this app: Find a match, a trade, and
-  hosting from Open rooms with Link Cable and with Wireless Adapter.
+  hosting from Open rooms with Link Cable and with Wireless Adapter; Quick match between the Go
+  over USB and a PSP-3000 over Wi-Fi; a PSP-1000 over USB trading Pokémon Emerald online with a
+  PSP-3000 over Wi-Fi, each hosting, and in Open rooms and Quick match. With this app's driver
+  and bridge, a PSP-3000 was online in about 1 s over USB instead of about 12 s on its Wi-Fi.
+- **Ships as the installer only**, which also installs the USB driver; there is no separate
+  portable exe for this version.
 - **PSP app:** unchanged (the 1.0.2 EBOOT; it still shows version 1.0.2).
-- Docs: the README and the installer's README name GBAdhoc 5.0.2 beta 1 as the PSP side.
+- Docs: the README and the installer's README name GBAdhoc 5.1.0 as the PSP side.
 
 ## 1.0.3 (2026-12-08)
 

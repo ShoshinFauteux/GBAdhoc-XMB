@@ -142,9 +142,9 @@ Something not working? See the [FAQ and troubleshooting](#faq-and-troubleshootin
 
 ### Play online over USB
 
-> **New:** the PSP side, **USB (via PC)**, is in **GBAdhoc 5.0.2 beta 1** and later; everything
+> **New:** the PSP side, **USB (via PC)**, is in **GBAdhoc 5.1.0** and later; everything
 > else in this app works with GBAdhoc 5.0.0. Needs Windows 8, 10 or 11 (Windows 7 and older are
-> not supported for USB). Tested on a PSP Go so far.
+> not supported for USB). Tested on a PSP-1000, a PSP-3000 and a PSP Go.
 
 A PSP plugged into this PC can play online **through the PC's network instead of its own Wi-Fi**:
 on the PSP, GBAdhoc › Wireless › Online › Network › **USB (via PC)**. The Windows app has GBAdhoc
@@ -192,9 +192,8 @@ hosts (join it with the LAN invite). Details: [docs/USB-LINK.md](docs/USB-LINK.m
 
 ### Windows app
 
-- **An installer, or one portable exe.** The installer puts the app in Program Files with a
-  Start menu shortcut and can set up the USB driver; the zip is the same exe with nothing to
-  install. The UI is inside the exe, shown by the WebView2 runtime that Windows 10 and 11 include. It wears Woodblock, as the PSP app does: Light and Dark at the
+- **An installer.** It puts the app in Program Files with a Start menu shortcut and sets up
+  the USB driver. The UI is inside the exe, shown by the WebView2 runtime that Windows 10 and 11 include. It wears Woodblock, as the PSP app does: Light and Dark at the
   foot of the side bar are its paper and its night. It moves without hard cuts: sections,
   a game's panel and dialogs fade and slide in, and the library scrolls at 60 frames a second
   with hundreds of games.
@@ -214,8 +213,8 @@ hosts (join it with the LAN invite). Details: [docs/USB-LINK.md](docs/USB-LINK.m
 - **Hosts GBAdhoc online play** (experimental): the Online tab runs GBAdhoc's relay on this
   PC, opens its ports with UPnP while you host, and shows the rooms, the players and their
   ping. See [Play online](#play-online-host-from-your-pc).
-- **A PSP online over USB** (experimental): GBAdhoc Link built in, for GBAdhoc's USB (via PC)
-  mode (GBAdhoc 5.0.2 beta 1 or later), with a live readout, the WinUSB driver in one click, and the notification area while
+- **A PSP online over USB** (Online Beta): GBAdhoc Link built in, for GBAdhoc's USB (via PC)
+  mode (GBAdhoc 5.1.0 or later), with a live readout, the WinUSB driver in one click, and the notification area while
   it runs. See [Play online over USB](#play-online-over-usb).
 - **Light on the network.** Lists and art are cached in `%LOCALAPPDATA%\GBAdhoc XMB`, GitHub is
   asked a few times a week, and when GitHub rate-limits, thumbnails.libretro.com is used
@@ -285,9 +284,9 @@ folder such as `PSP/GAME/CAT_Emulators/GBAdhoc` if you use Categories Lite, with
 ### Windows app
 
 The [latest release](https://github.com/ShoshinFauteux/GBAdhoc-XMB/releases/latest) has the
-Windows app two ways. Both are the same app; pick one.
+Windows app as an installer, which also sets up the USB driver.
 
-- **`GBAdhoc-XMB-Setup-1.0.4.exe`, the installer (recommended).** One Windows prompt, then:
+- **`GBAdhoc-XMB-Setup-1.0.4.exe`, the installer.** One Windows prompt, then:
   - GBAdhoc XMB in `Program Files\GBAdhoc XMB`, with a Start menu shortcut and, if you tick
     it, a desktop shortcut. It is listed in Settings › Apps, where you remove it.
   - **The USB driver for [playing online over USB](#play-online-over-usb)** (ticked by default,
@@ -299,10 +298,6 @@ Windows app two ways. Both are the same app; pick one.
   - Uninstalling removes the app and its shortcuts, and asks whether to remove the USB driver
     it installed (and its certificate) and your settings and downloads in
     `%LOCALAPPDATA%\GBAdhoc XMB`. Your PSP's entries, ROMs and saves are never touched.
-- **`GBAdhoc-XMB-1.0.4-windows.zip`, portable.** One exe, nothing installed: unzip it anywhere and
-  run `GBAdhoc-XMB.exe`. For USB play, the Online tab's **Install driver…** sets up the driver
-  when you need it. To remove it, delete the folder (and `%LOCALAPPDATA%\GBAdhoc XMB` if you
-  want your settings gone).
 
 Then:
 

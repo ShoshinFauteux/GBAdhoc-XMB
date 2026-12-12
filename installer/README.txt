@@ -12,16 +12,13 @@ You need
   folder.
 - Windows 10 or 11 with the WebView2 runtime (both include it).
 
-Two ways to get it
-- The installer, GBAdhoc-XMB-Setup-@VERSION@.exe (recommended): one Windows
-  prompt, then GBAdhoc XMB is in Program Files with a Start menu shortcut
-  (and a desktop shortcut if you tick it). It also sets up the USB driver
-  for playing online over USB (below), ticked by default; that works with
-  the PSP unplugged too. Remove it in Settings > Apps, which also offers to
-  remove the USB driver and your settings.
-- The portable zip, GBAdhoc-XMB-@VERSION@-windows.zip: one exe, nothing
-  installed. Unzip anywhere and run GBAdhoc-XMB.exe. The USB driver is
-  installed from the app's Online tab when you need it.
+Getting it
+- The installer, GBAdhoc-XMB-Setup-@VERSION@.exe: one Windows prompt, then
+  GBAdhoc XMB is in Program Files with a Start menu shortcut (and a desktop
+  shortcut if you tick it). It also sets up the USB driver for playing
+  online over USB (below), ticked by default; that works with the PSP
+  unplugged too. Remove it in Settings > Apps, which also offers to remove
+  the USB driver and your settings.
 
 Make entries
 1. Connect the PSP in USB mode (on a PSP Go: Settings > USB Connection).
@@ -44,14 +41,14 @@ Host online play (experimental; both PSPs need GBAdhoc 5.0.0)
 Trouble connecting? See the FAQ:
 https://github.com/ShoshinFauteux/GBAdhoc-XMB#faq-and-troubleshooting
 
-Play online over USB (experimental)
-The PSP side, USB (via PC), is in GBAdhoc 5.0.2 beta 1 and later; it is
-not in 5.0.0. Tested on a PSP Go so far. Needs Windows 8 or later.
+Play online over USB (Online Beta)
+The PSP side, USB (via PC), is in GBAdhoc 5.1.0 and later; it is
+not in 5.0.0. Tested on a PSP-1000, a PSP-3000 and a PSP Go. Needs Windows 8 or later.
 1. On the PSP, in GBAdhoc: Wireless > Online > Network > USB (via PC), and
    plug the PSP into this PC.
 2. Open the Online tab: its PSP over USB section says what to do. If the
-   driver is not there yet (the portable zip, or the installer's driver box
-   unticked), click Install driver... It puts Windows' own WinUSB on the PSP
+   driver is not there yet (the installer's driver box was unticked), click
+   Install driver... It puts Windows' own WinUSB on the PSP
    in this mode only (USB ID 054C:01CF), after one Windows prompt.
    Uninstall takes it off again.
 3. While the link runs, closing the window keeps the app (and your PSP's
